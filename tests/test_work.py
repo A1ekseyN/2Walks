@@ -353,3 +353,39 @@ def test_max_work_hours_zero_cost_branches_and_explicit_cap():
     assert max_work_hours(state, {'steps': 0, 'energy': 5, 'salary': 1}) == 2    # только энергия
     assert max_work_hours(state, {'steps': 100, 'energy': 0, 'salary': 1}) == 10  # только шаги
     assert max_work_hours(state, {'steps': 100, 'energy': 0, 'salary': 1}, cap=4) == 4
+
+
+def test_ask_hours_without_resources_does_not_print_max_line(monkeypatch, capsys):
+    """6.33.7 — при нуле часов не печатается «Max work hours: 0 (…, 1 энергии)»."""
+    monkeypatch.setattr('builtins.input', lambda *a, **k: '0')
+    state = GameState.default_new_game()
+    state.steps.can_use, state.energy = 100, 50
+    Work(state).ask_hours('watchman')
+    out = capsys.readouterr().out
+    assert 'Max work hours' not in out
+    assert 'Не хватает ресурсов даже на 1 час' in out
+
+
+def test_ask_hours_prints_max_line_when_affordable(monkeypatch, capsys):
+    """Строка «Max work hours» с верными цифрами печатается, когда на смену хватает."""
+    import re
+    monkeypatch.setattr('builtins.input', lambda *a, **k: '1')
+    state = GameState.default_new_game()
+    state.steps.can_use, state.energy = 10_000, 50
+    Work(state).ask_hours('watchman')
+    plain = re.sub(r'\x1b\[[0-9;]*m', '', capsys.readouterr().out)
+    assert 'Max work hours: 12 (2400 шагов, 48 энергии' in plain
+
+
+def test_work_menu_shows_costs_from_requirements(monkeypatch, capsys):
+    """Меню вакансий берёт энергию и зарплату из work_requirements
+    (раньше литералы: у Экспедитора «🔋: 50» при реальных 30)."""
+    import re
+    monkeypatch.setattr('builtins.input', lambda *a, **k: '0')
+    state = GameState.default_new_game()
+    w = Work(state)
+    w.work_choice()
+    plain = re.sub(r'\x1b\[[0-9;]*m', '', capsys.readouterr().out)
+    req = w.work_requirements['forwarder']
+    assert f"4. Экспедитор - 💰: {req['salary']} $ (🏃: {req['steps']} + 🔋: {req['energy']})" in plain
+    assert '🔋: 50)' not in plain

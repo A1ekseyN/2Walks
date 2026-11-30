@@ -135,6 +135,12 @@
             opacity: 1;
             transition: opacity 0.2s ease-out 0.15s;
         }
+        /* 6.22 — пока идёт мутация, overlay перехватывает нажатия (второй тап
+           не доходит до кнопок); JS-guard в htmx:beforeRequest — основная защита. */
+        body.mutation-in-flight #save-overlay {
+            pointer-events: auto;
+            opacity: 1;      /* не блокировать нажатия невидимым слоем */
+        }
         /* 4.48.5.2 (0.2.5b) — overlay при full-page navigation (F5 / pull-to-refresh).
            Опасит instant (без 150ms delay) — игрок уже инициировал переход,
            показываем feedback сразу. body.navigating ставится в beforeunload
@@ -392,7 +398,63 @@
        совместимости со старыми Safari (<15.4). htmx:beforeRequest и
        htmx:afterRequest надёжно срабатывают для всех hx-post / hx-get элементов.
        htmx:sendError тоже добавлен — на сетевые ошибки нужно снимать спиннер. */
+    /* 6.22 (0.2.7m) — защита от двойного нажатия. Пока идёт мутация (любой
+       не-GET HTMX-запрос), все следующие мутации отбрасываются: double-tap на
+       iPhone отправлял два POST, и второй применялся к уже изменённому стейту
+       (другой предмет по тому же индексу, вторая смена и т.п.).
+       `hx-disabled-elt="this"` на <form> этой защиты НЕ давал — атрибут
+       disabled на <form> игнорируется браузером.
+       Три слоя: (1) capture-фаза submit/click — повторный триггер гасится ДО
+       htmx (иначе htmx 1.9 ставит второй запрос той же формы в очередь и
+       повторяет его после первого, если ответ не сделал swap) и до hx-confirm;
+       (2) preventDefault в htmx:beforeRequest — для программных запросов;
+       (3) overlay перехватывает тапы. Guard привязан к конкретному XHR:
+       чужой запрос (GET /reload, упавший по сети) его не снимает. */
+    htmx.config.timeout = 25000;          /* XHR не переживает страховочный таймер */
+    let mutationInFlight = false;
+    let mutationXhr = null;
+    let mutationGuardTimer = null;
+    function releaseMutationGuard() {
+        mutationInFlight = false;
+        mutationXhr = null;
+        document.body.classList.remove("mutation-in-flight");
+        if (mutationGuardTimer) { clearTimeout(mutationGuardTimer); mutationGuardTimer = null; }
+    }
+    function isMutationRequest(e) {
+        const cfg = e.detail && e.detail.requestConfig;
+        const verb = cfg && typeof cfg.verb === "string" ? cfg.verb.toLowerCase() : "get";
+        return verb !== "get";
+    }
+    function ownsMutationGuard(e) {
+        return mutationInFlight && e.detail && e.detail.xhr === mutationXhr;
+    }
+    function isMutationTrigger(el) {
+        return !!(el && el.closest && el.closest("[hx-post], [hx-put], [hx-patch], [hx-delete]"));
+    }
+    /* Слой 1: повторный submit / click по мутирующему элементу, пока запрос в полёте. */
+    document.addEventListener("submit", (e) => {
+        if (mutationInFlight && isMutationTrigger(e.target)) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+    }, true);
+    document.addEventListener("click", (e) => {
+        if (mutationInFlight && isMutationTrigger(e.target)) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+    }, true);
     document.body.addEventListener("htmx:beforeRequest", (e) => {
+        if (isMutationRequest(e)) {
+            if (mutationInFlight) {
+                e.preventDefault();          /* слой 2 — запрос не уходит */
+                return;
+            }
+            mutationInFlight = true;
+            mutationXhr = e.detail.xhr;
+            document.body.classList.add("mutation-in-flight");
+            mutationGuardTimer = setTimeout(releaseMutationGuard, 30000);
+        }
         /* Мутации (POST) показывают "Сохраняем..."; async-reload (GET /reload)
            сохраняет серверный текст спиннера ("новый день" / "синхронизация"). */
         const cfg = e.detail && e.detail.requestConfig;
@@ -403,11 +465,21 @@
         }
         document.body.classList.add("htmx-saving");
     });
-    document.body.addEventListener("htmx:afterRequest", () => {
+    document.body.addEventListener("htmx:afterRequest", (e) => {
         document.body.classList.remove("htmx-saving");
+        if (ownsMutationGuard(e)) releaseMutationGuard();
     });
-    document.body.addEventListener("htmx:sendError", () => {
+    /* Ошибка при обработке ответа / swap: htmx:afterRequest не срабатывает —
+       без этого overlay блокировал бы нажатия до страховочного таймера. */
+    document.body.addEventListener("htmx:onLoadError", (e) => {
         document.body.classList.remove("htmx-saving");
+        if (ownsMutationGuard(e)) releaseMutationGuard();
+    });
+    /* Возврат из bfcache: страница восстановлена с «застывшим» флагом. */
+    window.addEventListener("pageshow", (e) => { if (e.persisted) releaseMutationGuard(); });
+    document.body.addEventListener("htmx:sendError", (e) => {
+        document.body.classList.remove("htmx-saving");
+        if (ownsMutationGuard(e)) releaseMutationGuard();
         /* Сетевой сбой /reload: снимаем reloading-overlay, чтобы не висел вечно.
            try_reload_state на сервере silent-fail'ит и обычно отдаёт 200, так
            что сюда попадём редко — это защита. */

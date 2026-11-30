@@ -666,9 +666,8 @@ def _validate_and_apply_training(state, skill_name: str) -> Optional[str]:
         return f"Не хватает 💰: нужно {format_money(money_needed)}, есть {format_money(state.money)}."
 
     # Старт через существующий CLI helper. Skill_Training.check_requirements
-    # печатает в stdout (CLI noise — допустимо в uvicorn логе) и при недостаче
-    # рекурсивно вызывает gym_menu (который заблокируется на input()).
-    # Поэтому мы сами проверили ресурсы выше и сразу вызываем start_skill_training.
+    # печатает в stdout (CLI noise), поэтому ресурсы и потолок уровня (30)
+    # проверены выше, и здесь сразу вызываем start_skill_training.
     state.training.skill_name = skill_name  # CLI делает это в gym_menu до Skill_Training
     skill_training = Skill_Training(state=state, name=skill_name)
     skill_training.start_skill_training()

@@ -159,7 +159,11 @@ def enter_location(loc, enter_fn, can_reopen=False, call_map_on_switch=True):
 23. **Кузница: качество ремонта** (`forge_repair_quality`) — множитель ×(1+lvl/100) к восстановленному quality за ремонт.
 24. **Кузница: скорость работы** (`forge_speed`) — -1%/lvl к длительности ремонта/крафта (clamp 1 мин; 4.59.4.1). Любой из навыков 21-24 ≥1 разблокирует локацию Кузница.
 
-При выборе ресурсы списываются через `actions.try_spend(state, steps, energy, money)` (атомарно: либо все хватит и спишется, либо ничего), затем `actions.start_training(state, skill_name, time_end, ...)` выставляет `state.training.active=True`, `state.training.skill_name`, `state.training.time_end = now + time * speed_modifier`. Фактический прирост уровня навыка случится в `skill_training_check_done(state)` на следующем тике главного цикла.
+При выборе ресурсы списываются через `actions.try_spend(state, steps, energy, money)` (атомарно: либо все хватит и спишется, либо ничего), затем `actions.start_training(state, skill_name, time_end, ...)` выставляет `state.training.active=True`, `state.training.skill_name`, `state.training.time_end = now + time * speed_modifier`. Фактический прирост уровня навыка случится в `skill_training_check_done(state)` на следующем тике главного цикла. Если `try_spend` вернул False (вызов без предварительной проверки ресурсов), тренировка не стартует.
+
+**Потолок навыка — 30 уровень** (`skill_training_data.MAX_GYM_SKILL_LEVEL`, конец таблицы стоимости), одинаково в CLI и web. Навык на максимуме показывается в меню как `30 lvl (максимум (30 lvl))`; при выборе печатается «Навык достиг максимального уровня (30)», тренировка не стартует и ресурсы не списываются. Все обращения к таблице в `gym.py` идут через `_training_cost()` (возвращает `None` на максимуме) — до 0.2.7m прямое `skill_training_table[31]` давало `KeyError` и роняло всё меню Спортзала, стоило одному навыку дойти до 30. Экстраполяция цены выше 30-го уровня (`get_skill_training` / `get_energy_training_data`) в игре не используется намеренно: уровни выше 30 сделали бы достижимым Speed ≥ 100 %.
+
+При нехватке ресурсов меню печатает только реально недостающие (шаги / энергия / деньги) и перерисовывается.
 
 `Energy Max`: после 0.2.1g (4.48.4.1) идёт через тот же общий путь, что остальные навыки — ключ переименован в `'energy_max_skill'` (соответствует field-name в `state.gym`). `state.energy_max` теперь — derived value: вычисляется через `bonus.compute_energy_max(state) = 50 + gym.energy_max_skill + equipment + daily_bonus + char_level.skill_energy_max`. Поле в dataclass осталось для save-format совместимости, но в логике игры читается только функция.
 
@@ -169,7 +173,7 @@ def enter_location(loc, enter_fn, can_reopen=False, call_map_on_switch=True):
 
 `Work(state).work_choice()`:
 
-- Если персонаж ещё не работает (`state.work.active` is False) — показывает вакансии (сторож, завод, курьер, экспедитор), каждая со своей стоимостью в шагах/энергии за час и почасовой зарплатой. Стоимость шагов модифицируется `apply_move_optimization_work(steps, state)` (бонус от скилла).
+- Если персонаж ещё не работает (`state.work.active` is False) — показывает вакансии (сторож, завод, курьер, экспедитор), каждая со своей стоимостью в шагах/энергии за час и почасовой зарплатой. Все три цифры в меню берутся из `Work.work_requirements` (до 0.2.7m энергия и зарплата были литералами в тексте — у экспедитора стояло 50 энергии при реальных 30). Стоимость шагов модифицируется `apply_move_optimization_work(steps, state)` (бонус от скилла).
 - После выбора вакансии — `ask_hours(work)` рассчитывает максимум часов через `work.max_work_hours(state, req)` — минимум из шагов, энергии (с учётом навыка экономии энергии) и потолка `WORK_MAX_HOURS = 24` на один запуск (до 0.2.7l потолок был 8) — и спрашивает у игрока количество: число от 1 до максимума или `m` (RU `ь`, также `max`) — сразу весь максимум. Отрицательные числа отклоняются. Если ресурсов не хватает даже на 1 час, меню печатает, чего именно не хватает, и закрывается без запроса часов. Износ экипировки начисляется только при успешном старте смены. Общая длина смены не ограничена — потолок 24 ч действует на один запуск / одно продление. `check_requirements` использует `try_spend` для списания и `actions.start_work(state, work_type, salary, hours, start, end)` — `state.work.end = now + hours*60s*speed_modifier`.
 - Если персонаж уже работает — позволяет добавить часы к текущей смене (`add_working_hours`). Сменить вакансию посреди смены нельзя (ни в CLI, ни в web).
 
@@ -321,7 +325,7 @@ def enter_location(loc, enter_fn, can_reopen=False, call_map_on_switch=True):
 - Игровой цикл и меню глобальной карты: `game.py` (функция `location_selection()`).
 - Структура состояния: `state.py` (GameState + nested dataclasses), live instance — `characteristics.game.state` (через container `game = _GameContainer()`, заполняется `init_game_state()`).
 - Регенерация и статус-бар: `functions.py` (`energy_time_charge`, `status_bar`).
-- Навыки и тренировки: `gym.py` + таблицы `skill_training_table` / `get_energy_training_data` в `skill_training_data.py` (с 0.2.3e — раньше жили в `characteristics.py`).
+- Навыки и тренировки: `gym.py` + таблица `skill_training_table` и константа `MAX_GYM_SKILL_LEVEL` в `skill_training_data.py` (с 0.2.3e — раньше жили в `characteristics.py`; хелперы экстраполяции `get_skill_training` / `get_energy_training_data` там же, но в игре не вызываются).
 - Работа: `work.py`.
 - Приключения и дроп: `adventure.py`, `drop.py`, `adventure_data.py`.
 - Инвентарь и экипировка: `inventory.py`, `equipment.py`, `equipment_bonus.py`.

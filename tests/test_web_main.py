@@ -232,6 +232,25 @@ def test_dashboard_has_navigation_overlay_handler():
     assert "localStorage.setItem(\"lastSeenDate\"" in body
 
 
+def test_dashboard_has_double_submit_guard():
+    """6.22 — ПРОВЕРКА НАЛИЧИЯ, не поведения: JS здесь не исполняется (в
+    проекте нет JS-раннера). Поведение guard'а проверялось вручную в Chrome
+    (см. changelog 0.2.7m). Тест ловит случайное удаление guard'а и возврат
+    инертного `hx-disabled-elt="this"` на <form> в шаблоны."""
+    from pathlib import Path
+    _setup_state()
+    with TestClient(app) as client:
+        body = client.get("/").text
+    assert 'let mutationInFlight = false;' in body
+    assert 'function releaseMutationGuard()' in body
+    assert 'function ownsMutationGuard(e)' in body
+    assert 'body.mutation-in-flight #save-overlay' in body
+    # Шаблоны целиком (а не один рендер — в нём видны не все условные ветки).
+    templates = Path(__file__).resolve().parent.parent / 'web' / 'templates'
+    for name in ('_status_fragment.html',):
+        assert 'hx-disabled-elt="this"' not in (templates / name).read_text(encoding='utf-8')
+
+
 def test_dashboard_has_navigating_overlay_css_rule():
     """body.navigating триггерит overlay (instant, без 150ms delay)."""
     _setup_state()
@@ -2869,6 +2888,25 @@ def test_web_gym_start_with_valid_skill():
     assert state.steps.used == 1000
     assert state.energy == 20 - 5
     assert state.money == 200 - 10
+
+
+def test_gym_skill_at_table_max_is_unavailable_on_web():
+    """6.28 — потолок Gym-навыка 30 на web: навык помечен недоступным, старт
+    через Form и API отклоняется без списаний, износа и тренировки."""
+    from web.main import _build_gym_skills
+    state = _state_for_gym(steps=1_000_000, energy=500, money=100_000)
+    state.gym.stamina = 30
+    _setup_state(state)
+    stamina = next(s for s in _build_gym_skills(state) if s["key"] == "stamina")
+    assert stamina["available"] is False
+    assert stamina["unavailable_reason"] == "Достигнут максимум по таблице."
+    with TestClient(app) as client:
+        r_form = client.post("/web/gym/start", data={"skill_name": "stamina"})
+        r_api = client.post("/api/gym/start", json={"skill_name": "stamina"})
+    assert "достиг максимума" in r_form.text
+    assert r_api.json()["ok"] is False and "достиг максимума" in r_api.json()["error"]
+    assert not state.training.active
+    assert state.steps.used == 0 and state.money == 100_000
 
 
 def test_web_gym_start_with_unknown_skill():

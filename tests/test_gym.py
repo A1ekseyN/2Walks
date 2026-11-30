@@ -226,3 +226,112 @@ def test_skill_training_check_done_ok_pushes_session_event(monkeypatch):
     assert ev['skill'] == 'stamina'
     assert ev['from_level'] == 5
     assert ev['to_level'] == 6
+
+
+# ----- 6.28 (0.2.7m): навык на максимуме таблицы (30) не роняет Спортзал -----
+
+def _all_gym_skill_fields(state):
+    from dataclasses import fields
+    return [f.name for f in fields(state.gym) if isinstance(getattr(state.gym, f.name), int)]
+
+
+def test_gym_menu_renders_with_skill_at_max(monkeypatch, capsys):
+    """Один навык на 30-м уровне: меню рендерится целиком (раньше KeyError: 31),
+    у навыка метка «максимум», остальные показывают цену."""
+    from gym import gym_menu
+    monkeypatch.setattr('builtins.input', lambda *a, **k: '0')
+    state = GameState.default_new_game()
+    state.gym.stamina = 30
+    gym_menu(state)
+    out = capsys.readouterr().out
+    assert 'максимум (30 lvl)' in out
+    assert out.count('максимум (30 lvl)') == 1
+    assert 'Speed' in out
+    # У навыка на максимуме показывается текущий уровень 30, а не «31 lvl».
+    import re
+    plain = re.sub(r'\x1b\[[0-9;]*m', '', out)
+    assert re.search(r'Stamina:\s+30 lvl \(максимум', plain)
+    assert '31 lvl' not in plain
+
+
+def test_gym_menu_renders_with_all_skills_at_max(monkeypatch, capsys):
+    from gym import gym_menu
+    monkeypatch.setattr('builtins.input', lambda *a, **k: '0')
+    state = GameState.default_new_game()
+    for name in _all_gym_skill_fields(state):
+        setattr(state.gym, name, 30)
+    gym_menu(state)
+    assert 'максимум (30 lvl)' in capsys.readouterr().out
+
+
+def test_gym_menu_selecting_maxed_skill_does_not_start_training(monkeypatch, capsys):
+    """Выбор навыка на максимуме: сообщение, тренировка не стартует, ресурсы целы."""
+    from gym import gym_menu
+    inputs = iter(['1', '0'])          # 1 = Stamina, затем выход
+    monkeypatch.setattr('builtins.input', lambda *a, **k: next(inputs))
+    state = GameState.default_new_game()
+    state.gym.stamina = 30
+    state.steps.can_use, state.energy, state.money = 1_000_000, 500, 100_000.0
+    gym_menu(state)
+    assert 'достиг максимального уровня (30)' in capsys.readouterr().out
+    assert not state.training.active
+    assert state.steps.can_use == 1_000_000 and state.money == 100_000.0
+
+
+def test_training_cost_and_requirements_at_max(capsys):
+    from gym import Skill_Training, _is_skill_maxed, _training_cost, format_lvl_up_info, get_lvl_up_info
+    state = GameState.default_new_game()
+    state.gym.energy_max_skill = 30
+    state.steps.can_use, state.energy, state.money = 1_000_000, 500, 100_000.0
+    assert _training_cost(state, 'energy_max_skill') is None     # как web: кап 30, без экстраполяции
+    assert _is_skill_maxed(state, 'energy_max_skill')
+    assert 'максимум' in format_lvl_up_info(state, 'energy_max_skill')
+    assert 'максимум' in get_lvl_up_info('energy_max_skill', 31, state)
+    training = Skill_Training(state=state, name='energy_max_skill')
+    assert training.check_requirements() is False
+    training.start_skill_training()                              # no-op, без KeyError
+    assert not state.training.active
+    assert state.steps.can_use == 1_000_000
+
+
+def test_skill_at_29_still_trainable():
+    from gym import _is_skill_maxed, _training_cost
+    from skill_training_data import MAX_GYM_SKILL_LEVEL, skill_training_table
+    state = GameState.default_new_game()
+    state.gym.stamina = 29
+    assert MAX_GYM_SKILL_LEVEL == 30
+    assert _training_cost(state, 'stamina') is skill_training_table[30]
+    assert not _is_skill_maxed(state, 'stamina')
+
+
+def test_check_requirements_shortfall_lists_only_missing_resources(capsys):
+    """Ровно достаточный ресурс не печатается как «Не хватает - 0»."""
+    from gym import Skill_Training, _training_cost
+    state = GameState.default_new_game()
+    cost = _training_cost(state, 'stamina')
+    state.steps.can_use = cost['steps']          # ровно хватает
+    state.energy = 0                             # не хватает
+    state.money = 1_000_000.0
+    assert Skill_Training(state=state, name='stamina').check_requirements() is False
+    out = capsys.readouterr().out
+    assert '🔋: Не хватает' in out
+    assert '🏃: Не хватает' not in out and '💰: Не хватает' not in out
+
+
+def test_start_skill_training_without_resources_does_not_start():
+    """6.13.6 — try_spend вернул False → тренировка не стартует бесплатно."""
+    from gym import Skill_Training
+    state = GameState.default_new_game()
+    state.steps.can_use, state.energy, state.money = 0, 0, 0.0
+    Skill_Training(state=state, name='stamina').start_skill_training()
+    assert not state.training.active
+
+
+def test_is_skill_maxed_only_above_table_max():
+    """Отрицательное значение навыка (битый сейв) — не «максимум»."""
+    from gym import _is_skill_maxed
+    state = GameState.default_new_game()
+    state.gym.stamina = -1
+    assert not _is_skill_maxed(state, 'stamina')
+    state.gym.stamina = 30
+    assert _is_skill_maxed(state, 'stamina')

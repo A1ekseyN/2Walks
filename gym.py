@@ -6,7 +6,7 @@ from typing import Optional
 from colorama import Fore, Style
 
 from persistence import save_characteristic
-from skill_training_data import skill_training_table, get_energy_training_data
+from skill_training_data import MAX_GYM_SKILL_LEVEL, skill_training_table
 from settings import debug_mode
 from skill_bonus import stamina_skill_bonus_def
 from functions_02 import format_money, time
@@ -28,15 +28,22 @@ def _next_skill_level(state: GameState, skill_name: str) -> int:
     return current + 1
 
 
-def _training_cost(state: GameState, skill_name: str) -> dict:
-    """Возвращает запись из skill_training_table для следующего уровня навыка.
-    `energy_max_skill` тоже идёт через общий путь — `get_energy_training_data`
-    оставлен на случай level > 30, но для уровней 1-30 совпадает с
-    `skill_training_table`."""
-    level = _next_skill_level(state, skill_name)
-    if skill_name == 'energy_max_skill':
-        return get_energy_training_data(level)
-    return skill_training_table[level]
+def _training_cost(state: GameState, skill_name: str) -> Optional[dict]:
+    """Запись из skill_training_table для следующего уровня навыка или None,
+    если навык уже на максимуме (`MAX_GYM_SKILL_LEVEL` = 30).
+
+    6.28 (0.2.7m): раньше прямое `skill_training_table[31]` давало KeyError и
+    роняло всё меню Спортзала. Все навыки (включая `energy_max_skill`) идут
+    через один путь — как в web (`skill_training_table.get`)."""
+    return skill_training_table.get(_next_skill_level(state, skill_name))
+
+
+def _is_skill_maxed(state: GameState, skill_name: str) -> bool:
+    """True, если навык достиг потолка таблицы и дальше не прокачивается."""
+    return _next_skill_level(state, skill_name) > MAX_GYM_SKILL_LEVEL
+
+
+_MAX_LEVEL_LABEL = f'{Fore.LIGHTBLACK_EX}максимум ({MAX_GYM_SKILL_LEVEL} lvl){Style.RESET_ALL}'
 
 
 def _apply_speed_bonus(base_minutes: int, state: GameState) -> float:
@@ -58,6 +65,8 @@ def format_lvl_up_info(state: GameState, skill_name: str) -> str:
     момент отображения, видит актуальный state.
     """
     cost = _training_cost(state, skill_name)
+    if cost is None:
+        return _MAX_LEVEL_LABEL
     money_cost = apply_money_saving(cost["money"], state)
     energy_cost = apply_energy_optimization_gym(cost["energy"], state)
     return (
@@ -69,8 +78,11 @@ def format_lvl_up_info(state: GameState, skill_name: str) -> str:
 
 
 def get_lvl_up_info(skill_name: str, level: int, state: GameState) -> str:
-    """Описание стоимости конкретного уровня навыка (используется в меню)."""
-    cost = skill_training_table[level]
+    """Описание стоимости конкретного уровня навыка (используется в меню).
+    Для уровня за пределами таблицы (навык на максимуме) — метка «максимум»."""
+    cost = skill_training_table.get(level)
+    if cost is None:
+        return _MAX_LEVEL_LABEL
     money_cost = apply_money_saving(cost["money"], state)
     energy_cost = apply_energy_optimization_gym(cost["energy"], state)
     return (
@@ -222,7 +234,9 @@ def display_skill_description(skill_name: str, state: GameState) -> None:
     cost_line = format_lvl_up_info(state, skill_name)
     print(f'\n{title}: {Fore.GREEN}{current}{Style.RESET_ALL} уровень.')
     print(body)
-    if skill_name in ('stamina',):
+    if _is_skill_maxed(state, skill_name):
+        print(f'\nНавык достиг максимального уровня ({MAX_GYM_SKILL_LEVEL}) — дальше не прокачивается.')
+    elif skill_name in ('stamina',):
         print(f'\nДля улучшения до {Fore.GREEN}{current + 1}{Style.RESET_ALL} уровня необходимо: ({cost_line}).')
     else:
         print(f'\nДля улучшения необходимо: ({cost_line}).')
@@ -236,7 +250,10 @@ def _render_gym_menu(state: GameState, skill_options: dict) -> None:
     print(f"Steps 🏃: {state.steps.can_use}, Energy 🔋: {state.energy}, Money 💰: {format_money(state.money)} $.")
     print('На данный момент вы можете улучшить: ')
     for key, (skill, name, level) in skill_options.items():
-        print(f'\t{key}. {name}{Fore.LIGHTCYAN_EX}{level}{Style.RESET_ALL} lvl ({get_lvl_up_info(skill, level, state)})')
+        # `level` — следующий уровень; у навыка на максимуме показываем текущий
+        # (иначе «31 lvl (максимум (30 lvl))»).
+        shown = level - 1 if level > MAX_GYM_SKILL_LEVEL else level
+        print(f'\t{key}. {name}{Fore.LIGHTCYAN_EX}{shown}{Style.RESET_ALL} lvl ({get_lvl_up_info(skill, level, state)})')
     print('\n\t0. Назад.')
 
 
@@ -317,6 +334,8 @@ def gym_menu(state: GameState) -> None:
 
         skill_name, skill_display_name, _ = skill_options[temp_number]
         display_skill_description(skill_name, state)
+        if _is_skill_maxed(state, skill_name):
+            continue   # на максимуме — описание показали, прокачивать нечего
 
         ask = input(f'\t1. Повысить {skill_display_name.strip()} + 1.'
                     f'\n\t0. Назад\n>>> ')
@@ -328,7 +347,7 @@ def gym_menu(state: GameState) -> None:
 
         if skill_training.check_requirements():
             skill_training.start_skill_training()
-            steps = apply_move_optimization_gym(skill_training_table[getattr(state.gym, skill_name) + 1]["steps"], state)
+            steps = apply_move_optimization_gym(_training_cost(state, skill_name)["steps"], state)
             Wear_Equipped_Items(state).decrease_durability(steps)
             return
         # Ресурсов не хватило — check_requirements уже напечатал детали,
@@ -410,7 +429,10 @@ class Skill_Training:
 
         Само списание происходит в `start_skill_training` через `try_spend`.
         """
-        cost = skill_training_table[getattr(self._state.gym, self.name) + 1]
+        cost = _training_cost(self._state, self.name)
+        if cost is None:
+            print(f'\nНавык достиг максимального уровня ({MAX_GYM_SKILL_LEVEL}).')
+            return False
         steps_needed = apply_move_optimization_gym(cost['steps'], self._state)
         energy_needed = apply_energy_optimization_gym(cost['energy'], self._state)
         money_needed = apply_money_saving(cost['money'], self._state)
@@ -421,11 +443,12 @@ class Skill_Training:
             return True
 
         print(f'\n{Fore.RED}У вас не достаточно ресурсов: {Style.RESET_ALL}')
-        if self._state.steps.can_use <= steps_needed:
+        # Строго «<»: при ровно достаточном ресурсе не печатать «Не хватает - 0».
+        if self._state.steps.can_use < steps_needed:
             print(f'\t- 🏃: Не хватает - {steps_needed - self._state.steps.can_use} шагов.')
-        if self._state.energy <= energy_needed:
+        if self._state.energy < energy_needed:
             print(f'\t- 🔋: Не хватает - {energy_needed - self._state.energy} энергии.')
-        if self._state.money <= money_needed:
+        if self._state.money < money_needed:
             print(f'\t- 💰: Не хватает - {format_money(money_needed - self._state.money)} money.')
         # Удалён рекурсивный вызов gym_menu(self._state) (1.5.6 — 0.2.1h):
         # с while-loop в gym_menu вызывающий код сам перерисует меню через
@@ -435,7 +458,10 @@ class Skill_Training:
     def start_skill_training(self) -> GameState:
         state = self._state
         next_level = getattr(state.gym, self.name) + 1
-        cost = skill_training_table[next_level]
+        cost = _training_cost(state, self.name)
+        if cost is None:
+            # Навык на максимуме — стартовать нечего (web проверяет это раньше).
+            return state
         steps_needed = apply_move_optimization_gym(cost['steps'], state)
         energy_needed = apply_energy_optimization_gym(cost['energy'], state)
         money_needed = apply_money_saving(cost['money'], state)
@@ -443,7 +469,9 @@ class Skill_Training:
         # Атомарное списание steps/energy/money через actions.try_spend.
         # money — float после money_saving discount; try_spend поддерживает float.
         # energy — int после energy_optimization_gym (0.2.4j / task 4.22).
-        try_spend(state, steps=steps_needed, energy=energy_needed, money=money_needed)
+        if not try_spend(state, steps=steps_needed, energy=energy_needed, money=money_needed):
+            # Ресурсов не хватило (вызов без pre-check) — не стартуем бесплатно (6.13.6).
+            return state
 
         # Установка таймера тренировки.
         # base_seconds — int (round * 60), adjusted_seconds — float после

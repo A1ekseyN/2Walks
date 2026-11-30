@@ -241,7 +241,6 @@
                 <small style="color: var(--pico-color-pumpkin-600, #b45309);">❌ {{ steps_error }}</small>
                 {% endif %}
                 <form hx-post="/web/steps" hx-target="#status-bar" hx-swap="innerHTML"
-                      hx-disabled-elt="this"
                       style="margin-top: 0.5rem; display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;">
                     <input name="steps" type="number"
                            min="{{ state.steps.today + 1 }}"
@@ -328,7 +327,6 @@
             <small>Выбери навык — каждое нажатие +1. Отменить нельзя.</small>
         </p>
         <form hx-post="/web/level/allocate" hx-target="#status-bar" hx-swap="innerHTML"
-              hx-disabled-elt="this"
               style="display: flex; flex-direction: column; gap: 0.25rem; margin: 0;">
             {% for skill in skill_options %}
             <button type="submit" name="skill" value="{{ skill.key }}"
@@ -536,7 +534,6 @@
             </p>
             {% if work_max_add_hours > 0 %}
             <form hx-post="/web/work/add_hours" hx-target="#status-bar" hx-swap="innerHTML"
-                  hx-disabled-elt="this"
                   style="display: flex; flex-direction: column; gap: 0.25rem; margin: 0;">
                 {% for opt in work_add_hour_options %}
                 <button type="submit" name="hours" value="{{ opt.h }}"
@@ -566,7 +563,6 @@
                 </div>
                 {% if vacancy.max_hours > 0 %}
                 <form hx-post="/web/work/start" hx-target="#status-bar" hx-swap="innerHTML"
-                      hx-disabled-elt="this"
                       style="display: flex; flex-direction: column; gap: 0.25rem; margin: 0.25rem 0 0 0;">
                     <input type="hidden" name="work_type" value="{{ vacancy.key }}">
                     {% for opt in vacancy.hour_options %}
@@ -640,7 +636,6 @@
                     {% endif %}
                     {% if adv.can_afford %}
                     <form hx-post="/web/adventure/start" hx-target="#status-bar" hx-swap="innerHTML"
-                          hx-disabled-elt="this"
                           hx-confirm="Отправить персонажа в «{{ adv.label }}»? Спишется 🏃 {{ adv.cost_steps }} + 🔋 {{ adv.cost_energy }}, продлится ~{{ format_minutes(adv.cost_time_min) }}."
                           style="margin: 0.25rem 0 0 0;">
                         <input type="hidden" name="adv_name" value="{{ adv.name }}">
@@ -694,7 +689,6 @@
                Игрок видит компактный список, разворачивает только интересные.
                Несколько можно открыть одновременно (без JS-accordion). #}
             <form hx-post="/web/gym/start" hx-target="#status-bar" hx-swap="innerHTML"
-                  hx-disabled-elt="this"
                   style="display: flex; flex-direction: column; gap: 0.25rem; margin: 0;">
                 {% for skill in gym_skills %}
                 <details style="padding: 0.25rem 0.5rem; margin: 0.1rem 0;">

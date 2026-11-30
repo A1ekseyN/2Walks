@@ -81,12 +81,16 @@ class Work:
             hour_time = round(60 - ((60 / 100) * state.gym.speed_skill + equipment_speed_skill_bonus(state) + state.char_level.skill_speed))
             print(f'В этой локации можно устроится на работу. '
                   f'\nОплата почасовая 🕑: 1 час = {time(hour_time)}')
-            print('\nНа данный момент доступны вакансии:'
-                  f'\n\t1. Сторож     - 💰: {Fore.LIGHTYELLOW_EX}2{Style.RESET_ALL} $ (🏃: {self.work_requirements["watchman"]["steps"]} + 🔋: 4)'
-                  f'\n\t2. Завод      - 💰: {Fore.LIGHTYELLOW_EX}5{Style.RESET_ALL} $ (🏃: {self.work_requirements["factory"]["steps"]} + 🔋: 7)'
-                  f'\n\t3. Курьер     - 💰: {Fore.LIGHTYELLOW_EX}10{Style.RESET_ALL} $ (🏃: {self.work_requirements["courier_foot"]["steps"]} + 🔋: 10)'
-                  f'\n\t4. Экспедитор - 💰: {Fore.LIGHTYELLOW_EX}50{Style.RESET_ALL} $ (🏃: {self.work_requirements["forwarder"]["steps"]} + 🔋: 50)'
-                  '\n\t0. Вернуться назад.')
+            # Цифры — из work_requirements (раньше энергия и зарплата были
+            # литералами: у Экспедитора стояло «🔋: 50» при реальных 30).
+            print('\nНа данный момент доступны вакансии:')
+            for num, (key, label) in enumerate((
+                    ('watchman', 'Сторож    '), ('factory', 'Завод     '),
+                    ('courier_foot', 'Курьер    '), ('forwarder', 'Экспедитор')), start=1):
+                req = self.work_requirements[key]
+                print(f'\t{num}. {label} - 💰: {Fore.LIGHTYELLOW_EX}{req["salary"]}{Style.RESET_ALL} $ '
+                      f'(🏃: {req["steps"]} + 🔋: {req["energy"]})')
+            print('\t0. Вернуться назад.')
             working = input('\nВыберите вакансию, или вернитесь обратно:\n>>> ')
             if working in choices:
                 self.ask_hours(choices[working])
@@ -113,15 +117,9 @@ class Work:
             per_hour_energy = self.work_requirements[work]['energy']
             max_available_hours = max_work_hours(state, self.work_requirements[work])
 
-            # 4.22 — отображение optimized total energy за max_available_hours.
-            max_total_energy = apply_energy_optimization_work(max_available_hours * per_hour_energy, state)
-            print(f'Max work hours: {Fore.LIGHTBLUE_EX}{max_available_hours}{Style.RESET_ALL} '
-                  f'({Fore.LIGHTCYAN_EX}{max_available_hours * self.work_requirements[work]["steps"]}{Style.RESET_ALL} шагов, '
-                  f'{Fore.LIGHTGREEN_EX}{max_total_energy}{Style.RESET_ALL} энергии, '
-                  f'{Fore.LIGHTYELLOW_EX}{format_money(max_available_hours * effective_salary)}{Style.RESET_ALL} $ заработка).')
-
             if max_available_hours < 1:
-                # Не хватает даже на 1 ч — не предлагаем несуществующий диапазон.
+                # Не хватает даже на 1 ч — не предлагаем несуществующий диапазон и не
+                # печатаем «Max work hours: 0 (…, 1 энергии)» (6.33.7).
                 shortfall = format_resource_shortfall(
                     steps_need=self.work_requirements[work]['steps'], steps_have=state.steps.can_use,
                     energy_need=apply_energy_optimization_work(per_hour_energy, state),
@@ -129,6 +127,13 @@ class Work:
                 )
                 print(f'\n{Fore.RED}Не хватает ресурсов даже на 1 час:{Style.RESET_ALL} {shortfall}')
                 return
+
+            # 4.22 — отображение optimized total energy за max_available_hours.
+            max_total_energy = apply_energy_optimization_work(max_available_hours * per_hour_energy, state)
+            print(f'Max work hours: {Fore.LIGHTBLUE_EX}{max_available_hours}{Style.RESET_ALL} '
+                  f'({Fore.LIGHTCYAN_EX}{max_available_hours * self.work_requirements[work]["steps"]}{Style.RESET_ALL} шагов, '
+                  f'{Fore.LIGHTGREEN_EX}{max_total_energy}{Style.RESET_ALL} энергии, '
+                  f'{Fore.LIGHTYELLOW_EX}{format_money(max_available_hours * effective_salary)}{Style.RESET_ALL} $ заработка).')
 
             raw = input(f'\nВведите количество рабочих часов: 1 - {max_available_hours}.'
                         f'\nm. Max ({max_available_hours} ч).\n0. Выход.\n>>> ').strip().lower()
