@@ -96,8 +96,8 @@ http://192.168.0.201:8008
 | Endpoint | Body | Назначение |
 |---|---|---|
 | `POST /api/steps` / `POST /web/steps` | `{steps: int}` | Ввод шагов (max-merge, > текущего today). |
-| `POST /api/work/start` / `POST /web/work/start` | `{work_type, hours}` | Начать смену (1-8 ч, 4 вакансии). |
-| `POST /api/work/add_hours` / `POST /web/work/add_hours` | `{hours}` | Добавить часы к активной смене. |
+| `POST /api/work/start` / `POST /web/work/start` | `{work_type, hours}` | Начать смену (1-24 ч за один запрос, 4 вакансии). В web — кнопки 1..8 ч и, если ресурсов хватает на 9+ ч, кнопка «Max» на весь доступный максимум. Часы вне 1-24: API → 422, Form → текст ошибки во фрагменте; больше, чем позволяют ресурсы → `ok: false` / текст ошибки, без списаний. |
+| `POST /api/work/add_hours` / `POST /web/work/add_hours` | `{hours}` | Добавить часы к активной смене (1-24 за один запрос; в web — кнопки +1..+8 и «Max» при максимуме 9+ ч). Общая длина смены не ограничена. |
 | `POST /api/gym/start` / `POST /web/gym/start` | `{skill_name}` | Прокачка Gym-навыка. |
 | `POST /api/level/allocate` / `POST /web/level/allocate` | `{skill}` | Распределить очко уровня (после level-up). |
 | `POST /api/adventure/start` / `POST /web/adventure/start` | `{adv_name}` | Стартовать прогулку (4.48.3, 0.2.4s). Auto-finalize при таймере, drop-banner. |
@@ -145,7 +145,7 @@ curl -X POST http://127.0.0.1:8008/api/equipment/wear \
 
 В постоянно видимой Stats-секции — только текущие цифры (Steps + form, Energy, Money, Level + progress). Под ней — `⏱ Активные сессии` блок (показывается только если что-то активно). Дальше collapsible-блоки действий и просмотра, свёрнутые по умолчанию:
 
-- **🏭 Работа** — стартовать смену (вакансия + часы) или добавить часы к активной (4.48.5).
+- **🏭 Работа** — стартовать смену (вакансия + часы) или добавить часы к активной (4.48.5). Кнопки 1–8 ч; если ресурсов хватает на 9 ч и больше — под ними выделенная кнопка «Max» (до 24 ч за одно нажатие, 0.2.7l).
 - **🗺 Приключение** — 7 прогулок с прогрессивной разблокировкой, drop probabilities и стартом (4.48.3, 0.2.4s). Locked прогулки — greyed-out с unlock hint.
 - **🏋 Спортзал** — прокачка Gym-навыков (4.48.4).
 - **🏦 Банк** — депозиты + кредиты (4.48.9, 0.2.4w). Auto-accrue процентов на каждом render. Summary inline: active deposit/loan суммы или 🔒 при skill=0. Деп+Кред sub-blocks с inline формами; critical ops (take_loan, *_all) с `hx-confirm`. Take_loan confirm включает текущую rate-инфо.

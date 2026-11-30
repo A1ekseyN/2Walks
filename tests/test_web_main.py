@@ -1467,7 +1467,7 @@ def test_inventory_items_still_in_dom_when_collapsed():
 
 def _state_for_work(steps_can_use=8000, energy=80):
     """Подготовленный state с достаточными ресурсами для всех вакансий
-    (factory @500/7 = 16 ч / 11 ч; cap 8 → 8 ч). Для forwarder (@5000/30)
+    (factory @500/7 = 16 ч / 11 ч → 8 почасовых кнопок + Max 11 ч). Для forwarder (@5000/30)
     хватит на 1 ч (8000/5000=1, 80/30=2 → min 1)."""
     state = GameState.default_new_game()
     state.steps.today = steps_can_use
@@ -1558,14 +1558,15 @@ def test_web_work_renders_add_hours_form_when_active():
 
 
 def test_web_work_max_hours_button_count_caps_at_8():
-    """Cap = 8 кнопок даже если ресурсов хватает на 100 часов."""
+    """Почасовых кнопок не больше 8, даже если ресурсов хватает на большее;
+    после них — одна кнопка «Max» на весь доступный максимум."""
     state = _state_for_work(steps_can_use=10_000_000, energy=10000)
     _setup_state(state)
     with TestClient(app) as client:
         response = client.get("/status")
     body = response.text
-    # У watchman (@200 шагов/4 эн) с такими ресурсами max должно быть >> 8 — но cap 8.
-    # Считаем кнопки в первой watchman-форме: hidden input value="watchman" + 8 hours-button'ов.
+    # У watchman (@200 шагов/4 эн) почасовых кнопок 8, max = 12 (энергия зажата в energy_max).
+    # Считаем кнопки в первой watchman-форме: hidden input + 8 почасовых + Max.
     work_pos = body.find('id="work"')
     work_section = body[work_pos:work_pos + 8000]
     # Найти watchman article (hidden input value="watchman")
@@ -1574,10 +1575,15 @@ def test_web_work_max_hours_button_count_caps_at_8():
     # До </form>
     form_end = work_section.find('</form>', watchman_form_start)
     watchman_form = work_section[watchman_form_start:form_end]
-    # Кнопки 1ч..8ч — ровно 8 штук, не больше.
+    # Кнопки 1ч..8ч — ровно 8 штук, затем Max. Энергия зажата в energy_max
+    # (50) → watchman @4 эн/ч = 12 ч.
     import re
     btns = re.findall(r'name="hours" value="(\d+)"', watchman_form)
-    assert btns == ["1", "2", "3", "4", "5", "6", "7", "8"]
+    assert btns == ["1", "2", "3", "4", "5", "6", "7", "8", "12"]
+    assert watchman_form.count('data-work-max') == 1
+    assert "Max · 12h 🕑 12h · 🏃 -2400 · 🔋 -48 · 💰 +24.00" in watchman_form
+    # Max стоит ПОСЛЕ кнопки 8h.
+    assert watchman_form.find('value="8"') < watchman_form.find('data-work-max')
 
 
 def test_web_work_no_button_when_not_enough_resources():
@@ -1709,11 +1715,12 @@ def test_api_work_start_with_valid_params():
 
 
 def test_api_work_start_with_invalid_hours_pydantic_422():
-    """Pydantic ловит hours=0/9 до того, как доходит до handler'а."""
+    """Pydantic ловит hours=0/25 до того, как доходит до handler'а
+    (потолок на один запуск — WORK_MAX_HOURS = 24)."""
     _setup_state(_state_for_work())
     with TestClient(app) as client:
         r1 = client.post("/api/work/start", json={"work_type": "watchman", "hours": 0})
-        r2 = client.post("/api/work/start", json={"work_type": "watchman", "hours": 9})
+        r2 = client.post("/api/work/start", json={"work_type": "watchman", "hours": 25})
     assert r1.status_code == 422
     assert r2.status_code == 422
 
@@ -3129,12 +3136,186 @@ def test_dashboard_context_provides_work_add_hour_options_when_active():
     with TestClient(app) as client:
         response = client.get("/status")
     body = response.text
-    # max_hours = min(4000/200, 40/4, 8) = min(20, 10, 8) = 8 → 8 кнопок.
+    # Энергия на рендере регенится до energy_max (50): max = min(4000/200,
+    # 50/4) = 12 → 8 почасовых кнопок + «Max» на 12 ч.
     import re
     btns = re.findall(r'name="hours" value="(\d+)"', body)
-    assert btns == ["1", "2", "3", "4", "5", "6", "7", "8"]
-    # Последняя кнопка — 8h, формула *8.
+    assert btns == ["1", "2", "3", "4", "5", "6", "7", "8", "12"]
+    # Последняя почасовая кнопка — 8h, формула *8.
     assert "+8h 🕑 8h · 🏃 -1600 · 🔋 -32 · 💰 +16" in body
+    assert "Max · +12h 🕑 12h · 🏃 -2400 · 🔋 -48 · 💰 +24.00" in body
+
+
+# ===== Work: кнопка «Max» (0.2.7l) =====
+
+def _watchman_form(body: str) -> str:
+    section = body[body.find('id="work"'):]
+    start = section.find('value="watchman"')
+    return section[start:section.find('</form>', start)]
+
+
+@pytest.mark.parametrize('steps, expected', [
+    (600, ["1", "2", "3"]),                                   # максимум 3 ч
+    (1600, ["1", "2", "3", "4", "5", "6", "7", "8"]),         # максимум ровно 8 ч
+])
+def test_work_no_max_button_when_max_is_8_or_less(steps, expected):
+    """Максимум <= 8 ч: только почасовые кнопки, «Max» не показывается."""
+    state = _state_for_work(steps_can_use=steps, energy=50)   # watchman 200 ш/ч
+    _setup_state(state)
+    with TestClient(app) as client:
+        form = _watchman_form(client.get("/status").text)
+    import re
+    assert re.findall(r'name="hours" value="(\d+)"', form) == expected
+    assert 'data-work-max' not in form
+
+
+def test_work_max_button_appears_from_9_hours():
+    """Максимум 9 ч: 8 почасовых кнопок + «Max · 9h»."""
+    state = _state_for_work(steps_can_use=1800, energy=50)
+    _setup_state(state)
+    with TestClient(app) as client:
+        form = _watchman_form(client.get("/status").text)
+    import re
+    assert re.findall(r'name="hours" value="(\d+)"', form)[-2:] == ["8", "9"]
+    assert "Max · 9h" in form
+
+
+def test_work_add_hours_no_max_button_when_max_is_8_or_less():
+    state = _state_for_work(steps_can_use=1000, energy=50)    # +5 ч
+    state.work.active = True
+    state.work.work_type = "watchman"
+    state.work.salary = 2
+    state.work.hours = 1
+    state.work.start = datetime.now() - timedelta(minutes=30)
+    state.work.end = datetime.now() + timedelta(hours=1)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status").text
+    assert "+5h" in body
+    assert 'data-work-max' not in body
+
+
+def test_work_no_max_button_when_cannot_afford_one_hour():
+    state = _state_for_work(steps_can_use=100, energy=50)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status").text
+    assert 'data-work-max' not in body
+
+
+def test_work_max_capped_at_24_hours():
+    """Ресурсов на 30 ч — «Max» обрезан до WORK_MAX_HOURS (24)."""
+    from web.main import _max_work_hours, _max_hour_option
+    from work import WORK_MAX_HOURS, Work
+    state = _state_for_work(steps_can_use=1_000_000, energy=120)
+    req = Work(state).work_requirements['watchman']        # 4 эн/ч → 30 ч по энергии
+    assert _max_work_hours(state, req) == WORK_MAX_HOURS == 24
+    opt = _max_hour_option(state, req, 24)
+    assert (opt["h"], opt["steps"], opt["energy"]) == (24, 4800, 96)
+    assert _max_hour_option(state, req, 9)["h"] == 9
+    assert _max_hour_option(state, req, 8) is None
+    assert _max_hour_option(state, req, 0) is None
+
+
+def test_web_work_start_with_max_hours_above_8():
+    """Клик по «Max» (12 ч) стартует смену на 12 ч одним запросом."""
+    state = _state_for_work(steps_can_use=10_000, energy=50)
+    _setup_state(state)
+    with TestClient(app) as client:
+        r = client.post("/web/work/start", data={"work_type": "watchman", "hours": "12"})
+    assert r.status_code == 200
+    assert state.work.active and state.work.hours == 12
+    assert state.steps.used == 12 * 200
+
+
+def test_api_work_start_rejects_hours_above_resources():
+    """24 ч проходит Pydantic, но режется проверкой ресурсов — без мутаций."""
+    state = _state_for_work(steps_can_use=10_000, energy=50)
+    _setup_state(state)
+    with TestClient(app) as client:
+        r = client.post("/api/work/start", json={"work_type": "watchman", "hours": 24})
+    assert r.json()["ok"] is False
+    assert "максимум 12 ч" in r.json()["error"]
+    assert not state.work.active
+    assert state.steps.used == 0
+    assert state.energy == 50
+
+
+def test_work_shortage_error_reports_optimized_energy():
+    """Текст ошибки показывает энергию с учётом навыка экономии (как кнопки),
+    а не сырую hours × per_hour."""
+    from web.main import _validate_and_apply_work
+    state = _state_for_work(steps_can_use=10_000, energy=50)
+    state.gym.energy_optimization_work = 25
+    err = _validate_and_apply_work(state, "watchman", 24)   # 96 сырых → 72
+    assert "72 🔋" in err and "96 🔋" not in err
+
+
+def test_web_work_click_rendered_max_button_starts_that_shift():
+    """Сквозной сценарий: значение из отрисованной кнопки «Max» → POST →
+    смена ровно на столько часов."""
+    import re
+    state = _state_for_work(steps_can_use=10_000, energy=50)
+    _setup_state(state)
+    with TestClient(app) as client:
+        form = _watchman_form(client.get("/status").text)
+        max_btn = re.search(r'name="hours" value="(\d+)" data-work-max', form)
+        assert max_btn is not None
+        hours = int(max_btn.group(1))
+        assert hours > 8
+        # «Max» — единственная выделенная (не outline) кнопка формы.
+        tag = form[form.rfind('<button', 0, max_btn.start()):max_btn.end() + 80]
+        assert 'class="outline"' not in tag
+        r = client.post("/web/work/start", data={"work_type": "watchman", "hours": str(hours)})
+    assert r.status_code == 200
+    assert state.work.active and state.work.hours == hours
+
+
+def test_web_work_form_rejects_hours_out_of_range():
+    """Form-путь (без Pydantic): 25 и 0 дают текст ошибки, смена не стартует."""
+    state = _state_for_work(steps_can_use=1_000_000, energy=50)
+    _setup_state(state)
+    with TestClient(app) as client:
+        r25 = client.post("/web/work/start", data={"work_type": "watchman", "hours": "25"})
+        r0 = client.post("/web/work/start", data={"work_type": "watchman", "hours": "0"})
+    assert "Часы должны быть в диапазоне 1-24" in r25.text
+    assert "Часы должны быть в диапазоне 1-24" in r0.text
+    assert not state.work.active
+
+
+def test_api_work_add_hours_above_8_and_bound():
+    state = _state_for_work(steps_can_use=10_000, energy=50)
+    state.work.active = True
+    state.work.work_type = "watchman"
+    state.work.salary = 2
+    state.work.hours = 2
+    state.work.start = datetime.now() - timedelta(minutes=30)
+    state.work.end = datetime.now() + timedelta(hours=1)
+    _setup_state(state)
+    with TestClient(app) as client:
+        r25 = client.post("/api/work/add_hours", json={"hours": 25})
+        r12 = client.post("/api/work/add_hours", json={"hours": 12})
+    assert r25.status_code == 422
+    assert r12.status_code == 200 and r12.json()["ok"] is True
+    assert state.work.hours == 14
+
+
+def test_web_work_add_hours_with_max_above_8():
+    state = _state_for_work(steps_can_use=10_000, energy=50)
+    state.work.active = True
+    state.work.work_type = "watchman"
+    state.work.salary = 2
+    state.work.hours = 2
+    state.work.start = datetime.now() - timedelta(minutes=30)
+    state.work.end = datetime.now() + timedelta(hours=1)
+    _setup_state(state)
+    with TestClient(app) as client:
+        end_before = state.work.end
+        r = client.post("/web/work/add_hours", data={"hours": "12"})
+    assert r.status_code == 200
+    assert state.work.hours == 14
+    # Окончание смены сдвинулось на 12 ч (без speed-бонусов).
+    assert abs((state.work.end - end_before).total_seconds() - 12 * 3600) < 5
 
 
 # ===== 4.50.2 — Pending drop UI + endpoints =====

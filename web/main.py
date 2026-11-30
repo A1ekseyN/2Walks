@@ -62,7 +62,10 @@ from level import CharLevel
 from locations import icon_loc
 from skill_bonus import stamina_skill_bonus_def
 from web.sync import get_last_reload, persist_state_to_cloud, try_reload_state
-from work import Work, _speed_bonus_pct, work_check_done
+from work import (
+    WORK_HOUR_BUTTONS, WORK_MAX_HOURS, Work, _speed_bonus_pct, max_work_hours,
+    work_check_done,
+)
 
 
 from version import VERSION
@@ -77,25 +80,14 @@ _WORK_DISPLAY = {
 
 
 def _max_work_hours(state, requirements: dict) -> int:
-    """Сколько часов работы покрывают текущие ресурсы (cap 8).
+    """Сколько часов работы покрывают текущие ресурсы (потолок WORK_MAX_HOURS = 24).
 
-    Since 0.2.4j (task 4.22) — energy cap учитывает `apply_energy_optimization_work`
-    (total approach): loop ищет максимальное h при котором optimized total ≤
-    state.energy. Без этого max_hours был бы консервативным.
+    Делегирует в `work.max_work_hours` — единый расчёт с CLI. Energy cap
+    учитывает `apply_energy_optimization_work` (total approach, 4.22).
+    Почасовых кнопок в UI — не больше WORK_HOUR_BUTTONS (8); всё, что выше,
+    доступно кнопкой «Max».
     """
-    from bonus import apply_energy_optimization_work
-    steps_cap = state.steps.can_use // requirements['steps'] if requirements['steps'] > 0 else 0
-    per_hour_energy = requirements['energy']
-    if per_hour_energy > 0:
-        # Loop по убыванию (max 8 итераций).
-        energy_cap = 0
-        for h in range(8, 0, -1):
-            if apply_energy_optimization_work(per_hour_energy * h, state) <= state.energy:
-                energy_cap = h
-                break
-    else:
-        energy_cap = 8
-    return int(min(steps_cap, energy_cap, 8))
+    return max_work_hours(state, requirements)
 
 
 def _format_real_time(minutes: int) -> str:
@@ -124,22 +116,36 @@ def _build_hour_options(state, req: dict, max_hours: int) -> list:
     Шаблон рендерит формат
     `{h}h 🕑 {real_time} · 🏃 -{steps} · 🔋 -{energy} · 💰 +{salary}` без
     арифметики в Jinja (4.48.5 follow-up — pre-compute в Python).
+
+    Почасовых кнопок не больше WORK_HOUR_BUTTONS (8), даже если `max_hours`
+    больше — остальное покрывает кнопка «Max» (`_max_hour_option`).
     """
+    return [_hour_option(state, req, h)
+            for h in range(1, min(max_hours, WORK_HOUR_BUTTONS) + 1)]
+
+
+def _hour_option(state, req: dict, h: int) -> dict:
+    """Данные одной кнопки выбора часов: `{h, steps, energy, salary, real_time}`."""
     from bonus import apply_energy_optimization_work
     speed_bonus_pct = _speed_bonus_pct(state)
     effective_salary = apply_earnings_boost(req['salary'], state)
-    return [
-        {
-            "h": h,
-            "steps": h * req['steps'],
-            # 0.2.4j (task 4.22) — apply_energy_optimization_work на TOTAL
-            # (per_hour × h), не per-hour. Это убирает плато на low-base работах.
-            "energy": apply_energy_optimization_work(h * req['energy'], state),
-            "salary": round(h * effective_salary, 2),
-            "real_time": _format_real_time(round(h * 60 * (1 - speed_bonus_pct / 100))),
-        }
-        for h in range(1, max_hours + 1)
-    ]
+    return {
+        "h": h,
+        "steps": h * req['steps'],
+        # 0.2.4j (task 4.22) — apply_energy_optimization_work на TOTAL
+        # (per_hour × h), не per-hour. Это убирает плато на low-base работах.
+        "energy": apply_energy_optimization_work(h * req['energy'], state),
+        "salary": round(h * effective_salary, 2),
+        "real_time": _format_real_time(round(h * 60 * (1 - speed_bonus_pct / 100))),
+    }
+
+
+def _max_hour_option(state, req: dict, max_hours: int) -> Optional[dict]:
+    """Данные кнопки «Max» — запуск на весь доступный максимум (до
+    WORK_MAX_HOURS) одним кликом. Только когда максимум больше числа
+    почасовых кнопок (9+ ч); при максимуме <= 8 почасовых кнопок достаточно
+    — возвращает None."""
+    return _hour_option(state, req, max_hours) if max_hours > WORK_HOUR_BUTTONS else None
 
 
 def _work_one_hour_shortfall(state, req: dict) -> str:
@@ -175,6 +181,7 @@ def _build_work_vacancies(state) -> list:
             "salary_per_hour": apply_earnings_boost(req['salary'], state),
             "max_hours": max_hours,
             "hour_options": _build_hour_options(state, req, max_hours),
+            "max_option": _max_hour_option(state, req, max_hours),
             # Дефицит на +1 ч (когда max_hours=0) — для осмысленного сообщения.
             "shortfall": _work_one_hour_shortfall(state, req) if max_hours == 0 else "",
         })
@@ -342,15 +349,17 @@ def _validate_and_apply_work(state, work_type: str, hours: int) -> Optional[str]
     Используется тремя endpoint'ами (web/api start + add_hours)."""
     if work_type not in _WORK_DISPLAY:
         return f"Неизвестная вакансия: {work_type}"
-    if not (1 <= hours <= 8):
-        return f"Часы должны быть в диапазоне 1-8 (было: {hours})"
+    if not (1 <= hours <= WORK_MAX_HOURS):
+        return f"Часы должны быть в диапазоне 1-{WORK_MAX_HOURS} (было: {hours})"
 
     work_helper = Work(state)
     req = work_helper.work_requirements[work_type]
     max_hours = _max_work_hours(state, req)
     if hours > max_hours:
+        from bonus import apply_energy_optimization_work
+        need_energy = apply_energy_optimization_work(hours * req['energy'], state)
         return (f"Не хватает ресурсов: максимум {max_hours} ч "
-                f"(нужно {hours * req['steps']} 🏃 + {hours * req['energy']} 🔋)")
+                f"(нужно {hours * req['steps']} 🏃 + {need_energy} 🔋)")
 
     # Work.check_requirements делает try_spend + start_work.
     if not work_helper.check_requirements(work_type, hours):
@@ -1018,15 +1027,17 @@ def _dashboard_context(request: Request, steps_error: Optional[str] = None,
 
     # Work UI: либо меню вакансий (когда не работаешь), либо форма "+N часов"
     # (когда уже работаешь). Расчёт max_hours и pre-computed hour_options
-    # делаем в Python — Jinja остаётся тонким слоем рендера. Cap = 8 часов
-    # (как в CLI Work.ask_hours).
+    # делаем в Python — Jinja остаётся тонким слоем рендера. Почасовых кнопок
+    # до 8, кнопка «Max» — до WORK_MAX_HOURS (24), как в CLI Work.ask_hours.
     work_add_shortfall = ""
+    work_add_max_option = None
     if state.work.active and state.work.work_type:
         work_vacancies = []
         work_helper = Work(state)
         cur_req = work_helper.work_requirements.get(state.work.work_type)
         work_max_add_hours = _max_work_hours(state, cur_req) if cur_req else 0
         work_add_hour_options = _build_hour_options(state, cur_req, work_max_add_hours) if cur_req else []
+        work_add_max_option = _max_hour_option(state, cur_req, work_max_add_hours) if cur_req else None
         # Не хватает даже на +1 ч — показать конкретный дефицит (4.48.x).
         if cur_req and work_max_add_hours == 0:
             work_add_shortfall = _work_one_hour_shortfall(state, cur_req)
@@ -1113,6 +1124,7 @@ def _dashboard_context(request: Request, steps_error: Optional[str] = None,
         "work_vacancies": work_vacancies,
         "work_max_add_hours": work_max_add_hours,
         "work_add_hour_options": work_add_hour_options,
+        "work_add_max_option": work_add_max_option,
         "work_add_shortfall": work_add_shortfall,
         "work_error": work_error,
         # 4.50.2 — Pending drop UI: баннер + inline кнопки в инвентаре.
@@ -1462,12 +1474,12 @@ async def web_steps(request: Request, steps: int = Form(...)):
 class WorkStartRequest(BaseModel):
     """Body для POST /api/work/start."""
     work_type: str = Field(..., description="Ключ вакансии: watchman / factory / courier_foot / forwarder.")
-    hours: int = Field(..., ge=1, le=8, description="Кол-во рабочих часов (1-8).")
+    hours: int = Field(..., ge=1, le=WORK_MAX_HOURS, description=f"Кол-во рабочих часов (1-{WORK_MAX_HOURS}).")
 
 
 class WorkAddHoursRequest(BaseModel):
     """Body для POST /api/work/add_hours."""
-    hours: int = Field(..., ge=1, le=8, description="Сколько часов добавить (1-8).")
+    hours: int = Field(..., ge=1, le=WORK_MAX_HOURS, description=f"Сколько часов добавить (1-{WORK_MAX_HOURS}).")
 
 
 def _work_state_snapshot(state) -> dict:

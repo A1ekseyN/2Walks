@@ -2791,7 +2791,7 @@ User feedback 27.05.2026: раньше форму ввода шагов откр
 - `POST /web/work/start` (Form) — старт смены, возвращает HTML-фрагмент.
 - `POST /web/work/add_hours` (Form) — добавить часы к активной смене (берёт `state.work.work_type` из state — UI не даёт сменить вакансию посреди смены, как в CLI).
 - `POST /api/work/start` (JSON) + `POST /api/work/add_hours` (JSON) — для curl / future iPhone Shortcut.
-- 4 вакансии (`watchman / factory / courier_foot / forwarder`) с кнопками часов 1..N (cap 8). N = `min(steps/req, energy/req, 8)`, считается в Python (`_max_work_hours`).
+- 4 вакансии (`watchman / factory / courier_foot / forwarder`) с кнопками часов 1..N (не больше 8) + кнопка «Max» (с 0.2.7l — весь доступный максимум одним кликом, потолок 24 ч на одно нажатие; показывается только при максимуме 9+ ч). N считает `work.max_work_hours` (единый для CLI и web; до 0.2.7l было `min(steps/req, energy/req, 8)`).
 - Auto-finalize смены: `work_check_done(state)` вызывается на каждый рендер `_dashboard_context()` — F5 / любой POST автоматически закроет смену, начислит зарплату и обнулит `state.work`. CLI не нужен для claim'а.
 - Известное ограничение: если игрок никогда не зайдёт на web после `state.work.end`, смена не финализируется до следующего захода (или CLI tick'а). Не критично, но см. 4.48.5.1 ниже.
 

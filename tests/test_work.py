@@ -237,3 +237,119 @@ def test_work_choice_recovers_from_invalid_input_without_recursion(monkeypatch):
     work = Work(state)
     result = work.work_choice()  # должна вернуть без RecursionError
     assert result == '0'
+
+
+# ----- Кнопка / ввод «Max» и потолок 24 ч (0.2.7l) -----
+
+def test_max_work_hours_limited_by_steps_energy_and_cap():
+    from work import WORK_MAX_HOURS, max_work_hours
+    state = GameState.default_new_game()
+    req = Work(state).work_requirements['watchman']       # 200 ш/ч, 4 эн/ч
+    state.steps.can_use, state.energy = 10_000, 50
+    assert max_work_hours(state, req) == 12                # по энергии
+    state.steps.can_use, state.energy = 1_000, 50
+    assert max_work_hours(state, req) == 5                 # по шагам
+    state.steps.can_use, state.energy = 1_000_000, 500
+    assert max_work_hours(state, req) == WORK_MAX_HOURS == 24
+    state.steps.can_use, state.energy = 100, 500
+    assert max_work_hours(state, req) == 0
+
+
+@pytest.mark.parametrize('typed', ['m', 'ь', 'max', ' M '])
+def test_ask_hours_m_starts_max_shift(monkeypatch, typed):
+    """CLI: ввод «m» (RU «ь», «max», любой регистр) запускает смену на весь
+    доступный максимум (> 8 ч)."""
+    monkeypatch.setattr('builtins.input', lambda *a, **k: typed)
+    state = GameState.default_new_game()
+    state.steps.can_use, state.energy = 10_000, 50
+    Work(state).ask_hours('watchman')
+    assert state.work.active and state.work.hours == 12
+    assert state.steps.can_use == 10_000 - 2400
+    assert state.energy == 2
+
+
+def test_ask_hours_number_above_8_allowed_up_to_max(monkeypatch):
+    monkeypatch.setattr('builtins.input', lambda *a, **k: '10')
+    state = GameState.default_new_game()
+    state.steps.can_use, state.energy = 10_000, 50
+    Work(state).ask_hours('watchman')
+    assert state.work.hours == 10
+
+
+def test_ask_hours_without_resources_shows_shortfall_and_returns(monkeypatch, capsys):
+    """Не хватает даже на 1 ч — без приглашения с несуществующим диапазоном
+    «1 - 1»: печатаем дефицит и выходим, input не вызывается."""
+    def no_input(*a, **k):
+        raise AssertionError('input не должен вызываться')
+    monkeypatch.setattr('builtins.input', no_input)
+    state = GameState.default_new_game()
+    state.steps.can_use, state.energy = 100, 50
+    Work(state).ask_hours('watchman')
+    assert not state.work.active
+    out = capsys.readouterr().out
+    assert 'Не хватает ресурсов даже на 1 час' in out
+    assert '1 - 1' not in out
+
+
+def test_ask_hours_negative_number_is_rejected(monkeypatch):
+    """«-12» не превращается в смену на 12 ч (раньше abs())."""
+    inputs = iter(['-12', '0', '0'])
+    monkeypatch.setattr('builtins.input', lambda *a, **k: next(inputs))
+    state = GameState.default_new_game()
+    state.steps.can_use, state.energy = 10_000, 50
+    Work(state).ask_hours('watchman')
+    assert not state.work.active
+    assert state.steps.can_use == 10_000
+
+
+def test_ask_hours_no_wear_when_shift_did_not_start(monkeypatch):
+    """check_requirements вернул False → экипировка не изнашивается."""
+    import work as work_module
+    wear_calls = []
+
+    class FakeWear:
+        def __init__(self, state):
+            pass
+
+        def decrease_durability(self, steps):
+            wear_calls.append(steps)
+
+    monkeypatch.setattr(work_module, 'Wear_Equipped_Items', FakeWear)
+    monkeypatch.setattr(Work, 'check_requirements', lambda self, w, h: False)
+    monkeypatch.setattr('builtins.input', lambda *a, **k: '3')
+    state = GameState.default_new_game()
+    state.steps.can_use, state.energy = 10_000, 50
+    Work(state).ask_hours('watchman')
+    assert wear_calls == []
+
+
+def test_ask_hours_m_extends_active_shift(monkeypatch):
+    """CLI: «Добавить часы» → «m» продлевает активную смену на максимум."""
+    inputs = iter(['1', 'm'])
+    monkeypatch.setattr('builtins.input', lambda *a, **k: next(inputs))
+    state = GameState.default_new_game()
+    state.steps.can_use, state.energy = 10_000, 50
+    w = Work(state)
+    w.check_requirements('watchman', 2)          # активная смена на 2 ч
+    w.add_working_hours('watchman')
+    assert state.work.hours == 2 + 10            # энергии осталось 42 → 10 ч
+
+
+def test_max_work_hours_uses_energy_optimization():
+    """Навык экономии энергии увеличивает максимум: при 20 % и энергии 50
+    watchman (4 эн/ч) — 15 ч (60 × 0.8 = 48 ≤ 50), а не 50 // 4 = 12."""
+    from work import max_work_hours
+    state = GameState.default_new_game()
+    state.gym.energy_optimization_work = 20
+    state.steps.can_use, state.energy = 10_000, 50
+    req = Work(state).work_requirements['watchman']
+    assert max_work_hours(state, req) == 15
+
+
+def test_max_work_hours_zero_cost_branches_and_explicit_cap():
+    from work import max_work_hours
+    state = GameState.default_new_game()
+    state.steps.can_use, state.energy = 1_000, 10
+    assert max_work_hours(state, {'steps': 0, 'energy': 5, 'salary': 1}) == 2    # только энергия
+    assert max_work_hours(state, {'steps': 100, 'energy': 0, 'salary': 1}) == 10  # только шаги
+    assert max_work_hours(state, {'steps': 100, 'energy': 0, 'salary': 1}, cap=4) == 4

@@ -20,19 +20,40 @@ def _speed_bonus_pct(state: GameState) -> int:
     return state.gym.speed_skill + equipment_speed_skill_bonus(state) + state.char_level.skill_speed
 
 
-def _max_work_hours_by_energy(state: GameState, per_hour: int, cap: int = 8) -> int:
+# Лимиты часов на ОДИН запуск / одно продление смены (общая длина смены не
+# ограничена — часы складываются).
+WORK_HOUR_BUTTONS = 8    # сколько почасовых кнопок 1..N показывает web
+WORK_MAX_HOURS = 24      # потолок на одно нажатие, включая «Max» (web + CLI + API)
+
+
+def _max_work_hours_by_energy(state: GameState, per_hour: int, cap: int = WORK_MAX_HOURS) -> int:
     """4.22 (0.2.4j) — Максимальное кол-во часов которое игрок может позволить
     себе по энергии С УЧЁТОМ `apply_energy_optimization_work` (total approach).
 
     Без этой логики `max_hours = state.energy // per_hour` был бы слишком
     консервативным — игрок не видит что с оптимизацией мог бы взять больше
     часов. Loop по убыванию h от cap до 1, возвращает первое h при котором
-    optimized total ≤ state.energy. Дёшево (cap=8 итераций).
+    optimized total ≤ state.energy. Дёшево (cap ≤ 24 итераций).
     """
     for h in range(cap, 0, -1):
         if apply_energy_optimization_work(per_hour * h, state) <= state.energy:
             return h
     return 0
+
+
+def max_work_hours(state: GameState, requirements: dict, cap: int = WORK_MAX_HOURS) -> int:
+    """Сколько часов работы покрывают текущие шаги и энергия (не больше `cap`).
+
+    Единый расчёт для CLI (`Work.ask_hours`) и web (`_max_work_hours`):
+    шаги — целочисленным делением, энергия — через
+    `_max_work_hours_by_energy` (учитывает energy_optimization_work).
+    """
+    steps_per_hour = requirements['steps']
+    # Нулевая цена шагов (move_optimization_work >= 100) не ограничивает часы.
+    steps_cap = state.steps.can_use // steps_per_hour if steps_per_hour > 0 else cap
+    per_hour_energy = requirements['energy']
+    energy_cap = _max_work_hours_by_energy(state, per_hour_energy, cap) if per_hour_energy > 0 else cap
+    return int(max(0, min(steps_cap, energy_cap, cap)))
 
 
 class Work:
@@ -87,12 +108,10 @@ class Work:
             work_time_per_hour = round(60 - ((60 / 100) * state.gym.speed_skill + equipment_speed_skill_bonus(state) + state.char_level.skill_speed))
             print(f'Оплата почасовая 🕑: 1 час = {time(work_time_per_hour)}')
 
-            max_hours_by_steps = state.steps.can_use // self.work_requirements[work]['steps']
-            # 4.22 (0.2.4j) — max_hours_by_energy теперь учитывает energy_optimization_work
-            # (total approach). Loop helper — без него max_hours был бы слишком консервативным.
+            # 4.22 (0.2.4j) — максимум учитывает energy_optimization_work (total
+            # approach). Потолок на один запуск — WORK_MAX_HOURS (24).
             per_hour_energy = self.work_requirements[work]['energy']
-            max_hours_by_energy = _max_work_hours_by_energy(state, per_hour_energy)
-            max_available_hours = min(max_hours_by_steps, max_hours_by_energy, 8)
+            max_available_hours = max_work_hours(state, self.work_requirements[work])
 
             # 4.22 — отображение optimized total energy за max_available_hours.
             max_total_energy = apply_energy_optimization_work(max_available_hours * per_hour_energy, state)
@@ -101,16 +120,33 @@ class Work:
                   f'{Fore.LIGHTGREEN_EX}{max_total_energy}{Style.RESET_ALL} энергии, '
                   f'{Fore.LIGHTYELLOW_EX}{format_money(max_available_hours * effective_salary)}{Style.RESET_ALL} $ заработка).')
 
-            try:
-                working_hours = abs(int(input('\nВведите количество рабочих часов: 1 - 8.\n0. Выход.\n>>> ')))
-            except ValueError:
-                print('\nВы ввели неправильные данные. Попробуйте ещё раз.')
-                continue
+            if max_available_hours < 1:
+                # Не хватает даже на 1 ч — не предлагаем несуществующий диапазон.
+                shortfall = format_resource_shortfall(
+                    steps_need=self.work_requirements[work]['steps'], steps_have=state.steps.can_use,
+                    energy_need=apply_energy_optimization_work(per_hour_energy, state),
+                    energy_have=state.energy,
+                )
+                print(f'\n{Fore.RED}Не хватает ресурсов даже на 1 час:{Style.RESET_ALL} {shortfall}')
+                return
+
+            raw = input(f'\nВведите количество рабочих часов: 1 - {max_available_hours}.'
+                        f'\nm. Max ({max_available_hours} ч).\n0. Выход.\n>>> ').strip().lower()
+            if raw in ('m', 'ь', 'max'):   # 'ь' — RU-раскладка клавиши 'm'
+                working_hours = max_available_hours
+            else:
+                try:
+                    # Без abs(): «-12» — опечатка, а не смена на 12 ч.
+                    working_hours = int(raw)
+                except ValueError:
+                    print('\nВы ввели неправильные данные. Попробуйте ещё раз.')
+                    continue
 
             if 1 <= working_hours <= max_available_hours:
-                self.check_requirements(work, working_hours)
-                steps = working_hours * self.work_requirements[work]['steps']
-                Wear_Equipped_Items(state).decrease_durability(steps)
+                # Износ экипировки — только если смена реально стартовала.
+                if self.check_requirements(work, working_hours):
+                    steps = working_hours * self.work_requirements[work]['steps']
+                    Wear_Equipped_Items(state).decrease_durability(steps)
                 return
             if working_hours == 0:
                 self.work_choice()
