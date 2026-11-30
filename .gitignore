@@ -27,3 +27,11 @@ characteristic.csv
 
 # Backup snapshots от scripts/backup_sheets_before_migration.py (1.4.3).
 backup_before_*.json
+
+# BMAD Method (локальный инструмент ревью, 30.11.2026) — держим только
+# локально, в репозиторий и на сервер не идёт. Установка — см.
+# docs/local_setup.md раздел «BMAD: ревью после задачи».
+.claude/skills/
+_bmad/
+_bmad-output/
+skills-lock.json

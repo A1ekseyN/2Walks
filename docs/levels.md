@@ -85,7 +85,7 @@ def calculate_level_from_total_used_steps(self):
 
 Это значит: уровень пересчитывается **каждый раз**, когда игрок возвращается в главное меню и видит строку статуса — то есть практически после любого действия.
 
-Если `new_level != self.level`:
+Если `new_level > self.level` (уровень монотонен — понижение игнорируется, с 0.2.7j, задача 6.26):
 1. Считается разница `level_up_difference = new_level - self.level` (может быть больше 1, если за одно действие прошли сразу несколько порогов).
 2. Обновляется `char_characteristic['char_level']`.
 3. `char_characteristic['char_level_up_skills'] += level_up_difference` — игрок получает очки на распределение.
@@ -120,14 +120,19 @@ def calculate_level_from_total_used_steps(self):
 Функция `progress_to_next_level()` (`level.py:71-81`) возвращает процент прогресса до следующего уровня:
 
 ```python
+if self.level not in self.LEVEL_THRESHOLDS:   # максимальный уровень
+    return 100.0
 current_threshold = 0 if self.level == 0 else self.LEVEL_THRESHOLDS[self.level - 1]
-next_threshold = self.LEVEL_THRESHOLDS.get(self.level, float('inf'))
+next_threshold = self.LEVEL_THRESHOLDS[self.level]
 
-steps_into_level = self.total_used_steps - current_threshold
+steps_into_level = self._effective_xp() - current_threshold
 steps_needed = next_threshold - current_threshold
 
-progress_percentage = (steps_into_level / steps_needed) * 100 if steps_needed > 0 else 100
+progress_percentage = (steps_into_level / steps_needed) * 100
+return max(0.0, min(100.0, progress_percentage))
 ```
+
+**На максимальном уровне** (порога следующего уровня нет) функция сразу возвращает `100.0` — полный бар (с 0.2.7j, задача 6.25). Результат зажат в диапазон 0..100 — на случай, когда сохранённый уровень расходится с XP.
 
 **Как читать:**
 - `current_threshold` — порог текущего уровня (на L0 это 0, на L1 — значение `LEVEL_THRESHOLDS[0] = 10 000`, и т.д.).

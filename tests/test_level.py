@@ -163,3 +163,96 @@ def test_progress_to_next_level_uses_xp_bonus():
     assert cl.progress_to_next_level() == 50.0
 
 
+def test_progress_to_next_level_at_cap_is_100():
+    """6.25 — на максимальном уровне прогресс 100%, а не 0% (шаги / inf)."""
+    state = GameState.default_new_game()
+    max_level = max(CharLevel.LEVEL_THRESHOLDS) + 1
+    state.steps.total_used = 3_000_000
+    state.char_level.level = max_level
+    cl = CharLevel(state)
+    assert cl.progress_to_next_level() == 100.0
+    assert "100.00" in cl.progress_bar()
+    assert "#" * 33 in cl.progress_bar()
+
+
+def test_progress_to_next_level_last_level_before_cap_unchanged():
+    """6.25 — уровень перед кэпом считает прогресс как раньше."""
+    state = GameState.default_new_game()
+    state.steps.total_used = 2_275_000   # середина между 2.05M и 2.5M
+    state.char_level.level = 11
+    assert CharLevel(state).progress_to_next_level() == 50.0
+
+
+def test_update_level_ignores_downgrade(capsys, monkeypatch):
+    """6.26 — XP ниже сохранённого уровня: уровень и очки не трогаем,
+    ни сообщения, ни session-event'а, ни записи в history."""
+    import history
+    logged = []
+    monkeypatch.setattr(history, 'log_event', lambda *a, **kw: logged.append(a))
+    state = GameState.default_new_game()
+    state.steps.total_used = 60_000      # по XP — уровень 3
+    state.char_level.level = 5
+    state.char_level.up_skills = 1
+
+    CharLevel(state).update_level()
+
+    assert state.char_level.level == 5
+    assert state.char_level.up_skills == 1
+    assert state.session_events == []
+    assert logged == []
+    assert "повысил" not in capsys.readouterr().out
+
+
+def test_level_up_after_ignored_downgrade_grants_only_real_levels():
+    """6.26 — после проигнорированного понижения очки начисляются только за
+    уровни сверх сохранённого (не за «повторно пройденные»)."""
+    state = GameState.default_new_game()
+    state.steps.total_used = 60_000      # по XP — уровень 3
+    state.char_level.level = 5
+    state.char_level.up_skills = 0
+    cl = CharLevel(state)
+    cl.update_level()                    # понижение проигнорировано
+
+    state.steps.total_used = 250_000     # по XP — уровень 5: без изменений
+    cl.update_level()
+    assert (state.char_level.level, state.char_level.up_skills) == (5, 0)
+
+    state.steps.total_used = 500_000     # по XP — уровень 6: +1 очко
+    cl.update_level()
+    assert (state.char_level.level, state.char_level.up_skills) == (6, 1)
+
+
+def test_cap_reached_via_xp_bonus_shows_100():
+    """6.25 — кэп, взятый бонусным XP (Inspiration): update_level + 100%."""
+    state = GameState.default_new_game()
+    state.steps.total_used = 2_400_000
+    state.steps.xp_bonus = 100_000.0     # эффективный XP = ровно 2.5M
+    cl = CharLevel(state)
+    cl.update_level()
+    assert state.char_level.level == max(CharLevel.LEVEL_THRESHOLDS) + 1
+    assert cl.progress_to_next_level() == 100.0
+
+
+def test_level_thresholds_strictly_increasing():
+    """Таблица порогов строго возрастает — иначе прогресс делит на ноль."""
+    values = [v for _, v in sorted(CharLevel.LEVEL_THRESHOLDS.items())]
+    assert all(a < b for a, b in zip(values, values[1:]))
+
+
+def test_progress_clamped_to_zero_when_level_above_xp():
+    """Сохранённый уровень выше уровня по XP (понижение игнорируется, 6.26) —
+    прогресс 0%, а не отрицательный; бар ровно 33 символа."""
+    state = GameState.default_new_game()
+    state.steps.total_used = 60_000
+    state.char_level.level = 5
+    cl = CharLevel(state)
+    assert cl.progress_to_next_level() == 0.0
+    assert "[" + "-" * 33 + "]" in cl.progress_bar()
+
+
+def test_progress_clamped_to_100_when_level_below_xp():
+    """Рендер до update_level (уровень отстаёт от XP) — не больше 100%."""
+    state = GameState.default_new_game()
+    state.steps.total_used = 50_000
+    state.char_level.level = 0
+    assert CharLevel(state).progress_to_next_level() == 100.0

@@ -5898,13 +5898,17 @@ Mypy ругается: `Argument "value_input_option"... has incompatible type "
 7. **`_stale_response` вкладывает второй `id="status-bar"`** внутрь существующего (`web/main.py:245-253`) — дубликат id в DOM на 2 сек до самоперезагрузки; при заблокированных inline-script'ах — навсегда.
 8. **`energy_regen_interval == 0` — серверный ZeroDivision** (`functions.py:48-61`): JS guard'ится (`!interval → return`), сервер делит без проверки → при сумме регена-навыков 100 каждый рендер web 500-ит и CLI падает. Сейчас недостижимо (капы: gym 30 + level-очки), но guard дёшев — defence-in-depth (родня 6.13.7).
 
-### 6.25. Level: прогресс-бар на кэпе 12 показывает 0% вместо 100% `[M / S / todo]`
+### 6.25. Level: прогресс-бар на кэпе 12 показывает 0% вместо 100% `[M / S / ✅ done 30.11.2026, 0.2.7j]`
+
+**✅ Исправлено (0.2.7j):** `progress_to_next_level` на максимальном уровне (`level not in LEVEL_THRESHOLDS`) возвращает 100.0. +2 теста.
 
 **Проблема (воспроизведено исполнением):** `progress_to_next_level` (`level.py:98-107`) на максимальном уровне берёт `next_threshold = LEVEL_THRESHOLDS.get(12, inf)` → `steps_needed = inf` → прогресс = `конечное/inf·100 = 0.0`. Guard `if steps_needed > 0` истинен для `inf`, поэтому ветка `else 100` (задуманная ровно под кап) — **мёртвый код**.
 **Последствия:** игрок, апнувшийся на 12-й (2.5M+ шагов!), видит «Уровень 12 [---...---] 0.00 %» в CLI и пустой `<progress>` в web — выглядит как потеря всего прогресса в момент максимального достижения. Станет ещё заметнее после расширения уровней (4.64).
 **Фикс:** явная проверка «на кэпе → 100.0» (`math.isinf(next_threshold)` или `self.level >= max(LEVEL_THRESHOLDS) + 1`).
 
-### 6.26. Level: `update_level` не защищён от понижения — отрицательные skill points `[M / S / todo]`
+### 6.26. Level: `update_level` не защищён от понижения — отрицательные skill points `[M / S / ✅ done 30.11.2026, 0.2.7j]`
+
+**✅ Исправлено (0.2.7j):** guard `new_level > self.level` — понижение молча игнорируется (уровень, up_skills, history, session-event не трогаются). +1 тест.
 
 **Проблема:** `update_level` (`level.py:79-96`) срабатывает на `new_level != self.level` без направления: при `new_level < level` — `up_skills += (отрицательная разница)` → **up_skills уходит в минус**, печатается «Персонаж повысил свой уровень до 4», в history пишется `level_up` с `points_gained=-1`.
 **Достижимость:** эффективный XP может «уменьшиться» относительно сохранённого уровня — например, load через legacy-CSV fallback (pre-0.2.3 CSV без ключа `steps_xp_bonus` → `xp_bonus=0.0` при inspiration-игроке, у которого часть уровней взята бонусным XP). Потратить минус-очки нельзя (web гейтит `< 1`, CLI-меню тоже), но состояние испорчено: следующие N реальных level-up'ов уйдут на «погашение» минуса.
@@ -5914,7 +5918,9 @@ Mypy ругается: `Argument "value_input_option"... has incompatible type "
 
 1. **CLI-статусбар «[+ -1 Skill points]»** (`level.py:116-118`): `!= 0` вместо `> 0` — при отрицательном up_skills (6.26) CLI показывает минус-очки; web защищён (`> 0` в шаблоне).
 2. **Phantom `level_up` при STALE** (`web/main.py:906-911`): `update_level()` в рендере логирует history + session_event ДО persist, результат `persist_state_to_cloud()` игнорируется → при STALE level-up живёт только в RAM, после reload детектится и логируется ВТОРОЙ раз — дубль в history и в баннерах (очки не дублируются — reload откатывает). Родня 6.8.4 (emit_or_defer не покрывает update_level).
-3. **`defer_sync`-рендер может показать прогресс >100%** (`web/main.py:1075`): в shell GET / `char_level_progress` считается БЕЗ предшествующего `update_level()` → при неповышенном уровне «200.00 %» на 1–2 сек до swap'а. CLI безопасен (level_status_bar сначала update_level).
+3. **✅ (0.2.7j — clamp 0..100 в `progress_to_next_level`)** **`defer_sync`-рендер может показать прогресс >100%** (`web/main.py:1075`): в shell GET / `char_level_progress` считается БЕЗ предшествующего `update_level()` → при неповышенном уровне «200.00 %» на 1–2 сек до swap'а. CLI безопасен (level_status_bar сначала update_level).
+4. **Старые сейвы с отрицательным `up_skills` не чинятся** (находка ревью 0.2.7j, 30.11.2026): guard 6.26 предотвращает новые минусы, но уже сохранённый `up_skills < 0` остаётся — следующие level-up'ы уйдут на «погашение». Плюс проигнорированное понижение нигде не логируется (потерянный `xp_bonus` не виден). Фикс: clamp `up_skills >= 0` в `state.from_dict` + warning при `new_level < level`.
+5. **`docs/levels.md` устарел** (находка BMAD-ревью 0.2.7j, 30.11.2026): ссылки на строки `level.py` неверны (`71-81`, `61-69`, `83-88`), разделы 1/4/5 описывают удалённый `char_characteristic`, в шагах level-up нет history-события `level_up` и session-event. Заодно — ссылка `level.py:116-118` в п.1 этого списка съехала (сейчас `progress_bar_lvl_up_message`).
 
 ### 6.28. CLI Gym: `KeyError: 31` на капе таблицы — Спортзал недоступен навсегда `[H / S / todo]`
 

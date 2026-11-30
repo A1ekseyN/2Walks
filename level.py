@@ -79,7 +79,9 @@ class CharLevel:
     def update_level(self) -> None:
         """Update level, если мы переходим на следующий уровень."""
         new_level = self.calculate_level_from_total_used_steps()
-        if new_level != self.level:
+        # 6.26 — уровень монотонен: понижение (например, load из legacy-сейва
+        # без `steps_xp_bonus`) игнорируем, иначе up_skills уходит в минус.
+        if new_level > self.level:
             level_up_difference = new_level - self.level
             old_level = self.level
             self.level = new_level
@@ -96,15 +98,24 @@ class CharLevel:
                 points_gained=level_up_difference)
 
     def progress_to_next_level(self) -> float:
-        """Прогресс до следующего уровня в %, по эффективному XP (с учётом Inspiration)."""
+        """Прогресс до следующего уровня в %, по эффективному XP (с учётом Inspiration).
+
+        На максимальном уровне (порога следующего уровня нет) — всегда 100.0 (6.25).
+        """
+        if self.level not in self.LEVEL_THRESHOLDS:
+            return 100.0
         current_threshold = 0 if self.level == 0 else self.LEVEL_THRESHOLDS[self.level - 1]
-        next_threshold = self.LEVEL_THRESHOLDS.get(self.level, float('inf'))
+        next_threshold = self.LEVEL_THRESHOLDS[self.level]
 
         steps_into_level = self._effective_xp() - current_threshold
         steps_needed = next_threshold - current_threshold
+        if steps_needed <= 0:   # защита от дубля порога в таблице (расширение уровней, 4.64)
+            return 100.0
 
-        progress_percentage = (steps_into_level / steps_needed) * 100 if steps_needed > 0 else 100
-        return progress_percentage
+        progress_percentage = (steps_into_level / steps_needed) * 100
+        # Clamp 0..100: сохранённый уровень может расходиться с XP — выше
+        # (понижение игнорируется, 6.26) или ниже (рендер до update_level).
+        return max(0.0, min(100.0, progress_percentage))
 
     def progress_bar(self, length: int = 33) -> str:
         progress_percentage = self.progress_to_next_level()

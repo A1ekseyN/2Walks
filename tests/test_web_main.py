@@ -354,6 +354,31 @@ def _bonuses_section(body: str) -> str:
     return body.split('<section id="bonuses">')[1].split('</section>')[0]
 
 
+def test_stats_level_progress_100_at_cap():
+    """6.25 — web Stats на максимальном уровне: «12 (100.00 %)» и полный
+    <progress>, а не 0.00 %."""
+    state = GameState.default_new_game()
+    state.steps.total_used = 2_600_000
+    state.char_level.level = 12
+    _setup_state(state)
+    with TestClient(app) as client:
+        stats = _stats_section(client.get("/status").text)
+    assert '12 <small>(100.00 %)</small>' in stats
+    assert '<progress value="100.0" max="100">' in stats
+
+
+def test_stats_level_progress_never_above_100_in_shell_render():
+    """6.27.3 — shell GET / (defer_sync, без update_level): уровень отстаёт
+    от XP → прогресс зажат в 100 %, а не «400 %»."""
+    state = GameState.default_new_game()
+    state.steps.total_used = 50_000      # по XP — уровень 3
+    state.char_level.level = 0
+    _setup_state(state)
+    with TestClient(app) as client:
+        stats = _stats_section(client.get("/").text)
+    assert '0 <small>(100.00 %)</small>' in stats
+
+
 def test_stats_streak_row_compact_when_streak_active():
     """4.68.1 — Stats: компактная строка «🔥 Streak: N day(s)» после Level,
     без деталей; детали (до бонуса) — в «📈 Бонусы»."""

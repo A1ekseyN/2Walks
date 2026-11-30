@@ -352,6 +352,36 @@ NB: `DRY_RUN` отключает и реальный Sheets round-trip — дл�
 
 ---
 
+## BMAD: ревью после задачи
+
+После каждой задачи правки проходят два ревью: встроенный `/code-review` и BMAD (`bmad-code-review`, режим `thorough`). Находки Medium и выше чинятся сразу, Low записываются в реестр багов (`TASKS.md`, секция 6).
+
+BMAD Method — сторонний набор навыков для Claude Code ([docs.bmad-method.org](https://docs.bmad-method.org/)). **Держим его только локально:** файлы в `.gitignore`, в репозиторий и на сервер не попадают, игре не нужны.
+
+**Установка (один раз на машину; нужны Node.js 22+, `uv`, Git):**
+
+```bash
+cd ~/PycharmProjects/2Walks
+npx bmad-method install -m method -t claude-code -y
+```
+
+Затем в Claude Code сказать `bmad setup` и принять значения по умолчанию (дизайн-система — пусто, `repo_topology = monorepo`). После этого перезапустить сессию Claude Code, чтобы навыки подхватились.
+
+**Что появляется в проекте (всё игнорируется git'ом):**
+
+| Путь | Что это |
+|---|---|
+| `.claude/skills/` | Навыки BMAD (26 шт., ~3 МБ) |
+| `_bmad/` | Конфиг (`config.toml`) и служебные скрипты |
+| `_bmad-output/` | Вывод BMAD (планы, отложенные находки) — создаётся по мере использования |
+| `skills-lock.json` | Версии установленных навыков |
+
+**Запуск ревью** — в Claude Code: `/bmad-code-review thorough` (ревью незакоммиченных правок).
+
+**Обновление:** `npx bmad-method update` (или сказать `bmad update` в Claude Code). **Статус:** `npx bmad-method status`.
+
+**Нюанс с mypy:** `mypy.ini` исключает `_bmad/` и `.claude/` — без этого `mypy .` проверяет скрипты BMAD и выдаёт 100+ чужих ошибок.
+
 ## Утилиты
 
 ```bash
