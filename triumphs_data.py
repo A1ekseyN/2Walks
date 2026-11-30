@@ -403,11 +403,9 @@ TRIUMPHS: dict[str, dict] = {
 
     # ----- ⭐ Progression (4.62.1.8, 27.05.2026) -----
     # Veteran — metric-based на state.char_level.level. Tiers по уровням
-    # 5/10/15/20/25/30. ВАЖНО: текущий потолок уровня = 12 (level.py
-    # LEVEL_THRESHOLDS, ключи 0..11). Тиры 15-30 пока недостижимы — задел на
-    # будущее расширение градации уровней (TASKS 4.64, отложено). До
-    # расширения capstone (L30) не закрывается → seal 'Veteran' остаётся locked.
-    # init_metric_check / register_event(level_up) авто-анлокают достигнутые (≤12).
+    # 5/10/15/20/25/30. Потолок уровня = 30 (level.py LEVEL_THRESHOLDS,
+    # расширен с 12 в 0.2.7k / TASKS 4.64) — все тиры и capstone достижимы.
+    # init_metric_check / register_event(level_up) авто-анлокают достигнутые.
     'veteran': {
         'name': 'Veteran',
         'category': 'progression',
@@ -639,8 +637,7 @@ SEALS: dict[str, dict] = {
     'adventures': {'name': 'Globetrotter', 'icon': '🗺'},
     'gym': {'name': 'Polymath', 'icon': '🏋'},
     'work': {'name': 'Workaholic', 'icon': '🏭'},
-    # 4.62.1.8 — capstone Veteran (level 30). До расширения level-кэпа (>12)
-    # seal остаётся locked. Title «Veteran».
+    # 4.62.1.8 — capstone Veteran (level 30 = кэп уровней с 0.2.7k). Title «Veteran».
     'progression': {'name': 'Veteran', 'icon': '⭐'},
     # 4.62.1.7 — capstone всех 6 drop-триумфов (Collector + 5 per-grade на 1000).
     # Endgame seal. Title «Treasure Hunter».

@@ -355,16 +355,28 @@ def _bonuses_section(body: str) -> str:
 
 
 def test_stats_level_progress_100_at_cap():
-    """6.25 — web Stats на максимальном уровне: «12 (100.00 %)» и полный
-    <progress>, а не 0.00 %."""
+    """6.25 — web Stats на максимальном уровне (30 с 0.2.7k): «30 (100.00 %)»
+    и полный <progress>, а не 0.00 %."""
     state = GameState.default_new_game()
-    state.steps.total_used = 2_600_000
+    state.steps.total_used = 27_000_000
+    state.char_level.level = 30
+    _setup_state(state)
+    with TestClient(app) as client:
+        stats = _stats_section(client.get("/status").text)
+    assert '30 <small>(100.00 %)</small>' in stats
+    assert '<progress value="100.0" max="100">' in stats
+
+
+def test_stats_level_12_shows_progress_to_13():
+    """4.64 — после расширения уровней 12-й больше не кэп: Stats показывает
+    реальный прогресс к 13-му."""
+    state = GameState.default_new_game()
+    state.steps.total_used = 2_900_000
     state.char_level.level = 12
     _setup_state(state)
     with TestClient(app) as client:
         stats = _stats_section(client.get("/status").text)
-    assert '12 <small>(100.00 %)</small>' in stats
-    assert '<progress value="100.0" max="100">' in stats
+    assert '12 <small>(71.70 %)</small>' in stats
 
 
 def test_stats_level_progress_never_above_100_in_shell_render():

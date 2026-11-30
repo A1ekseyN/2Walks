@@ -349,7 +349,7 @@ Lazy imports + try/except чтобы избежать circular dependency.
 
 **Score system:** `POINTS_PER_TIER = 10`. Capstone = 10 × num_tiers points (50 для 5-tier triumph'а, 40 для 4-tier). Очки начисляются только за **собранные (claimed)** tier'ы (`total_score` = Σ `max(0, tier − unclaimed_count) × points_per`, 0.2.6 fix) — несобранные unlock'и сидят в queue и дают 0 очков.
 
-**Total: 61 triumph в 10 категориях, 7 seals** (с 0.2.6a +1 Wayfarer в Steps — реально пройденные `total_walked`, рядом с Marathoner, seal steps требует обоих capstone'ов; +1 Investor в Money 💰 — `cost_money` из `skill_train_start`, без seal; +2 Streak 🔥 — Dedicated `days_played` (уникальные дни 1/7/31/184/365) + On Fire `daily_streak_record` (подряд 10k+ 3/7/14/21/31), без seal) (с 0.2.5w +1 Iron Worker в Work; с 0.2.6 +1 Veteran в Progression ⭐ + seal Veteran; +6 Drops 💎 — Collector + 5 per-grade, seal Treasure Hunter) (с 0.2.6f +1 Crafter в Forge 🔨 — счётчик `item_crafted` 5/10/25/50/100, без seal) (с 0.2.6g-h +2 Bank 🏦 — Capitalist `bank.total_interest_earned` 100/500/1000/5000/10000 + Saver `bank.days_with_deposit` 7/30/90/180/365, без seal; категория bank была пустой) (с 0.2.6i +6 Collection 🎒 — 5 per-type drop-счётчиков + Connoisseur (90+), tiers 5/10/25/50/100, без seal; категория была пустой). NB: тиры Veteran 15-30 пока недостижимы — level-кэп = 12, расширение в TASKS 4.64 (отложено). Drops: event-based на `[drop, drop_pending, drop_force_sold]` с grade-фильтром, tiers 10/50/100/250/500/1000.
+**Total: 61 triumph в 10 категориях, 7 seals** (с 0.2.6a +1 Wayfarer в Steps — реально пройденные `total_walked`, рядом с Marathoner, seal steps требует обоих capstone'ов; +1 Investor в Money 💰 — `cost_money` из `skill_train_start`, без seal; +2 Streak 🔥 — Dedicated `days_played` (уникальные дни 1/7/31/184/365) + On Fire `daily_streak_record` (подряд 10k+ 3/7/14/21/31), без seal) (с 0.2.5w +1 Iron Worker в Work; с 0.2.6 +1 Veteran в Progression ⭐ + seal Veteran; +6 Drops 💎 — Collector + 5 per-grade, seal Treasure Hunter) (с 0.2.6f +1 Crafter в Forge 🔨 — счётчик `item_crafted` 5/10/25/50/100, без seal) (с 0.2.6g-h +2 Bank 🏦 — Capitalist `bank.total_interest_earned` 100/500/1000/5000/10000 + Saver `bank.days_with_deposit` 7/30/90/180/365, без seal; категория bank была пустой) (с 0.2.6i +6 Collection 🎒 — 5 per-type drop-счётчиков + Connoisseur (90+), tiers 5/10/25/50/100, без seal; категория была пустой). NB: тиры Veteran 15-30 достижимы с 0.2.7k — level-кэп расширен с 12 до 30 (TASKS 4.64). Drops: event-based на `[drop, drop_pending, drop_force_sold]` с grade-фильтром, tiers 10/50/100/250/500/1000.
 
 ### 🏃 Steps (2) — 4.62.1.1 / 0.2.5m + 4.62.1.1.1 / 0.2.6a
 
@@ -456,7 +456,7 @@ Metric-based на уровень персонажа.
 |---|---|---|---|
 | `veteran` | Veteran | `[5, 10, 15, 20, 25, 30]` | `state.char_level.level` |
 
-**Seal:** Veteran (⭐). **NB:** текущий level-кэп = 12 (`level.py:LEVEL_THRESHOLDS`) → тиры 15-30 и capstone-seal пока **недостижимы**; расширение градации уровней — отложенная задача 4.64. Тиры 5/10 анлокаются сразу через `init_metric_check` для игроков L5+.
+**Seal:** Veteran (⭐). **NB:** с 0.2.7k level-кэп = 30 (`level.py:LEVEL_THRESHOLDS`, задача 4.64) → все тиры и capstone-seal достижимы (до этого кэп был 12, тиры 15-30 были недостижимы). Тиры 5/10 анлокаются сразу через `init_metric_check` для игроков L5+.
 
 ### 💎 Drops (6) — 4.62.1.7 / 0.2.6
 

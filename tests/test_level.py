@@ -178,8 +178,8 @@ def test_progress_to_next_level_at_cap_is_100():
 def test_progress_to_next_level_last_level_before_cap_unchanged():
     """6.25 — уровень перед кэпом считает прогресс как раньше."""
     state = GameState.default_new_game()
-    state.steps.total_used = 2_275_000   # середина между 2.05M и 2.5M
-    state.char_level.level = 11
+    state.steps.total_used = 25_650_000  # середина между 24.45M (L29) и 26.85M (L30)
+    state.char_level.level = 29
     assert CharLevel(state).progress_to_next_level() == 50.0
 
 
@@ -225,11 +225,11 @@ def test_level_up_after_ignored_downgrade_grants_only_real_levels():
 def test_cap_reached_via_xp_bonus_shows_100():
     """6.25 — кэп, взятый бонусным XP (Inspiration): update_level + 100%."""
     state = GameState.default_new_game()
-    state.steps.total_used = 2_400_000
-    state.steps.xp_bonus = 100_000.0     # эффективный XP = ровно 2.5M
+    state.steps.total_used = 26_000_000
+    state.steps.xp_bonus = 850_000.0     # эффективный XP = ровно 26.85M (порог L30)
     cl = CharLevel(state)
     cl.update_level()
-    assert state.char_level.level == max(CharLevel.LEVEL_THRESHOLDS) + 1
+    assert state.char_level.level == CharLevel.MAX_LEVEL
     assert cl.progress_to_next_level() == 100.0
 
 
@@ -256,3 +256,99 @@ def test_progress_clamped_to_100_when_level_below_xp():
     state.steps.total_used = 50_000
     state.char_level.level = 0
     assert CharLevel(state).progress_to_next_level() == 100.0
+
+
+# --- 4.64 (0.2.7k): расширение уровней до 30 ---
+
+def test_max_level_is_30():
+    assert CharLevel.MAX_LEVEL == 30
+    assert sorted(CharLevel.LEVEL_THRESHOLDS) == list(range(30))
+
+
+def test_thresholds_up_to_level_10_unchanged():
+    """Пороги уровней 1..10 не менялись при расширении."""
+    expected = [10_000, 20_000, 50_000, 100_000, 250_000, 500_000, 750_000,
+                1_000_000, 1_300_000, 1_650_000]
+    assert [CharLevel.LEVEL_THRESHOLDS[i] for i in range(10)] == expected
+
+
+def test_thresholds_11_to_30_follow_plus_5k_rule():
+    """С перехода на 11-й уровень прибавка к шагу растёт на 5к за уровень:
+    шаг L10 = 350к (+50к), L11 = +55к → 405к, L12 = +60к → 465к, ..."""
+    step, growth, total = 350_000, 50_000, 1_650_000
+    for level in range(11, 31):
+        growth += 5_000
+        step += growth
+        total += step
+        assert CharLevel.LEVEL_THRESHOLDS[level - 1] == total, level
+    assert CharLevel.LEVEL_THRESHOLDS[11] == 2_520_000   # L12
+    assert CharLevel.LEVEL_THRESHOLDS[12] == 3_050_000   # L13
+    assert CharLevel.LEVEL_THRESHOLDS[29] == 26_850_000  # L30
+
+
+def test_level_12_player_keeps_level_and_gets_real_progress():
+    """Игрок на старом кэпе (L12, 2.9M XP) после расширения остаётся на 12-м
+    без лишних очков и видит прогресс к 13-му (порог 3.05M)."""
+    state = GameState.default_new_game()
+    state.steps.total_used = 2_815_000
+    state.steps.xp_bonus = 85_000.0      # эффективный XP = 2.9M
+    state.char_level.level = 12
+    state.char_level.up_skills = 0
+    cl = CharLevel(state)
+    cl.update_level()
+    assert (state.char_level.level, state.char_level.up_skills) == (12, 0)
+    # (2.9M − 2.52M) / (3.05M − 2.52M) = 380к / 530к
+    assert round(cl.progress_to_next_level(), 2) == 71.70
+
+
+def test_level_13_reached_grants_one_point():
+    state = GameState.default_new_game()
+    state.steps.total_used = 3_050_000
+    state.char_level.level = 12
+    state.char_level.up_skills = 0
+    CharLevel(state).update_level()
+    assert (state.char_level.level, state.char_level.up_skills) == (13, 1)
+
+
+def test_xp_far_above_cap_stops_at_30():
+    state = GameState.default_new_game()
+    state.steps.total_used = 100_000_000
+    cl = CharLevel(state)
+    assert cl.calculate_level_from_total_used_steps() == 30
+    cl.update_level()
+    assert (state.char_level.level, state.char_level.up_skills) == (30, 30)
+    assert cl.progress_to_next_level() == 100.0
+
+
+def test_shifted_l12_threshold_window_keeps_level_without_double_point():
+    """4.64 — порог 12-го сдвинулся 2.5M → 2.52M. Игрок, взявший 12-й по
+    старому порогу (XP в окне), остаётся на 12-м с прогрессом 0 %, и повторное
+    пересечение нового порога не даёт второго очка."""
+    state = GameState.default_new_game()
+    state.steps.total_used = 2_505_000
+    state.char_level.level = 12
+    state.char_level.up_skills = 0
+    cl = CharLevel(state)
+    cl.update_level()
+    assert (state.char_level.level, state.char_level.up_skills) == (12, 0)
+    assert cl.progress_to_next_level() == 0.0
+
+    state.steps.total_used = 2_530_000   # новый порог 12-го пройден
+    cl.update_level()
+    assert (state.char_level.level, state.char_level.up_skills) == (12, 0)
+
+    state.steps.total_used = 3_050_000   # 13-й — ровно одно очко, один раз
+    cl.update_level()
+    cl.update_level()
+    assert (state.char_level.level, state.char_level.up_skills) == (13, 1)
+    assert len(state.session_events) == 1
+
+
+def test_shifted_l11_threshold_window_keeps_level():
+    """4.64 — порог 11-го сдвинулся 2.05M → 2.055M: уровень не понижается."""
+    state = GameState.default_new_game()
+    state.steps.total_used = 2_052_000
+    state.char_level.level = 11
+    state.char_level.up_skills = 2
+    CharLevel(state).update_level()
+    assert (state.char_level.level, state.char_level.up_skills) == (11, 2)

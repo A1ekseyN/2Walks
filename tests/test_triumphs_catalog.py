@@ -704,7 +704,7 @@ class TestIronWorker:
 
 class TestVeteran:
     """⭐ Veteran — metric-based, state.char_level.level. Tiers 5/10/15/20/25/30.
-    NB: текущий level-кэп = 12 (level.py), тиры 15-30 — задел на будущее."""
+    С 0.2.7k level-кэп = 30 (CharLevel.MAX_LEVEL) — все тиры достижимы."""
 
     def test_veteran_in_catalog(self):
         assert 'veteran' in TRIUMPHS
@@ -744,9 +744,12 @@ class TestVeteran:
         assert not any(u['is_capstone'] for u in vet)
 
     def test_veteran_capstone_at_level_30(self):
-        """level 30 (будущий кэп) → все 6 tier'ов, последний — capstone."""
+        """level 30 (кэп уровней, CharLevel.MAX_LEVEL) → все 6 tier'ов,
+        последний — capstone. Тир и кэп не должны разъехаться."""
+        from level import CharLevel
+        assert TRIUMPHS['veteran']['tiers'][-1] == CharLevel.MAX_LEVEL
         state = GameState.default_new_game()
-        state.char_level.level = 30
+        state.char_level.level = CharLevel.MAX_LEVEL
         unlocked = register_event(state, 'level_up', from_level=29, to_level=30)
         vet = [u for u in unlocked if u['triumph_id'] == 'veteran']
         assert len(vet) == 6

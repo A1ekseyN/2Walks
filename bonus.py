@@ -294,12 +294,12 @@ def energy_regen_interval(base_seconds: int, state: GameState) -> int:
 
     Edge cases:
     - regen=0 (default) → interval = base (60 сек).
-    - regen=100 → interval = 0 (мгновенный regen).
-    - regen > 100 → отрицательный interval, но fmt сам clamp'нит к корректному
-      поведению (regen фактически мгновенный).
+    - regen >= ~99 → interval зажат в 1 сек (0.2.7k): без clamp'а interval 0
+      давал ZeroDivisionError в `energy_time_charge`, отрицательный — энергию
+      в минус (6.24.8).
     """
     total = state.gym.energy_regen_skill + state.char_level.skill_energy_regen
-    return int(base_seconds - (base_seconds / 100) * total)
+    return max(1, int(base_seconds - (base_seconds / 100) * total))
 
 
 # --- 4.60 — Forge skills (28.05.2026) ---

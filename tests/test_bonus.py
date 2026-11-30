@@ -540,11 +540,12 @@ def test_energy_regen_interval_speed_skill_does_not_affect():
     assert energy_regen_interval(60, state) == 60  # interval = base
 
 
-def test_energy_regen_interval_skill_100_zero_interval():
-    """Edge: regen=100 → interval = 0 (мгновенный regen)."""
+def test_energy_regen_interval_skill_100_clamped_to_one():
+    """Edge: regen=100 → interval зажат в 1 сек (0.2.7k; раньше 0 →
+    ZeroDivisionError в energy_time_charge)."""
     state = GameState.default_new_game()
     state.gym.energy_regen_skill = 100
-    assert energy_regen_interval(60, state) == 0
+    assert energy_regen_interval(60, state) == 1
 
 
 def test_energy_regen_interval_returns_int_type():
@@ -674,3 +675,13 @@ def test_apply_energy_optimization_work_watchman_skill_levels():
 
     state.gym.energy_optimization_work = 50
     assert apply_energy_optimization_work(base, state) == 16
+
+
+def test_energy_regen_interval_clamped_to_one_second():
+    """0.2.7k — regen >= 100 не даёт interval 0 / отрицательный (6.24.8)."""
+    state = GameState.default_new_game()
+    state.gym.energy_regen_skill = 70
+    state.char_level.skill_energy_regen = 30
+    assert energy_regen_interval(60, state) == 1
+    state.gym.energy_regen_skill = 200
+    assert energy_regen_interval(60, state) == 1

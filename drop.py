@@ -222,7 +222,9 @@ class Drop_Item:
     """Генерация случайного item после Adventure. Все методы статичны по сути."""
 
     def one_item_random_grade(self, hard, state: GameState):
-        luck = current_luck(state)
+        # Clamp 99: randint(1, 100 - luck) падает при luck >= 100 (симметрично
+        # `N = max(1, 100 - luck)` в compute_grade_probabilities).
+        luck = min(current_luck(state), 99)
         if hard == 'walk_easy':
             i = randint(1, 100 - luck)
             if i <= drop_percent_gl:
@@ -335,7 +337,9 @@ class Drop_Item:
         return None
 
     def item_quality(self, state: GameState):
-        return randint(20 + current_luck(state), 100)
+        # Clamp: при luck > 80 нижняя граница превысила бы 100 → ValueError.
+        # С кэпом уровня 30 (4.64) luck до ~95 достижим штатно.
+        return randint(min(100, 20 + current_luck(state)), 100)
 
     def item_price(self, grade, quality):
         if grade[0] == 'c-grade':

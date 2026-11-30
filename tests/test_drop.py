@@ -468,3 +468,22 @@ def test_pity_legacy_save_defaults_to_zero():
             del d[k]
     restored = GameState.from_dict(d)
     assert all(v == 0 for v in restored.adventure.pity.values())
+
+
+# ----- 0.2.7k: guard'ы высокого luck (кэп уровня 30 → luck до ~95 штатно) -----
+
+def test_item_quality_does_not_crash_at_high_luck():
+    """luck > 80: нижняя граница качества зажата в 100, без ValueError."""
+    state = GameState.default_new_game()
+    state.gym.luck_skill = 95
+    assert Drop_Item().item_quality(state) == 100
+    state.gym.luck_skill = 150
+    assert Drop_Item().item_quality(state) == 100
+
+
+def test_one_item_random_grade_does_not_crash_at_luck_100():
+    """luck >= 100: randint(1, 100 - luck) зажат (luck → 99), без ValueError."""
+    state = GameState.default_new_game()
+    state.gym.luck_skill = 120
+    for adv in ('walk_easy', 'walk_30k'):
+        Drop_Item().one_item_random_grade(adv, state)
