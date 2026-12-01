@@ -141,7 +141,7 @@
            интерфейсе: data-toggle-steps / #steps-section — общий JS). #}
         <section id="stats" class="card stats" data-toggle-steps title="Нажми, чтобы ввести шаги">
             <div class="stat">
-                <div class="stat-ico">{{ icon(v2.icons.steps, '👣') }}</div>
+                <div class="stat-ico">{{ icon(v2.icons.steps, '🏃') }}</div>
                 <div class="stat-body">
                     <div class="stat-line">
                         <span class="stat-name">Шаги</span>
@@ -166,7 +166,7 @@
             </div>
 
             <div class="stat">
-                <div class="stat-ico">{{ icon(v2.icons.energy, '⚡') }}</div>
+                <div class="stat-ico">{{ icon(v2.icons.energy, '🔋') }}</div>
                 <div class="stat-body">
                     <div class="stat-line">
                         <span class="stat-name">Энергия</span>
@@ -191,7 +191,7 @@
                     </div>
                     <div class="bar-with-pct">
                         <progress class="bar bar-yellow" value="{{ char_level_progress }}" max="100"></progress>
-                        <span class="pct">{{ "%.0f"|format(char_level_progress) }}%</span>
+                        <span class="pct">{{ "%.2f"|format(char_level_progress) }}%</span>
                     </div>
                 </div>
             </div>
@@ -200,14 +200,14 @@
                высоту, чтобы плитки локаций помещались на экран телефона. #}
             <div class="stat stat-pair">
                 <div class="stat-half">
-                    <div class="stat-ico">{{ icon(v2.icons.money, '🪙') }}</div>
+                    <div class="stat-ico">{{ icon(v2.icons.money, '💰') }}</div>
                     <div class="stat-half-body">
                         <span class="stat-cap">Деньги</span>
                         <span class="stat-val">{{ format_money(state.money).replace(",", " ") }} $</span>
                     </div>
                 </div>
                 <div class="stat-half">
-                    <div class="stat-ico">{{ icon(v2.icons.streak, '📅') }}</div>
+                    <div class="stat-ico">{{ icon(v2.icons.streak, '🔥') }}</div>
                     <div class="stat-half-body">
                         <span class="stat-cap">Серия</span>
                         <span class="stat-val">{{ streak_view.days }} дн.</span>
