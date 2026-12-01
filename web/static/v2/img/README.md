@@ -27,6 +27,8 @@
 | `session-gym` | карточка тренировки | квадрат |
 | `session-adventure` | карточка приключения | квадрат |
 | `session-forge` | карточка ремонта / крафта | квадрат |
+| `adventure-walk_easy`, `adventure-walk_normal`, `adventure-walk_hard`, `adventure-walk_15k`, `adventure-walk_20k`, `adventure-walk_25k`, `adventure-walk_30k` | экран «Приключение»: значок прогулки в списке и место назначения на дорожке | квадрат, ~400×400 |
+| `adventure-walker` | человечек на дорожке «туда и обратно» | квадрат, прозрачный фон, ~128×128, **смотрит влево** (по пути туда интерфейс разворачивает его сам) |
 | `icon-steps`, `icon-energy`, `icon-money`, `icon-level`, `icon-streak` | значки в карточке статистики | квадрат, прозрачный фон, ~128×128 |
 | `tab-home`, `tab-character`, `tab-inventory`, `tab-triumphs` | значки нижних вкладок | квадрат, прозрачный фон, ~96×96 |
 

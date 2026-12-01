@@ -81,3 +81,22 @@
     <button type="submit" class="btn btn-wide">{{ submit_label }}</button>
 </form>
 {%- endmacro %}
+
+{# Число с разрядами через пробел: 12 500. #}
+{% macro num(value) -%}{{ "{:,}".format(value).replace(",", " ") }}{%- endmacro %}
+
+{# Кнопка с ценой: слева действие, справа — что спишется. Общий элемент для
+   экранов, где действие одно и стоит ресурсов (Приключение, Спортзал, Кузница).
+   Передавать только ненулевые ресурсы; деньги — числом, формат ставит макрос;
+   `time` — готовая строка длительности («2 ч. 0 мин.»), если действие занимает время. #}
+{% macro price_button(label, steps=0, energy=0, money=0, time="") -%}
+<button type="submit" class="btn btn-wide btn-price">
+    <span class="btn-label">{{ label }}</span>
+    <span class="btn-cost">
+        {%- if steps %}<span>🏃 {{ num(steps) }}</span>{% endif -%}
+        {%- if energy %}<span>🔋 {{ energy }}</span>{% endif -%}
+        {%- if money %}<span>💰 {{ money|v2money }} $</span>{% endif -%}
+        {%- if time %}<span>🕑 {{ time }}</span>{% endif -%}
+    </span>
+</button>
+{%- endmacro %}

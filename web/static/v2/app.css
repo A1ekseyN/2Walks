@@ -203,9 +203,14 @@ progress.bar-yellow { --bar: var(--yellow); }
 /* Форма ввода шагов: общий JS переключает .form-visible на #steps-section. */
 .steps-form-container { display: none; padding: 0 0 12px; cursor: default; }
 #steps-section.form-visible .steps-form-container { display: block; }
-.steps-form { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+.steps-form { display: flex; flex-wrap: nowrap; gap: 8px; margin: 0; }
+.steps-form .btn { flex: 0 0 auto; padding: 0 14px; }
+.steps-form .btn-icon { flex-basis: 46px; padding: 0; font-size: 18px; }
+/* Отмена — красная, чтобы не путалась с «Применить». */
+.steps-form .btn-icon { background: var(--danger); color: #fff; box-shadow: 0 3px 0 #8e2a20; }
+.steps-form .btn-icon:active { box-shadow: 0 1px 0 #8e2a20; }
 .steps-form input {
-    flex: 1 1 150px;
+    flex: 1 1 0;
     min-width: 0;
     height: 46px;
     padding: 0 14px;
@@ -554,6 +559,98 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
 .vac-open { padding: 4px 14px 14px; border-top: 2px solid var(--card-line); padding-top: 12px; }
 .vacancy[open] > summary { background: #fffaf0; }
 
+/* ====================== Экран «Приключение» ====================== */
+.vac-art-walk { background: linear-gradient(160deg, #6ec6f3, #a7e19a); }
+.walk-locked {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 14px 10px 10px;
+    opacity: 0.72;
+}
+.walk-locked .vac-art { background: #ddd6c4; font-size: 24px; }
+.walk-bar { font-size: 17px; line-height: 1; letter-spacing: 2px; color: var(--ink); }
+.walk-hint { white-space: normal !important; }
+.walk-form { margin: 0; }
+/* Шаги, энергия и время прогулки — одной строкой на любом телефоне. */
+.walk-rates { flex-wrap: nowrap; gap: 10px; font-size: clamp(11.5px, 3.4vw, 13px); overflow: hidden; }
+.rate-short { color: var(--danger); }
+.walk-done { margin: 10px 0; }
+/* Шансы на находку: по плашке на грейд, в ряд сколько влезет. */
+.odds { display: grid; grid-template-columns: repeat(auto-fit, minmax(54px, 1fr)); gap: 6px; }
+.odd {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    padding: 6px 4px;
+    border-radius: 12px;
+    background: #efe7d3;
+    font-variant-numeric: tabular-nums;
+}
+.odd b { font-size: 11px; font-weight: 800; color: var(--muted); white-space: nowrap; }
+.odd span { font-size: clamp(13px, 3.7vw, 15px); font-weight: 900; }
+
+/* Кнопка с ценой: действие слева, списание справа. */
+.btn-price { justify-content: space-between; gap: 10px; padding: 0 16px; }
+.btn-cost {
+    display: flex;
+    gap: 8px;
+    font-size: clamp(11.5px, 3.3vw, 14px);
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    opacity: 0.95;
+}
+
+/* Дорожка «туда и обратно»: дом слева, место справа, человечек между ними.
+   Положение — переменная --journey-x (0 — дома, 1 — на месте): её ставит
+   сервер при рендере и app.js каждую секунду. */
+.journey { --journey-x: 0; }
+.journey-track { display: flex; align-items: center; gap: 8px; }
+.journey-end {
+    flex: 0 0 52px;
+    height: 52px;
+    display: grid;
+    place-items: center;
+    border-radius: 14px;
+    background: #efe7d3;
+    font-size: 30px;
+    line-height: 1;
+    overflow: hidden;
+}
+.journey-end img { width: 100%; height: 100%; object-fit: cover; }
+.journey-place { background: linear-gradient(160deg, #6ec6f3, #a7e19a); }
+.journey-road {
+    position: relative;
+    flex: 1;
+    height: 52px;
+    /* Пунктир тропинки по центру. */
+    background: linear-gradient(to right, #b9ad90 55%, transparent 0) left center / 14px 4px repeat-x;
+}
+.journey-walker {
+    position: absolute;
+    top: 50%;
+    left: calc(var(--journey-x) * (100% - 34px));
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    margin-top: -26px;
+    font-size: 28px;
+    line-height: 1;
+    /* Эмодзи бегуна смотрит влево: по пути туда разворачиваем, обратно — как есть. */
+    transform: scaleX(-1);
+    transition: left 1s linear;
+}
+.journey-walker img { width: 100%; height: 100%; object-fit: contain; }
+.journey.is-back .journey-walker { transform: none; }
+.journey-phase { margin: 8px 0 0; text-align: center; font-size: 16px; font-weight: 800; }
+.journey-claim { margin-top: 10px; }
+.journey-claim[hidden] { display: none; }
+.btn:disabled { opacity: 0.6; cursor: default; }
+
 /* ---------- Нижние вкладки ---------- */
 /* Подложка под вкладками: содержимое уходит под панель в цвет низа фона, а не
    просвечивает обрезанными строками между панелью и краем экрана. */
@@ -740,6 +837,6 @@ body.reloading #save-overlay { opacity: 1; transition: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .tile, .btn { transition: none; }
+    .tile, .btn, .journey-walker { transition: none; }
     .save-overlay-spinner { animation-duration: 2s; }
 }

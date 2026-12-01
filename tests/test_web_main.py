@@ -6790,10 +6790,11 @@ def test_v2_tile_and_tab_links_point_to_existing_old_sections():
         new = client.get("/v2").text
         old = client.get("/").text
     targets = set(re.findall(r'class="(?:tile|tab)[^"]*" href="/#([a-z-]+)"', new))
-    # «Работа» уже имеет экран в новом интерфейсе — её плитка туда и ведёт.
-    assert targets == {"adventure", "gym", "bank", "forge", "equipment",
+    # «Работа» и «Приключение» уже имеют экраны в новом интерфейсе — их плитки туда и ведут.
+    assert targets == {"gym", "bank", "forge", "equipment",
                        "bonuses", "inventory", "triumphs"}
     assert 'class="tile tile-work" href="/v2/work"' in new
+    assert 'class="tile tile-adventure" href="/v2/adventure"' in new
     for section_id in targets:
         assert f'<section id="{section_id}">' in old, section_id
     assert 'function openHashSection()' in old
@@ -6934,7 +6935,7 @@ def test_v2_steps_success_updates_fragment():
     assert game.state.steps.today == 4321
     assert 'class="tabbar"' in body
     assert 'form-visible' not in body
-    assert 'Сегодня пройдено: 4 321' in body
+    assert 'placeholder="Сегодня: 4 321"' in body
 
 
 def test_v2_work_start_returns_session_card():
@@ -7391,3 +7392,228 @@ def test_v2_home_shows_energy_eta_only_when_not_full():
     from pathlib import Path
     js = (Path(__file__).resolve().parent.parent / 'web' / 'static' / 'v2' / 'app.js').read_text(encoding='utf-8')
     assert 'function energyEtaText(energy, max, interval, stamp, now)' in js
+
+
+# ----- 4.69.2.2: экран «Приключение» нового интерфейса -----
+
+_V2_ADV = {"X-2Walks-UI": "v2:adventure"}
+
+
+def test_v2_adventure_screen_renders_walk_list():
+    _setup_state(_state_for_adventure())
+    with TestClient(app) as client:
+        response = client.get("/v2/adventure")
+    assert response.status_code == 200
+    body = response.text
+    assert '<h1 class="screen-title">Приключение</h1>' in body
+    assert '"X-2Walks-UI": "v2:adventure"' in body.split("<body", 1)[1].split(">", 1)[0]
+    assert 'class="screen-adventure' in body
+    assert 'class="resbar"' in body and 'class="tabbar"' in body
+    for _, label in __import__("web.main", fromlist=["x"])._ADVENTURE_DISPLAY:
+        assert f'<span class="vac-title">{label}</span>' in body
+    # Открыта одна прогулка (первая), остальные шесть заперты и не раскрываются.
+    assert body.count('<details class="card vacancy" name="vacancy">') == 1
+    assert body.count('class="card walk-locked"') == 6
+    assert 'data-journey' not in body
+    assert 'class="tiles"' not in body and 'id="stats"' not in body
+
+
+def test_v2_adventure_open_walk_shows_cost_odds_and_price_button():
+    from web.main import _build_adventure_view
+    _setup_state(_state_for_adventure())
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_ADV).text
+    easy = next(a for a in _build_adventure_view(game.state)["adventures"] if a["name"] == "walk_easy")
+    assert easy["can_afford"] and easy["probabilities"]
+    assert 'hx-post="/web/adventure/start"' in body
+    assert 'name="adv_name" value="walk_easy"' in body
+    assert 'class="btn btn-wide btn-price"' in body
+    # Цена именно на кнопке (те же числа есть и в строке прогулки).
+    cost = body.split('class="btn-cost"', 1)[1].split('</button>', 1)[0]
+    assert f'<span>🏃 {easy["cost_steps"]:,}</span>'.replace(",", " ") in cost
+    assert f'<span>🔋 {easy["cost_energy"]}</span>' in cost
+    from functions_02 import format_minutes
+    assert f'<span>🕑 {format_minutes(easy["cost_time_min"])}</span>' in cost
+    for grade, pct in easy["probabilities"]:
+        assert f'<span class="odd"><b>{grade}</b><span>{pct}</span></span>' in body
+    assert 'Пройдено раз: <b>0</b>' in body
+    # Первая запертая — с прогрессом разблокировки, глубже — просто «заблокировано».
+    assert '0/3 (0%) прохождений' in body
+    assert body.count('<span class="walk-hint">заблокировано</span>') == 5
+
+
+def test_v2_adventure_unlocked_walks_follow_counters():
+    state = _state_for_adventure()
+    state.adventure.counters = {"walk_easy": 3, "walk_normal": 1}
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_ADV).text
+    assert body.count('<details class="card vacancy" name="vacancy">') == 2
+    assert body.count('class="card walk-locked"') == 5
+    assert 'Пройдено раз: <b>3</b>' in body and 'Пройдено раз: <b>1</b>' in body
+
+
+def test_v2_adventure_without_resources_shows_shortfall_and_no_button():
+    _setup_state(_state_for_adventure(can_use_steps=100, energy=1))
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_ADV).text
+    assert '<span class="rate-short">🏃 2 500</span>' in body   # нехватка — красным в строке цены
+    # Энергию к моменту рендера восполняет регенерация — проверяем шаги.
+    assert 'Не хватает: 🏃 2 400' in body
+    assert 'hx-post="/web/adventure/start"' not in body
+
+
+def test_v2_adventure_start_shows_journey():
+    _setup_state(_state_for_adventure())
+    with TestClient(app) as client:
+        body = client.post("/web/adventure/start", data={"adv_name": "walk_easy"},
+                           headers=_V2_ADV).text
+    assert game.state.adventure.active is True
+    assert 'Идёт · Прогулка вокруг озера' in body
+    assert 'data-open-session-modal="modal-adventure-session"' in body
+    assert 'id="modal-adventure-session"' in body
+    assert 'data-journey-start-ts="' in body and 'data-journey-end-ts="' in body
+    # Серверное «сейчас» — по нему app.js поправляет часы телефона.
+    assert 'data-journey-now-ts="' in body
+    js = open("web/static/v2/app.js", encoding="utf-8").read()
+    assert "journeyNowTs" in js and "journeyOffset" in js
+    assert 'data-phase-out="Идём к озеру"' in body
+    assert 'data-phase-back="Возвращаемся домой"' in body
+    assert '<p class="journey-phase" data-journey-phase aria-live="polite">Идём к озеру</p>' in body
+    assert 'Шансы на находку' in body
+    assert 'class="vacancies"' not in body           # вторую прогулку начать нельзя
+    assert 'data-journey-claim' in body and 'hidden>Посмотреть, что нашли' in body
+
+
+def test_v2_adventure_start_error_is_visible_on_screen():
+    _setup_state(_state_for_adventure())
+    with TestClient(app) as client:
+        body = client.post("/web/adventure/start", data={"adv_name": "walk_30k"},
+                           headers=_V2_ADV).text
+    assert game.state.adventure.active is False
+    assert 'class="note note-error"' in body and 'Заблокировано' in body
+    assert 'class="vacancies"' in body
+
+
+@pytest.mark.parametrize("elapsed_share, phase_text, back", [
+    (0.20, "Идём к озеру", False),
+    (0.50, "Гуляем у озера", False),
+    (0.80, "Возвращаемся домой", True),
+])
+def test_v2_adventure_journey_phase_follows_time(elapsed_share, phase_text, back):
+    state = _state_for_adventure()
+    now = datetime.now().timestamp()
+    state.adventure.active = True
+    state.adventure.name = "walk_easy"
+    state.adventure.start_ts = now - 1000 * elapsed_share
+    state.adventure.end_ts = now + 1000 * (1 - elapsed_share)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_ADV).text
+    assert f'aria-live="polite">{phase_text}</p>' in body
+    assert ('class="card panel journey is-back"' in body) is back
+    pos = float(body.split('style="--journey-x: ', 1)[1].split(";", 1)[0])
+    expected = {0.20: 0.20 / 0.45, 0.50: 1.0, 0.80: 0.20 / 0.45}[elapsed_share]
+    assert abs(pos - expected) < 0.02
+
+
+def _expired_adventure_state():
+    state = _state_for_adventure()
+    now = datetime.now().timestamp()
+    state.adventure.active = True
+    state.adventure.name = "walk_easy"
+    state.adventure.start_ts = now - 2000
+    state.adventure.end_ts = now - 5
+    return state
+
+
+def test_v2_adventure_expired_walk_on_page_load_offers_claim(monkeypatch):
+    """Страница открыта после конца прогулки: shell рисуется без финализатора
+    (defer_sync) — человечек дома, таймеров дорожки нет, кнопка итога видна."""
+    _setup_state(_expired_adventure_state())
+    _mark_synced(monkeypatch, seconds_ago=5)
+    with TestClient(app) as client:
+        body = client.get("/v2/adventure").text
+    assert game.state.adventure.active is True           # shell ничего не финализирует
+    assert 'aria-live="polite">Вернулись домой</p>' in body
+    assert 'data-journey-start-ts' not in body
+    assert 'style="--journey-x: 0.0;"' in body
+    claim = body.split('data-journey-claim', 1)[1].split('>', 1)[0]
+    assert 'hx-get="/status"' in claim and 'hx-disabled-elt="this"' in claim
+    assert ' hidden' not in claim
+
+
+def test_v2_adventure_claim_request_finalizes_and_returns_walk_list(monkeypatch):
+    """«Посмотреть, что нашли» = GET /status с экрана: прогулка закрывается,
+    приходит список и плашка итога."""
+    monkeypatch.setattr("persistence.save_characteristic", lambda: "OK")
+    _setup_state(_expired_adventure_state())
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_ADV).text
+    assert game.state.adventure.active is False
+    assert 'Приключение пройдено' in body
+    assert 'class="vacancies"' in body and 'data-journey' not in body
+
+
+def test_v2_journey_helper_positions():
+    """Туда 0→1 за первые 45%, стоим до 55%, обратно 1→0; на 100% — дома.
+    JS-близнец journeyState в app.js обязан считать так же."""
+    from web.main import _v2_journey
+    assert _v2_journey(0) == (0.0, "out")
+    assert _v2_journey(22.5) == (0.5, "out")
+    assert _v2_journey(45) == (1.0, "at")
+    assert _v2_journey(55) == (1.0, "at")
+    assert _v2_journey(77.5) == (0.5, "back")
+    assert _v2_journey(100) == (0.0, "done")
+    assert _v2_journey(250) == (0.0, "done") and _v2_journey(-5) == (0.0, "out")
+    assert _v2_journey(None) == (0.0, "out")
+    from pathlib import Path
+    js = (Path(__file__).parent.parent / "web" / "static" / "v2" / "app.js").read_text(encoding="utf-8")
+    assert "JOURNEY_OUT = 0.45, JOURNEY_BACK = 0.55" in js
+    assert "function journeyState(p)" in js
+
+
+def test_v2_adventure_unknown_name_in_save_does_not_break_screen(monkeypatch):
+    """Имя прогулки из сейва, которого нет в таблице: экран рисуется с общими
+    подписями, а в путь к картинке мусор не попадает."""
+    state = _state_for_adventure()
+    now = datetime.now().timestamp()
+    state.adventure.active = True
+    state.adventure.name = "../../etc"
+    state.adventure.start_ts = now - 10
+    state.adventure.end_ts = now + 990
+    _setup_state(state)
+    import web.main as web_main
+    asked: list = []
+    real_asset = web_main._v2_asset
+    monkeypatch.setattr(web_main, "_v2_asset", lambda *names: asked.extend(names) or real_asset(*names))
+    with TestClient(app) as client:
+        response = client.get("/status", headers=_V2_ADV)
+    assert response.status_code == 200
+    assert asked and not any(".." in name for name in asked)
+    assert 'data-phase-out="Идём к цели"' in response.text
+    assert 'Шансы на находку' not in response.text
+
+
+def test_v2_adventure_done_notification_visible_on_screen():
+    state = _state_for_adventure()
+    state.push_session_event('adventure_done', name='walk_easy', drop=None, drop_ref=None)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_ADV).text
+    assert 'Приключение пройдено' in body
+    assert 'class="vacancies"' in body
+
+
+def test_v2_price_button_macro_skips_zero_resources():
+    from web.main import templates
+    tpl = templates.env.from_string(
+        '{% import "v2/_macros.html" as ui with context %}'
+        '{{ ui.price_button("Начать", steps=12500, money=1770.9) }}')
+    html = tpl.render()
+    assert '<span class="btn-label">Начать</span>' in html
+    assert '🏃 12 500' in html and '💰 1 770.90 $' in html and '🔋' not in html and '🕑' not in html
+    full = templates.env.from_string(
+        '{% import "v2/_macros.html" as ui with context %}'
+        '{{ ui.price_button("Начать", energy=30, time="2 ч. 0 мин.") }}').render()
+    assert '<span>🔋 30</span>' in full and '<span>🕑 2 ч. 0 мин.</span>' in full and '🏃' not in full

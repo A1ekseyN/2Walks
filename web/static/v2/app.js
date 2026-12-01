@@ -78,6 +78,47 @@
     window.addEventListener("pageshow", syncAllHoursSums);
     document.body.addEventListener("htmx:afterSwap", syncAllHoursSums);
 
+    /* Дорожка «туда и обратно» (экран «Приключение»): положение человечка и
+       подпись фазы по времени прогулки. Близнец серверной `_v2_journey`
+       (web/main.py): первые 45% идём туда, 45–55% на месте, дальше обратно.
+       Править оба. */
+    var JOURNEY_OUT = 0.45, JOURNEY_BACK = 0.55;
+    function journeyState(p) {
+        if (p >= 1) return { pos: 0, phase: "done" };
+        if (p < JOURNEY_OUT) return { pos: p / JOURNEY_OUT, phase: "out" };
+        if (p <= JOURNEY_BACK) return { pos: 1, phase: "at" };
+        return { pos: (1 - p) / (1 - JOURNEY_BACK), phase: "back" };
+    }
+    function syncJourney() {
+        var clientNow = Date.now() / 1000;
+        document.querySelectorAll("[data-journey][data-journey-start-ts]").forEach(function (box) {
+            /* Считаем по часам сервера: при первом проходе запоминаем, на сколько
+               часы телефона расходятся с серверным «сейчас» из разметки. Иначе при
+               спешащих часах кнопка итога появится раньше, чем сервер закроет
+               прогулку, и нажатие ничего не даст. */
+            if (box.dataset.journeyOffset === undefined) {
+                var serverNow = parseFloat(box.dataset.journeyNowTs);
+                box.dataset.journeyOffset = Number.isNaN(serverNow) ? "0" : String(serverNow - clientNow);
+            }
+            var now = clientNow + parseFloat(box.dataset.journeyOffset);
+            var start = parseFloat(box.dataset.journeyStartTs);
+            var end = parseFloat(box.dataset.journeyEndTs);
+            if (Number.isNaN(start) || Number.isNaN(end) || end <= start) return;
+            var p = Math.max(0, Math.min(1, (now - start) / (end - start)));
+            var st = journeyState(p);
+            box.style.setProperty("--journey-x", st.pos.toFixed(4));
+            box.classList.toggle("is-back", st.phase === "back" || st.phase === "done");
+            var label = box.querySelector("[data-journey-phase]");
+            var text = box.getAttribute("data-phase-" + st.phase);
+            if (label && text && label.textContent !== text) label.textContent = text;
+            var claim = box.querySelector("[data-journey-claim]");
+            if (claim) claim.hidden = st.phase !== "done";
+        });
+    }
+    setInterval(syncJourney, 1000);
+    document.addEventListener("DOMContentLoaded", syncJourney);
+    document.body.addEventListener("htmx:afterSwap", syncJourney);
+
     /* Раскрыта одна вакансия за раз. Атрибут name у <details> делает это сам
        в новых браузерах (Safari 17.2+); здесь — то же для старых. */
     document.body.addEventListener("toggle", function (e) {

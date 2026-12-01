@@ -53,13 +53,14 @@
             <div id="steps-section" class="{% if steps_form_open %}form-visible{% endif %}">
                 <div class="steps-form-container">
                     {% if steps_error %}<small class="err">❌ {{ steps_error }}</small>{% endif %}
+                    {# Поле, «Применить» и «✕» (отмена) — одной строкой на любом телефоне. #}
                     <form hx-post="/web/steps" hx-target="#status-bar" hx-swap="innerHTML" class="steps-form">
                         <input name="steps" type="number" inputmode="numeric"
                                min="{{ state.steps.today + 1 }}" required autocomplete="off"
                                aria-label="Шаги за сегодня"
-                               placeholder="Сегодня пройдено: {{ '{:,}'.format(state.steps.today).replace(',', ' ') }}">
+                               placeholder="Сегодня: {{ '{:,}'.format(state.steps.today).replace(',', ' ') }}">
                         <button type="submit" class="btn">Применить</button>
-                        <button type="button" data-cancel-steps class="btn btn-ghost">Отмена</button>
+                        <button type="button" data-cancel-steps class="btn btn-ghost btn-icon" aria-label="Отмена">✕</button>
                     </form>
                 </div>
             </div>

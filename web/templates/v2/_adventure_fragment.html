@@ -1,0 +1,122 @@
+{# Экран «Приключение» нового интерфейса (/v2/adventure). Рендерится в
+   #status-bar: при загрузке страницы и как ответ на действие, пришедшее с этого
+   экрана (заголовок X-2Walks-UI: v2:adventure). Данные — `v2.adventure`
+   (_build_v2_adventure_view) поверх `adventure_view` старого интерфейса.
+
+   Действие — тот же endpoint: POST /web/adventure/start. #}
+{% import "v2/_macros.html" as ui with context %}
+
+{{ ui.screen_header(v2.title) }}
+
+{% include "v2/_notices.html" %}
+
+{% set a = v2.adventure %}
+
+{% if a.active %}
+    {# Прогулка идёт: карточка с таймером (нажатие — подробности) и дорожка
+       «туда и обратно». Человечка и подпись фазы двигает app.js по
+       data-journey-*-ts; сервер ставит то же положение сразу (_v2_journey). #}
+    {% if v2.adventure_session %}
+    {% set s = v2.adventure_session %}
+    <section id="active-sessions" class="sessions">
+        {{ ui.session_card(s, "Идёт · " ~ s.subtitle) }}
+        {% include "_session_modals.html" %}
+    </section>
+    {% endif %}
+
+    {% set j = a.journey %}
+    <section class="card panel journey{% if j.phase in ('back', 'done') %} is-back{% endif %}"
+             data-journey
+             {% if j.start_ts and j.end_ts and not j.finished %}data-journey-start-ts="{{ j.start_ts }}" data-journey-end-ts="{{ j.end_ts }}" data-journey-now-ts="{{ j.now_ts }}"{% endif %}
+             data-phase-out="{{ j.phases.out }}" data-phase-at="{{ j.phases.at }}"
+             data-phase-back="{{ j.phases.back }}" data-phase-done="{{ j.phases.done }}"
+             style="--journey-x: {{ j.pos }};">
+        <div class="journey-track" aria-hidden="true">
+            <span class="journey-end">🏠</span>
+            <span class="journey-road">
+                <span class="journey-walker">
+                    {% if j.walker_img %}<img src="{{ j.walker_img }}" alt="">{% else %}🏃{% endif %}
+                </span>
+            </span>
+            <span class="journey-end journey-place">
+                {% if j.place_img %}<img src="{{ j.place_img }}" alt="">{% else %}{{ j.place_emoji }}{% endif %}
+            </span>
+        </div>
+        <p class="journey-phase" data-journey-phase aria-live="polite">{{ j.text }}</p>
+        {# Время вышло, а итог ещё не подведён (страница открыта давно): кнопка
+           запрашивает свежий экран — на нём уже плашка с находкой. Запрос
+           подводит итог (сохранение, пара секунд) — на это время кнопка гаснет. #}
+        <button type="button" class="btn btn-wide journey-claim" data-journey-claim
+                hx-get="/status" hx-target="#status-bar" hx-swap="innerHTML" hx-disabled-elt="this"
+                {% if not j.finished %}hidden{% endif %}>Посмотреть, что нашли</button>
+    </section>
+
+    {% if a.current and a.current.probabilities %}
+    <section class="card panel">
+        <h2 class="panel-title">Шансы на находку</h2>
+        <div class="odds">
+            {% for grade, pct in a.current.probabilities %}
+            <span class="odd"><b>{{ grade }}</b><span>{{ pct }}</span></span>
+            {% endfor %}
+        </div>
+    </section>
+    {% endif %}
+
+    <p class="hint hint-center">Новую прогулку можно начать после возвращения.</p>
+{% else %}
+    {# Прогулки нет: список. Раскрыта одна за раз (как вакансии на «Работе»);
+       в раскрытой — шансы на находку и кнопка с ценой. Запертые не раскрываются. #}
+    <section class="vacancies">
+        {% for w in a.walks %}
+        {% if w.locked %}
+        <div class="card walk-locked">
+            <span class="vac-art"><span aria-hidden="true">🔒</span></span>
+            <span class="vac-body">
+                <span class="vac-title">{{ w.label }}</span>
+                <span class="vac-rates">
+                    {% if w.unlock_bar %}<span class="walk-bar">{{ w.unlock_bar }}</span>{% endif %}
+                    <span class="walk-hint">{{ w.unlock_hint }}</span>
+                </span>
+            </span>
+        </div>
+        {% else %}
+        <details class="card vacancy" name="vacancy">
+            <summary>
+                <span class="vac-art vac-art-walk">
+                    {% if w.img %}<img src="{{ w.img }}" alt="">{% else %}<span aria-hidden="true">{{ w.emoji }}</span>{% endif %}
+                </span>
+                <span class="vac-body">
+                    <span class="vac-title">{{ w.label }}</span>
+                    {# Цена — всегда одной строкой; чего не хватает — красным. #}
+                    <span class="vac-rates walk-rates">
+                        <span{% if w.missing.steps > 0 %} class="rate-short"{% endif %}>🏃 {{ ui.num(w.cost_steps) }}</span>
+                        <span{% if w.missing.energy > 0 %} class="rate-short"{% endif %}>🔋 {{ w.cost_energy }}</span>
+                        <span>🕑 {{ format_minutes(w.cost_time_min) }}</span>
+                    </span>
+                </span>
+            </summary>
+            <div class="vac-open">
+                {% if w.probabilities %}
+                <div class="odds">
+                    {% for grade, pct in w.probabilities %}
+                    <span class="odd"><b>{{ grade }}</b><span>{{ pct }}</span></span>
+                    {% endfor %}
+                </div>
+                {% endif %}
+                <p class="hint walk-done">Пройдено раз: <b>{{ w.done_count }}</b></p>
+                {% if w.can_afford %}
+                <form hx-post="/web/adventure/start" hx-target="#status-bar" hx-swap="innerHTML" class="walk-form">
+                    <input type="hidden" name="adv_name" value="{{ w.name }}">
+                    {{ ui.price_button("Начать", steps=w.cost_steps, energy=w.cost_energy, time=format_minutes(w.cost_time_min)) }}
+                </form>
+                {% else %}
+                <p class="hint hint-warn">Не хватает:{% if w.missing.steps > 0 %} 🏃 {{ ui.num(w.missing.steps) }}{% endif %}{% if w.missing.energy > 0 %} 🔋 {{ w.missing.energy }}{% endif %}</p>
+                {% endif %}
+            </div>
+        </details>
+        {% endif %}
+        {% endfor %}
+    </section>
+{% endif %}
+
+{% include "v2/_tabbar.html" %}

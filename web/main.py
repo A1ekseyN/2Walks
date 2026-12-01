@@ -1357,6 +1357,7 @@ _V2_IMG_EXTENSIONS = ("webp", "png", "jpg")
 _V2_SCREENS: dict[str, dict[str, str]] = {
     "home": {"fragment": "v2/_home_fragment.html", "title": "2Walks"},
     "work": {"fragment": "v2/_work_fragment.html", "title": "Работа"},
+    "adventure": {"fragment": "v2/_adventure_fragment.html", "title": "Приключение"},
 }
 # Сколько секунд после успешной синхронизации переход между экранами
 # обходится без нового похода в Sheets.
@@ -1534,12 +1535,85 @@ def _build_v2_work_view(state, context: dict) -> dict:
     return {"active": False, "vacancies": vacancies}
 
 
+# Куда идёт человечек на дорожке «туда и обратно» (экран «Приключение»):
+# значок-заглушка места и подписи фаз. Картинка места — `adventure-<имя>`.
+_V2_ADVENTURE_PLACES: dict[str, dict[str, str]] = {
+    "walk_easy":   {"emoji": "🏞", "out": "Идём к озеру", "at": "Гуляем у озера"},
+    "walk_normal": {"emoji": "🏘", "out": "Идём по району", "at": "На дальнем конце района"},
+    "walk_hard":   {"emoji": "🌲", "out": "Идём в лес", "at": "Гуляем по лесу"},
+    "walk_15k":    {"emoji": "🌄", "out": "Идём к холмам", "at": "На холмах"},
+    "walk_20k":    {"emoji": "🏕", "out": "Идём к стоянке", "at": "На стоянке"},
+    "walk_25k":    {"emoji": "⛰", "out": "Идём к горе", "at": "У подножия горы"},
+    "walk_30k":    {"emoji": "🏔", "out": "Идём к вершине", "at": "На вершине"},
+}
+_V2_ADVENTURE_PLACE_DEFAULT = {"emoji": "🗺", "out": "Идём к цели", "at": "На месте"}
+# Доли времени прогулки: до OUT — идём туда, до BACK — на месте, дальше — обратно.
+_V2_JOURNEY_OUT = 0.45
+_V2_JOURNEY_BACK = 0.55
+
+
+def _v2_journey(progress_pct: float) -> tuple[float, str]:
+    """Где человечек на дорожке и какая фаза — по проценту прогулки.
+
+    Возвращает (позиция 0..1 от дома до места, фаза `out`/`at`/`back`/`done`).
+    Первые 45% времени идём туда, 45–55% стоим на месте, остаток — обратно.
+    JS-близнец — `journeyState` в `web/static/v2/app.js` (двигает человечка
+    каждую секунду) — править оба."""
+    p = max(0.0, min(1.0, (progress_pct or 0.0) / 100.0))
+    if p >= 1.0:
+        return 0.0, "done"
+    if p < _V2_JOURNEY_OUT:
+        return round(p / _V2_JOURNEY_OUT, 4), "out"
+    if p <= _V2_JOURNEY_BACK:
+        return 1.0, "at"
+    return round((1.0 - p) / (1.0 - _V2_JOURNEY_BACK), 4), "back"
+
+
+def _build_v2_adventure_view(state, context: dict) -> dict:
+    """Экран «Приключение»: список прогулок либо идущая прогулка с дорожкой
+    «туда и обратно». Цифры — из готового `adventure_view` (тот же билдер, что
+    у старого интерфейса); здесь только значки, картинки и дорожка."""
+    base = context["adventure_view"]
+    walks = []
+    for adv in base["adventures"]:
+        place = _V2_ADVENTURE_PLACES.get(adv["name"], _V2_ADVENTURE_PLACE_DEFAULT)
+        walks.append(dict(
+            adv,
+            emoji=place["emoji"],
+            # Имя — из фиксированного списка `_ADVENTURE_DISPLAY`, не из сейва.
+            img=_v2_asset(f'adventure-{adv["name"]}'),
+            done_count=state.adventure.counters.get(adv["name"], 0),
+        ))
+    view: dict = {"active": bool(base["active"]), "walks": walks, "journey": None, "current": None}
+    if base["active"]:
+        name = state.adventure.name or ""
+        known = name in _V2_ADVENTURE_PLACES
+        place = _V2_ADVENTURE_PLACES.get(name, _V2_ADVENTURE_PLACE_DEFAULT)
+        finished = bool(context["adventure_finished"])
+        pos, phase = _v2_journey(100.0 if finished else context["adv_progress"])
+        phases = {"out": place["out"], "at": place["at"],
+                  "back": "Возвращаемся домой", "done": "Вернулись домой"}
+        view["journey"] = {
+            "start_ts": context["adv_start_ts"], "end_ts": context["adv_end_ts"],
+            # Серверное «сейчас»: по нему JS поправляет часы телефона, иначе при
+            # спешащих часах кнопка итога появлялась бы раньше, чем сервер готов.
+            "now_ts": context["now_ts"],
+            "pos": pos, "phase": phase, "phases": phases, "text": phases[phase],
+            "place_emoji": place["emoji"],
+            "place_img": _v2_asset(f"adventure-{name}") if known else None,
+            "walker_img": _v2_asset("adventure-walker"),
+            "finished": phase == "done",
+        }
+        view["current"] = next((w for w in walks if w["name"] == name), None)
+    return view
+
+
 def _build_v2_view(state, context: dict, screen: str) -> dict:
     """Данные нового интерфейса поверх обычного dashboard-контекста.
 
     Только display: ничего не мутирует и не считает игровую логику заново —
     берёт готовые значения из `context`. Общая часть (вкладки, сессии, значки)
-    нужна каждому экрану; плитки — главному; `work` — экрану «Работа».
+    нужна каждому экрану; плитки — главному; `work` / `adventure` — своим экранам.
     Плитка/вкладка ведёт на экран v2, если он уже есть в `_V2_SCREENS`, иначе —
     в секцию старого интерфейса (`/#gym`).
     """
@@ -1597,6 +1671,9 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
     if screen == "work":
         view["work"] = _build_v2_work_view(state, context)
         view["work_session"] = next((s for s in sessions if s["kind"] == "work"), None)
+    elif screen == "adventure":
+        view["adventure"] = _build_v2_adventure_view(state, context)
+        view["adventure_session"] = next((s for s in sessions if s["kind"] == "adventure"), None)
     return view
 
 
