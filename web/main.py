@@ -1358,6 +1358,7 @@ _V2_SCREENS: dict[str, dict[str, str]] = {
     "home": {"fragment": "v2/_home_fragment.html", "title": "2Walks"},
     "work": {"fragment": "v2/_work_fragment.html", "title": "Работа"},
     "adventure": {"fragment": "v2/_adventure_fragment.html", "title": "Приключение"},
+    "gym": {"fragment": "v2/_gym_fragment.html", "title": "Спортзал"},
 }
 # Сколько секунд после успешной синхронизации переход между экранами
 # обходится без нового похода в Sheets.
@@ -1608,12 +1609,73 @@ def _build_v2_adventure_view(state, context: dict) -> dict:
     return view
 
 
+# Группы навыков на экране «Спортзал»: (ключ, значок, название, навыки).
+# Навык из `_GYM_SKILL_DISPLAY`, не попавший ни в одну группу, уходит в «Прочее»
+# — новый навык не пропадёт с экрана, даже если его забыли сюда вписать.
+_V2_GYM_GROUPS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+    ("body", "💪", "Тело",
+     ("stamina", "energy_max_skill", "energy_regen_skill", "speed_skill", "luck_skill")),
+    ("steps", "👣", "Экономия шагов",
+     ("move_optimization_adventure", "move_optimization_gym", "move_optimization_work")),
+    ("energy", "⚡", "Экономия энергии",
+     ("energy_optimization_adventure", "energy_optimization_gym", "energy_optimization_work")),
+    ("money", "💰", "Деньги", ("money_saving", "earnings_boost", "trader")),
+    ("bank", "🏦", "Банк",
+     ("banking_interest_rate", "loan_capacity", "loan_interest_reduction")),
+    ("forge", "🔨", "Кузница",
+     ("forge_steps_saving", "forge_money_saving", "forge_repair_quality", "forge_speed")),
+    ("other", "🎒", "Прочее", ("inspiration", "backpack_skill", "neatness_in_using_things")),
+)
+
+
+def _build_v2_gym_view(state, context: dict) -> dict:
+    """Экран «Спортзал»: 24 навыка по группам. Цены и «хватает ли ресурсов» —
+    из готового `gym_skills` (тот же билдер, что у старого интерфейса); здесь
+    только раскладка по группам и отметки «есть что тренировать» / «тренируется»."""
+    # Как у карточки сессии и серверной проверки старта: занято, если active.
+    training = bool(state.training.active)
+    by_key = {skill["key"]: skill for skill in context["gym_skills"]}
+    grouped = {key for _, _, _, keys in _V2_GYM_GROUPS for key in keys}
+    leftovers = tuple(key for key in by_key if key not in grouped)
+    layout = [list(group) for group in _V2_GYM_GROUPS]
+    if leftovers:
+        other = next((group for group in layout if group[0] == "other"), None)
+        if other is not None:
+            other[3] = tuple(other[3]) + leftovers
+        else:
+            layout.append(["other", "🎒", "Прочее", leftovers])
+    groups = []
+    for group_key, emoji, title, keys in layout:
+        skills = []
+        for key in keys:
+            skill = by_key.get(key)
+            if skill is None:
+                continue
+            startable = bool(skill["cost"] and skill["available"])
+            skills.append(dict(
+                skill,
+                maxed=bool(skill["missing"].get("max_level")),
+                startable=startable,
+                # Можно начать прямо сейчас: ресурсов хватает и ничего не тренируется.
+                ready=startable and skill["can_afford"] and not training,
+                in_training=training and state.training.skill_name == key,
+            ))
+        if not skills:
+            continue
+        groups.append({
+            "key": group_key, "emoji": emoji, "title": title, "skills": skills,
+            "ready": any(s["ready"] for s in skills),
+            "in_training": any(s["in_training"] for s in skills),
+        })
+    return {"active": training, "groups": groups}
+
+
 def _build_v2_view(state, context: dict, screen: str) -> dict:
     """Данные нового интерфейса поверх обычного dashboard-контекста.
 
     Только display: ничего не мутирует и не считает игровую логику заново —
     берёт готовые значения из `context`. Общая часть (вкладки, сессии, значки)
-    нужна каждому экрану; плитки — главному; `work` / `adventure` — своим экранам.
+    нужна каждому экрану; плитки — главному; `work` / `adventure` / `gym` — своим экранам.
     Плитка/вкладка ведёт на экран v2, если он уже есть в `_V2_SCREENS`, иначе —
     в секцию старого интерфейса (`/#gym`).
     """
@@ -1674,6 +1736,9 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
     elif screen == "adventure":
         view["adventure"] = _build_v2_adventure_view(state, context)
         view["adventure_session"] = next((s for s in sessions if s["kind"] == "adventure"), None)
+    elif screen == "gym":
+        view["gym"] = _build_v2_gym_view(state, context)
+        view["gym_session"] = next((s for s in sessions if s["kind"] == "training"), None)
     return view
 
 

@@ -1,0 +1,114 @@
+{# Экран «Спортзал» нового интерфейса (/v2/gym). Рендерится в #status-bar: при
+   загрузке страницы и как ответ на действие, пришедшее с этого экрана
+   (заголовок X-2Walks-UI: v2:gym). Данные — `v2.gym` (_build_v2_gym_view)
+   поверх `gym_skills` старого интерфейса.
+
+   Действие — тот же endpoint: POST /web/gym/start (skill_name). #}
+{% import "v2/_macros.html" as ui with context %}
+
+{{ ui.screen_header(v2.title) }}
+
+{% include "v2/_notices.html" %}
+
+{% set g = v2.gym %}
+
+{% if g.active and v2.gym_session %}
+{% set s = v2.gym_session %}
+<section id="active-sessions" class="sessions">
+    {{ ui.session_card(s, "Идёт · " ~ s.subtitle) }}
+    {% include "_session_modals.html" %}
+</section>
+<p class="hint hint-center gym-busy">Новую тренировку можно начать после завершения этой.</p>
+{# Таймер дошёл до нуля при открытом экране: страница сама не обновляется —
+   кнопку показывает app.js (data-claim-*), запрос подводит итог тренировки. #}
+{% if s.end_ts %}
+<button type="button" class="btn btn-wide gym-claim" hidden
+        data-claim-end-ts="{{ s.end_ts }}" data-claim-now-ts="{{ now_ts }}"
+        hx-get="/status" hx-target="#status-bar" hx-swap="innerHTML" hx-disabled-elt="this">Завершить тренировку</button>
+{% endif %}
+{% endif %}
+
+{# Группы навыков: раскрыта одна за раз, последнюю раскрытую запоминает app.js
+   (data-remember) — после тренировки экран открывается на той же группе.
+   Внутри группы навыки тоже раскрываются по одному. #}
+{# Прогресс идущей тренировки дублируется в заголовке её группы и в строке
+   навыка: процент, таймер и полоса. Числа двигает общий JS по тем же
+   data-атрибутам, что у карточки сессии. #}
+{% set gs = v2.gym_session if (g.active and v2.gym_session and v2.gym_session.start_ts and v2.gym_session.end_ts) else None %}
+<section class="vacancies">
+    {% for grp in g.groups %}
+    <details class="card vacancy gym-group" name="gym-group" data-remember="gym-group" data-remember-id="{{ grp.key }}">
+        <summary>
+            <span class="vac-art vac-art-gym"><span aria-hidden="true">{{ grp.emoji }}</span></span>
+            <span class="vac-body">
+                <span class="vac-title">{{ grp.title }}</span>
+                <span class="vac-rates">
+                    {# У группы с тренировкой — что тренируется, вместо числа навыков. #}
+                    {% set tr = grp.skills|selectattr("in_training")|first %}
+                    {% if tr %}<span class="gym-what">Тренируется: {{ tr.title }} → {{ tr.next_level }}</span>
+                    {% else %}<span>навыков: {{ grp.skills|length }}</span>{% endif %}
+                </span>
+            </span>
+            {% if grp.in_training and gs %}
+            {# Время и процент — одной плашкой в две строки. #}
+            <span class="vac-max gym-pct">
+                <span class="gym-timer" data-end-ts="{{ gs.end_ts }}">…</span>
+                <span class="gym-pct-num"><span data-progress-start-ts="{{ gs.start_ts }}" data-progress-end-ts="{{ gs.end_ts }}">{{ '%.2f' % gs.progress }}</span>%</span>
+            </span>
+            <progress class="bar bar-blue gym-group-bar" data-progress-start-ts="{{ gs.start_ts }}" data-progress-end-ts="{{ gs.end_ts }}" value="{{ '%.2f' % gs.progress }}" max="100"></progress>
+            {% elif grp.in_training %}<span class="vac-max">идёт</span>
+            {% elif grp.ready %}<span class="gym-ready" title="Есть навык, на который хватает ресурсов"><span class="sr-only">можно тренировать</span></span>{% endif %}
+        </summary>
+        <div class="skills">
+            {% for sk in grp.skills %}
+            <details class="skill{% if sk.in_training %} skill-training{% endif %}" name="gym-skill-{{ grp.key }}">
+                <summary>
+                    <span class="skill-ico" aria-hidden="true">{{ sk.icon }}</span>
+                    <span class="skill-title">{{ sk.title }}</span>
+                    <span class="skill-lvl{% if sk.maxed %} skill-lvl-max{% endif %}">
+                        {%- if sk.maxed and not sk.in_training %}{{ sk.current_level }} · макс{% else %}{{ sk.current_level }} → {{ sk.next_level }}{% endif -%}
+                    </span>
+                    {# Цена — отдельной строкой на всю ширину: четыре числа рядом с
+                       уровнем не помещаются. Чего не хватает — красным. #}
+                    {# У тренируемого навыка цена уже уплачена — вместо неё прогресс:
+                       подпись с оставшимся временем и процентом, под ней полоса. #}
+                    {% if sk.in_training %}
+                    <span class="skill-progress">Тренируется{% if gs %} · осталось <span data-end-ts="{{ gs.end_ts }}">…</span> · <span data-progress-start-ts="{{ gs.start_ts }}" data-progress-end-ts="{{ gs.end_ts }}">{{ '%.2f' % gs.progress }}</span>%{% endif %}</span>
+                    {% if gs %}<progress class="bar bar-blue gym-group-bar" data-progress-start-ts="{{ gs.start_ts }}" data-progress-end-ts="{{ gs.end_ts }}" value="{{ '%.2f' % gs.progress }}" max="100"></progress>{% endif %}
+                    {% elif sk.cost %}
+                    <span class="vac-rates walk-rates skill-rates">
+                        <span{% if sk.missing.steps %} class="rate-short"{% endif %}>🏃 {{ ui.num(sk.cost.steps) }}</span>
+                        <span{% if sk.missing.energy %} class="rate-short"{% endif %}>🔋 {{ sk.cost.energy }}</span>
+                        <span{% if sk.missing.money %} class="rate-short"{% endif %}>💰 {{ sk.cost.money|v2money }} $</span>
+                        <span>🕑 {{ sk.cost.real_time }}</span>
+                    </span>
+                    {% endif %}
+                </summary>
+                <div class="skill-open">
+                    <p class="hint">{{ sk.effect }}</p>
+                    {% if sk.in_training %}
+                    <p class="hint hint-warn">Этот навык сейчас тренируется.</p>
+                    {% elif not sk.startable %}
+                    <p class="hint hint-warn">{{ sk.unavailable_reason or "Недоступно." }}</p>
+                    {% elif g.active %}
+                    {# Идёт другая тренировка — цены видны, кнопки нет. #}
+                    {% elif sk.can_afford %}
+                    <form hx-post="/web/gym/start" hx-target="#status-bar" hx-swap="innerHTML" class="walk-form"
+                          hx-confirm="Прокачать {{ sk.title }} ({{ sk.current_level }} → {{ sk.next_level }})? Спишется: 🏃 {{ ui.num(sk.cost.steps) }} 🔋 {{ sk.cost.energy }} 💰 {{ sk.cost.money|v2money }} $, займёт {{ sk.cost.real_time }}.">
+                        <input type="hidden" name="skill_name" value="{{ sk.key }}">
+                        {# Цена из четырёх чисел на кнопку не помещается — она в строке
+                           навыка прямо над кнопкой и в окне подтверждения. #}
+                        <button type="submit" class="btn btn-wide">Тренировать до {{ sk.next_level }} ур.</button>
+                    </form>
+                    {% else %}
+                    <p class="hint hint-warn">Не хватает:{% if sk.missing.steps %} 🏃 {{ ui.num(sk.missing.steps) }}{% endif %}{% if sk.missing.energy %} 🔋 {{ sk.missing.energy }}{% endif %}{% if sk.missing.money %} 💰 {{ sk.missing.money|v2money }} ${% endif %}</p>
+                    {% endif %}
+                </div>
+            </details>
+            {% endfor %}
+        </div>
+    </details>
+    {% endfor %}
+</section>
+
+{% include "v2/_tabbar.html" %}

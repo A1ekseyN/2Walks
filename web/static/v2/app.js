@@ -119,13 +119,63 @@
     document.addEventListener("DOMContentLoaded", syncJourney);
     document.body.addEventListener("htmx:afterSwap", syncJourney);
 
-    /* Раскрыта одна вакансия за раз. Атрибут name у <details> делает это сам
-       в новых браузерах (Safari 17.2+); здесь — то же для старых. */
+    /* Кнопка «завершить», когда таймер сессии дошёл до нуля при открытом экране
+       (страница сама не обновляется): <button hidden data-claim-end-ts
+       data-claim-now-ts>. Считаем по часам сервера, как дорожка. */
+    function syncClaims() {
+        var clientNow = Date.now() / 1000;
+        document.querySelectorAll("[data-claim-end-ts]").forEach(function (btn) {
+            var end = parseFloat(btn.dataset.claimEndTs);
+            if (Number.isNaN(end)) return;
+            if (btn.dataset.claimOffset === undefined) {
+                var serverNow = parseFloat(btn.dataset.claimNowTs);
+                btn.dataset.claimOffset = Number.isNaN(serverNow) ? "0" : String(serverNow - clientNow);
+            }
+            btn.hidden = clientNow + parseFloat(btn.dataset.claimOffset) < end;
+        });
+    }
+    setInterval(syncClaims, 1000);
+    document.addEventListener("DOMContentLoaded", syncClaims);
+    document.body.addEventListener("htmx:afterSwap", syncClaims);
+
+    /* Раскрыт один блок из группы с общим name (вакансии, прогулки, группы и
+       навыки Спортзала). Атрибут name у <details> делает это сам в новых
+       браузерах (Safari 17.2+); здесь — то же для старых. */
     document.body.addEventListener("toggle", function (e) {
         var opened = e.target;
-        if (!opened.matches || !opened.matches("details.vacancy") || !opened.open) return;
-        document.querySelectorAll("details.vacancy[open]").forEach(function (other) {
-            if (other !== opened) other.open = false;
+        if (!opened.matches || !opened.matches("details[name]") || !opened.open) return;
+        var name = opened.getAttribute("name");
+        document.querySelectorAll("details[name][open]").forEach(function (other) {
+            if (other !== opened && other.getAttribute("name") === name) other.open = false;
         });
     }, true);
+
+    /* Запоминание раскрытой группы (экран «Спортзал»): <details data-remember="ключ"
+       data-remember-id="значение">. После действия экран перерисовывается
+       свёрнутым — раскрываем ту же группу снова. Запоминается надолго (и при
+       следующем заходе, пока группу не свернули) — так просил владелец. Хранится в браузере; если
+       хранилище недоступно (частный режим), просто ничего не запоминаем. */
+    function remembered(key) {
+        try { return localStorage.getItem("v2:" + key); } catch (err) { return null; }
+    }
+    function remember(key, value) {
+        try {
+            if (value === null) localStorage.removeItem("v2:" + key);
+            else localStorage.setItem("v2:" + key, value);
+        } catch (err) { /* нет хранилища — не запоминаем */ }
+    }
+    document.body.addEventListener("toggle", function (e) {
+        var box = e.target;
+        if (!box.matches || !box.matches("details[data-remember]")) return;
+        var key = box.dataset.remember, id = box.dataset.rememberId;
+        if (box.open) remember(key, id);
+        else if (remembered(key) === id) remember(key, null);
+    }, true);
+    function restoreRemembered() {
+        document.querySelectorAll("details[data-remember]").forEach(function (box) {
+            if (!box.open && remembered(box.dataset.remember) === box.dataset.rememberId) box.open = true;
+        });
+    }
+    document.addEventListener("DOMContentLoaded", restoreRemembered);
+    document.body.addEventListener("htmx:afterSwap", restoreRemembered);
 })();

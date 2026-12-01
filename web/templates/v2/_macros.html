@@ -28,14 +28,23 @@
 {# Карточка активной сессии: картинка/значок, название, таймер, полоса.
    Нажатие открывает модалку с подробностями (общий JS: data-open-session-modal;
    таймер и полосу двигает он же по data-end-ts / data-progress-*-ts).
-   `title` — свой заголовок вместо «Тип · Название» (на экране локации). #}
+   `title` — свой заголовок одной строкой (на экране локации); без него — две
+   строки: локация и под ней название (главный экран). #}
 {% macro session_card(s, title=None) -%}
 <button type="button" class="session session-{{ s.kind }}" data-open-session-modal="{{ s.modal }}">
     <span class="session-art">
         {% if s.img %}<img src="{{ s.img }}" alt="">{% else %}<span aria-hidden="true">{{ s.emoji }}</span>{% endif %}
     </span>
     <span class="session-body">
-        <span class="session-title"><span class="session-emoji" aria-hidden="true">{{ s.emoji }} </span>{{ title if title else s.title ~ " · " ~ s.subtitle }}</span>
+        {% if title %}
+        <span class="session-title"><span class="session-emoji" aria-hidden="true">{{ s.emoji }} </span>{{ title }}</span>
+        {% else %}
+        {# На главном — в две строки: локация, под ней что именно идёт. #}
+        <span class="session-title session-title-2">
+            <span class="session-kind"><span class="session-emoji" aria-hidden="true">{{ s.emoji }} </span>{{ s.title }}</span>
+            <span class="session-sub">{{ s.subtitle }}</span>
+        </span>
+        {% endif %}
         <span class="session-timer">
             <span class="clock" aria-hidden="true">🕑</span>
             {% if s.finished %}<span class="timer-finished">Завершено</span>
@@ -86,7 +95,8 @@
 {% macro num(value) -%}{{ "{:,}".format(value).replace(",", " ") }}{%- endmacro %}
 
 {# Кнопка с ценой: слева действие, справа — что спишется. Общий элемент для
-   экранов, где действие одно и стоит ресурсов (Приключение, Спортзал, Кузница).
+   экранов, где действие одно и стоит ресурсов (Приключение; в Спортзале не
+   используется — четыре числа на кнопку не помещаются, цена там в строке навыка).
    Передавать только ненулевые ресурсы; деньги — числом, формат ставит макрос;
    `time` — готовая строка длительности («2 ч. 0 мин.»), если действие занимает время. #}
 {% macro price_button(label, steps=0, energy=0, money=0, time="") -%}

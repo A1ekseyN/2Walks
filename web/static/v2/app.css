@@ -323,6 +323,9 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
     -webkit-line-clamp: 2;
     overflow: hidden;
 }
+.session-title-2 { display: block; }
+.session-kind, .session-sub { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.session-sub { font-size: 14px; font-weight: 700; color: var(--muted); }
 .session-timer {
     display: flex;
     align-items: center;
@@ -349,8 +352,12 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
     .sessions-compact .session-emoji { display: inline; }
     .sessions-compact .session-body { padding: 8px 12px 10px; }
     .sessions-compact .session-title { font-size: 13px; min-height: 2.4em; }
+    .sessions-compact .session-sub { font-size: 12px; }
     /* Длинный таймер («1 нед 2 д 3:42:10») в половинной карточке переносится по пробелам. */
-    .sessions-compact .session-timer { font-size: clamp(15px, 4.6vw, 19px); }
+    .sessions-compact .session-title-2 { display: block; }
+.session-kind, .session-sub { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.session-sub { font-size: 14px; font-weight: 700; color: var(--muted); }
+.session-timer { font-size: clamp(15px, 4.6vw, 19px); }
     .sessions-compact .session-timer > * { min-width: 0; white-space: normal; }
     /* Нечётная последняя карточка (3 сессии) — на всю ширину, без пустой ячейки. */
     .sessions-compact .session:nth-of-type(odd):last-of-type { grid-column: 1 / -1; }
@@ -558,6 +565,79 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
 .vac-max-none { background: #e3ddcd; color: var(--muted); }
 .vac-open { padding: 4px 14px 14px; border-top: 2px solid var(--card-line); padding-top: 12px; }
 .vacancy[open] > summary { background: #fffaf0; }
+
+/* ====================== Экран «Спортзал» ====================== */
+.vac-art-gym { background: linear-gradient(160deg, #9aa8c4, #d6ddec); }
+.gym-busy { margin: 10px 0 12px; }
+.gym-claim { margin: 10px 0 12px; }
+.gym-claim[hidden] { display: none; }
+/* Прогресс тренировки в заголовке группы: время и процент одной плашкой
+   справа (в две строки), полоса на всю ширину под заголовком. */
+.gym-group > summary { flex-wrap: wrap; }
+.gym-pct {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    padding: 4px 12px;
+    border-radius: 14px;
+    line-height: 1.15;
+    font-variant-numeric: tabular-nums;
+    /* Светло-голубая, в тон полосы прогресса (жёлтая осталась у «макс»). */
+    background: #dcebff;
+    color: #12448a;
+    box-shadow: 0 2px 0 #a9c6ee, 0 4px 10px rgba(18, 68, 138, 0.18);
+}
+.gym-timer { font-size: 14px; }
+/* Название тренируемого навыка в заголовке группы: длинное — с многоточием. */
+.gym-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+.gym-group .vac-body .vac-rates { flex-wrap: nowrap; }
+.skill-progress { flex: 0 0 100%; font-size: 13px; font-weight: 800; color: #1262b8; font-variant-numeric: tabular-nums; }
+.skill-progress .timer-finished { color: #9a3412; }
+.gym-pct-num { font-size: 12px; font-weight: 800; opacity: 0.9; }
+.gym-pct .timer-finished { color: #9a3412; }
+progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
+/* Зелёная точка: в группе есть навык, на который хватает ресурсов. */
+.gym-ready {
+    flex: 0 0 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 0 3px rgba(47, 191, 47, 0.25);
+}
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skills { border-top: 2px solid var(--card-line); }
+.skill + .skill { border-top: 1px solid var(--card-line); }
+.skill > summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    padding: 9px 14px 9px 12px;
+    cursor: pointer;
+    list-style: none;
+}
+.skill > summary::-webkit-details-marker { display: none; }
+/* Значок бывает из двух эмодзи (🔋⚡) — ширина по содержимому. */
+.skill-ico { flex: 0 0 auto; min-width: 34px; text-align: center; font-size: 18px; line-height: 1; white-space: nowrap; }
+.skill-title { flex: 1; min-width: 0; font-size: 15px; font-weight: 800; line-height: 1.2; }
+.skill-lvl {
+    flex: 0 0 auto;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: #efe7d3;
+    font-size: 13px;
+    font-weight: 900;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.skill-lvl-max { background: var(--gold); color: var(--navy); }
+.skill[open] > summary { background: #fffaf0; }
+.skill-training > summary { background: #e5f0ff; }
+.skill-open { display: grid; gap: 8px; padding: 2px 14px 12px 12px; background: #fffaf0; }
+/* Цена навыка — четыре числа: в строке навыка шрифт чуть мельче. */
+/* Двойной селектор — чтобы перебить .walk-rates, объявленный ниже. */
+.skill .skill-rates { flex: 0 0 100%; justify-content: space-between; gap: 6px; font-size: clamp(10.5px, 3.1vw, 13px); }
 
 /* ====================== Экран «Приключение» ====================== */
 .vac-art-walk { background: linear-gradient(160deg, #6ec6f3, #a7e19a); }

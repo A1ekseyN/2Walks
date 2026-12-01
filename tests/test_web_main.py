@@ -6757,7 +6757,7 @@ def test_v2_active_work_session_card_and_modal():
     _setup_state(state)
     with TestClient(app) as client:
         body = client.get("/status", headers=_V2_HEADERS).text
-    assert 'Работа · Сторож' in body
+    assert '<span class="session-sub">Сторож</span>' in body
     assert 'data-open-session-modal="modal-work-session"' in body
     assert 'id="modal-work-session"' in body          # общая модалка подключена
     assert 'class="session session-work"' in body      # сама карточка, не модалка
@@ -6790,9 +6790,10 @@ def test_v2_tile_and_tab_links_point_to_existing_old_sections():
         new = client.get("/v2").text
         old = client.get("/").text
     targets = set(re.findall(r'class="(?:tile|tab)[^"]*" href="/#([a-z-]+)"', new))
-    # «Работа» и «Приключение» уже имеют экраны в новом интерфейсе — их плитки туда и ведут.
-    assert targets == {"gym", "bank", "forge", "equipment",
-                       "bonuses", "inventory", "triumphs"}
+    # «Работа», «Приключение», «Спортзал» уже имеют экраны в новом интерфейсе —
+    # их плитки туда и ведут.
+    assert targets == {"bank", "forge", "equipment", "bonuses", "inventory", "triumphs"}
+    assert 'class="tile tile-gym" href="/v2/gym"' in new
     assert 'class="tile tile-work" href="/v2/work"' in new
     assert 'class="tile tile-adventure" href="/v2/adventure"' in new
     for section_id in targets:
@@ -6860,9 +6861,12 @@ def test_v2_training_adventure_forge_session_cards():
     _setup_state(state)
     with TestClient(app) as client:
         body = client.get("/status", headers=_V2_HEADERS).text
-    assert 'Спортзал · Stamina → 5 ур.' in body
-    assert 'Приключение · Прогулка вокруг озера' in body
-    assert 'Кузница · ' in body
+    # Заголовок карточки — в две строки: локация и под ней название.
+    assert '<span class="session-sub">Stamina → 5 ур.</span>' in body
+    assert '<span class="session-sub">Прогулка вокруг озера</span>' in body
+    for kind in ('Спортзал', 'Приключение', 'Кузница'):
+        assert f' </span>{kind}</span>' in body
+    assert ' · ' not in body.split('id="active-sessions"', 1)[1].split('session-timer', 1)[0]
     for kind in ("training", "adventure", "forge"):
         assert f'class="session session-{kind}"' in body
         assert f'data-open-session-modal="modal-{kind}-session"' in body
@@ -6946,7 +6950,7 @@ def test_v2_work_start_returns_session_card():
                            headers=_V2_HEADERS).text
     assert game.state.work.active is True
     assert 'class="session session-work"' in body
-    assert 'Работа · Сторож' in body
+    assert '<span class="session-sub">Сторож</span>' in body
     assert 'class="tabbar"' in body
 
 
@@ -7617,3 +7621,251 @@ def test_v2_price_button_macro_skips_zero_resources():
         '{% import "v2/_macros.html" as ui with context %}'
         '{{ ui.price_button("Начать", energy=30, time="2 ч. 0 мин.") }}').render()
     assert '<span>🔋 30</span>' in full and '<span>🕑 2 ч. 0 мин.</span>' in full and '🏃' not in full
+
+
+# ----- 4.69.2.3: экран «Спортзал» нового интерфейса -----
+
+_V2_GYM = {"X-2Walks-UI": "v2:gym"}
+
+
+def test_v2_gym_groups_cover_every_skill_exactly_once():
+    from web.main import _GYM_SKILL_DISPLAY, _V2_GYM_GROUPS
+    listed = [key for _, _, _, keys in _V2_GYM_GROUPS for key in keys]
+    assert sorted(listed) == sorted(_GYM_SKILL_DISPLAY)
+    assert len(listed) == len(set(listed)) == 24
+
+
+def test_v2_gym_screen_renders_groups_and_skills():
+    from web.main import _GYM_SKILL_DISPLAY, _V2_GYM_GROUPS
+    _setup_state(_state_for_gym())
+    with TestClient(app) as client:
+        response = client.get("/v2/gym")
+    assert response.status_code == 200
+    body = response.text
+    assert '<h1 class="screen-title">Спортзал</h1>' in body
+    assert '"X-2Walks-UI": "v2:gym"' in body.split("<body", 1)[1].split(">", 1)[0]
+    assert body.count('name="gym-group" data-remember="gym-group"') == len(_V2_GYM_GROUPS) == 7
+    for key, _, title, _ in _V2_GYM_GROUPS:
+        assert f'data-remember-id="{key}"' in body
+        assert f'<span class="vac-title">{title}</span>' in body
+    assert body.count('<details class="skill') == 24
+    for meta in _GYM_SKILL_DISPLAY.values():
+        assert f'<span class="skill-title">{meta["title"]}</span>' in body
+    assert 'class="tiles"' not in body and 'id="stats"' not in body
+    assert 'id="active-sessions"' not in body
+
+
+def test_v2_gym_skill_row_shows_level_cost_and_confirm_button():
+    from web.main import _build_gym_skills
+    _setup_state(_state_for_gym())
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_GYM).text
+    stamina = next(s for s in _build_gym_skills(game.state) if s["key"] == "stamina")
+    assert stamina["can_afford"]
+    row = body[body.index('<span class="skill-title">Stamina</span>'):
+               body.index('<span class="skill-title">Energy Max</span>')]
+    assert f'{stamina["current_level"]} → {stamina["next_level"]}' in row
+    assert stamina["effect"] in row
+    assert 'hx-post="/web/gym/start"' in row and 'name="skill_name" value="stamina"' in row
+    assert 'hx-confirm="Прокачать Stamina (' in row
+    cost = row.split('skill-rates">', 1)[1].split('</summary>', 1)[0]
+    assert f'🏃 {stamina["cost"]["steps"]:,}'.replace(",", " ") in cost
+    assert f'🔋 {stamina["cost"]["energy"]}' in cost
+    assert f'🕑 {stamina["cost"]["real_time"]}' in cost
+    assert f'Тренировать до {stamina["next_level"]} ур.</button>' in row
+    assert 'rate-short' not in row
+    assert 'class="gym-ready"' in body               # зелёная точка у группы
+
+
+def test_v2_gym_without_resources_marks_shortfall_and_hides_button():
+    _setup_state(_state_for_gym(steps=0, energy=0, money=0))
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_GYM).text
+    assert 'hx-post="/web/gym/start"' not in body
+    assert 'class="gym-ready"' not in body
+    assert 'class="rate-short">🏃' in body
+    assert 'Не хватает:' in body
+
+
+def test_v2_gym_start_shows_training_and_hides_buttons():
+    _setup_state(_state_for_gym())
+    with TestClient(app) as client:
+        body = client.post("/web/gym/start", data={"skill_name": "stamina"}, headers=_V2_GYM).text
+    assert game.state.training.active is True
+    assert 'id="active-sessions"' in body and 'data-open-session-modal="modal-training-session"' in body
+    assert 'Идёт · Stamina' in body
+    assert 'Новую тренировку можно начать после завершения этой.' in body
+    assert 'hx-post="/web/gym/start"' not in body      # одна тренировка за раз
+    assert 'Этот навык сейчас тренируется.' in body
+    assert '<details class="skill skill-training"' in body
+    # Прогресс продублирован в заголовке группы: процент, таймер, полоса.
+    grp = body[body.index('data-remember-id="body"'):body.index('data-remember-id="steps"')]
+    head = grp.split('</summary>', 1)[0]
+    assert 'class="vac-max gym-pct"' in head and 'data-end-ts="' in head
+    assert '<progress class="bar bar-blue gym-group-bar"' in head
+    assert 'class="gym-ready"' not in body
+    assert body.count('<details class="skill') == 24  # цены остаются видны
+
+
+def test_v2_gym_start_error_is_visible_on_screen():
+    _setup_state(_state_for_gym(steps=0, energy=0, money=0))
+    with TestClient(app) as client:
+        body = client.post("/web/gym/start", data={"skill_name": "stamina"}, headers=_V2_GYM).text
+    assert game.state.training.active is False
+    assert 'class="note note-error"' in body
+    assert 'name="gym-group"' in body
+
+
+def test_v2_gym_maxed_skill_has_no_button():
+    from skill_training_data import MAX_GYM_SKILL_LEVEL
+    state = _state_for_gym(steps=10**7, energy=10**4, money=10**7)
+    state.gym.stamina = MAX_GYM_SKILL_LEVEL
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_GYM).text
+    row = body[body.index('<span class="skill-title">Stamina</span>'):
+               body.index('<span class="skill-title">Energy Max</span>')]
+    assert f'{MAX_GYM_SKILL_LEVEL} · макс' in row
+    assert 'hx-post="/web/gym/start"' not in row and 'skill-rates' not in row
+    assert 'Достигнут максимум по таблице.' in row
+
+
+def test_v2_gym_unlisted_skill_falls_into_other_group(monkeypatch):
+    """Новый навык, который забыли вписать в группы, не пропадает с экрана."""
+    import web.main as web_main
+    groups = tuple((k, e, t, tuple(x for x in keys if x != "trader"))
+                   for k, e, t, keys in web_main._V2_GYM_GROUPS)
+    monkeypatch.setattr(web_main, "_V2_GYM_GROUPS", groups)
+    state = _state_for_gym()
+    _setup_state(state)
+    view = web_main._build_v2_gym_view(state, {"gym_skills": web_main._build_gym_skills(state)})
+    other = next(g for g in view["groups"] if g["key"] == "other")
+    assert "trader" in [s["key"] for s in other["skills"]]
+    assert sum(len(g["skills"]) for g in view["groups"]) == 24
+
+
+def test_v2_gym_group_memory_script_present():
+    js = open("web/static/v2/app.js", encoding="utf-8").read()
+    assert 'details[data-remember]' in js and 'function restoreRemembered()' in js
+    assert 'localStorage.setItem("v2:" + key, value)' in js
+    assert 'opened.matches("details[name]")' in js
+
+
+def _gym_view(state):
+    import web.main as web_main
+    return web_main._build_v2_gym_view(state, {"gym_skills": web_main._build_gym_skills(state)})
+
+
+def test_v2_gym_group_composition():
+    state = _state_for_gym()
+    state.gym.stamina, state.gym.speed_skill, state.gym.trader = 3, 4, 2
+    _setup_state(state)
+    view = _gym_view(state)
+    assert [(g["key"], len(g["skills"])) for g in view["groups"]] == [
+        ("body", 5), ("steps", 3), ("energy", 3), ("money", 3), ("bank", 3), ("forge", 4), ("other", 3)]
+    assert "trader" in [s["key"] for g in view["groups"] if g["key"] == "money" for s in g["skills"]]
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_GYM).text
+    assert 'сумма уровней' not in body          # в заголовке группы её нет — решение владельца
+
+
+def test_v2_gym_ready_dot_is_per_group():
+    """Точка — только у группы, где есть навык, на который хватает ресурсов."""
+    from skill_training_data import MAX_GYM_SKILL_LEVEL
+    state = _state_for_gym()
+    for field in ("money_saving", "earnings_boost", "trader"):
+        setattr(state.gym, field, MAX_GYM_SKILL_LEVEL)          # группа «Деньги» целиком на максимуме
+    _setup_state(state)
+    ready = {g["key"]: g["ready"] for g in _gym_view(state)["groups"]}
+    assert ready["money"] is False and ready["body"] is True and ready["bank"] is True
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_GYM).text
+    money = body[body.index('data-remember-id="money"'):body.index('data-remember-id="bank"')]
+    assert 'class="gym-ready"' not in money
+    assert body.count('class="gym-ready"') == 6
+
+
+def test_v2_gym_money_in_row_and_full_confirm_text():
+    from web.main import _build_gym_skills, _v2_money
+    state = _state_for_gym()
+    state.gym.money_saving = 7                                   # дробная цена после скидки
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_GYM).text
+    sk = next(s for s in _build_gym_skills(game.state) if s["key"] == "stamina")
+    assert sk["cost"]["money"] != int(sk["cost"]["money"])
+    money = _v2_money(sk["cost"]["money"])
+    row = body[body.index('<span class="skill-title">Stamina</span>'):
+               body.index('<span class="skill-title">Energy Max</span>')]
+    assert f'<span>💰 {money} $</span>' in row
+    steps = f'{sk["cost"]["steps"]:,}'.replace(",", " ")
+    assert (f'hx-confirm="Прокачать Stamina (0 → 1)? Спишется: 🏃 {steps} 🔋 {sk["cost"]["energy"]} '
+            f'💰 {money} $, займёт {sk["cost"]["real_time"]}."') in row
+
+
+def test_v2_gym_partial_shortfall_marks_only_missing_resource():
+    _setup_state(_state_for_gym(money=0))
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_GYM).text
+    row = body[body.index('<span class="skill-title">Stamina</span>'):
+               body.index('<span class="skill-title">Energy Max</span>')]
+    assert row.count('class="rate-short"') == 1 and 'class="rate-short">💰' in row
+    assert 'Не хватает: 💰' in row and '🏃' not in row.split('Не хватает:', 1)[1].split('</p>', 1)[0]
+    assert 'hx-post="/web/gym/start"' not in row
+
+
+def test_v2_gym_training_marks_only_its_skill_and_group():
+    _setup_state(_state_for_gym())
+    with TestClient(app) as client:
+        client.post("/web/gym/start", data={"skill_name": "stamina"}, headers=_V2_GYM)
+        page = client.get("/v2/gym").text                         # загрузка страницы во время тренировки
+        again = client.post("/web/gym/start", data={"skill_name": "trader"}, headers=_V2_GYM).text
+    assert game.state.training.skill_name == "stamina"
+    assert page.count('<details class="skill skill-training"') == 1
+    assert page.count('class="vac-max gym-pct"') == 1 and page.count('gym-group-bar') == 2
+    assert page.count('<span class="gym-what">Тренируется: Stamina → 1</span>') == 1
+    assert page.count('<span>навыков: ') == 6
+    assert page.count('class="gym-timer" data-end-ts=') == 1
+    assert 'id="active-sessions"' in page and 'id="modal-training-session"' in page
+    row = page[page.index('<span class="skill-title">Stamina</span>'):
+               page.index('<span class="skill-title">Energy Max</span>')]
+    assert '<span class="skill-progress">Тренируется · осталось <span data-end-ts=' in row
+    assert '0 → 1' in row and 'Этот навык сейчас тренируется.' in row
+    assert 'skill-rates' not in row                               # цена уже уплачена
+    view = _gym_view(game.state)
+    assert [g["key"] for g in view["groups"] if g["in_training"]] == ["body"]
+    # Повторный старт (устаревшая страница): отказ виден на этом же экране.
+    assert 'class="note note-error"' in again and 'name="gym-group"' in again
+
+
+def test_v2_gym_leftovers_shown_even_without_other_group(monkeypatch):
+    import web.main as web_main
+    monkeypatch.setattr(web_main, "_V2_GYM_GROUPS",
+                        tuple(g for g in web_main._V2_GYM_GROUPS if g[0] != "other"))
+    state = _state_for_gym()
+    _setup_state(state)
+    view = _gym_view(state)
+    assert view["groups"][-1]["key"] == "other"
+    assert sum(len(g["skills"]) for g in view["groups"]) == 24
+
+
+def test_v2_gym_active_training_without_skill_name_still_blocks_start():
+    """Битый сейв: active без имени навыка — сервер старт не даст, значит и
+    экран кнопок не показывает."""
+    state = _state_for_gym()
+    state.training.active = True
+    state.training.skill_name = None
+    _setup_state(state)
+    view = _gym_view(state)
+    assert view["active"] is True and not any(g["ready"] for g in view["groups"])
+
+
+def test_v2_gym_finish_button_for_expired_timer():
+    _setup_state(_state_for_gym())
+    with TestClient(app) as client:
+        body = client.post("/web/gym/start", data={"skill_name": "stamina"}, headers=_V2_GYM).text
+    btn = body.split('class="btn btn-wide gym-claim"', 1)[1].split('>', 1)[0]
+    assert ' hidden' in btn and 'data-claim-end-ts="' in btn and 'data-claim-now-ts="' in btn
+    assert 'hx-get="/status"' in btn and 'hx-disabled-elt="this"' in btn
+    js = (__import__("pathlib").Path(__file__).parent.parent / "web/static/v2/app.js").read_text(encoding="utf-8")
+    assert "function syncClaims()" in js and "claimOffset" in js
