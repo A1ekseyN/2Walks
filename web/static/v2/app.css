@@ -162,7 +162,8 @@ img { display: block; max-width: 100%; }
 .stat-cap { font-size: 12px; font-weight: 800; color: var(--muted); white-space: nowrap; }
 .bar-with-pct { display: flex; align-items: center; gap: 10px; }
 .bar-with-pct .bar { flex: 1; }
-.pct { font-size: 14px; margin-top: 4px; font-weight: 800; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pct[hidden] { display: none; }
+.pct { white-space: nowrap; font-size: 14px; margin-top: 4px; font-weight: 800; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* Полосы — нативный <progress>: значение двигает общий JS (таймеры сессий). */
 progress.bar {
@@ -328,6 +329,7 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
     line-height: 1.2;
 }
 .session-timer .clock { font-size: 20px; }
+.session-pct { margin-left: auto; font-size: 14px; font-weight: 800; color: var(--muted); }
 .session .bar { background: #a9c3e6; }
 .session progress.bar::-webkit-progress-bar { background: #a9c3e6; }
 .timer-finished { color: #c2410c; }
@@ -348,6 +350,7 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
     /* Нечётная последняя карточка (3 сессии) — на всю ширину, без пустой ячейки. */
     .sessions-compact .session:nth-of-type(odd):last-of-type { grid-column: 1 / -1; }
     .sessions-compact .session-timer .clock { display: none; }
+    .sessions-compact .session-pct { font-size: 12px; }
     .sessions-compact .session .bar { height: 8px; margin-top: 4px; }
 }
 
@@ -410,6 +413,146 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
     overflow: hidden;
     text-overflow: ellipsis;
 }
+
+/* ====================== Экраны локаций (каркас) ====================== */
+
+/* Шапка экрана: «Назад» + название. */
+.topbar-screen { justify-content: flex-start; gap: 10px; }
+.back {
+    flex: 0 0 44px;
+    height: 44px;
+    display: grid;
+    place-items: center;
+    border-radius: 14px;
+    background: var(--navy);
+    color: #fff;
+    font-size: 30px;
+    font-weight: 800;
+    line-height: 1;
+    text-decoration: none;
+    box-shadow: 0 3px 0 rgba(8, 18, 45, 0.45);
+}
+.back span { margin-top: -4px; }
+.back:active { transform: translateY(2px); }
+.screen-title {
+    margin: 0;
+    color: #fff;
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.1;
+    text-shadow: 0 2px 0 rgba(10, 30, 80, 0.35);
+}
+
+/* Полоска ресурсов — чем платят на этом экране. */
+.resbar {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 12px;
+    padding: 8px 12px;
+    border-radius: 14px;
+    background: var(--navy);
+    color: #fff;
+    font-weight: 800;
+    font-size: clamp(12px, 3.6vw, 15px);   /* три счётчика в одну строку на любом телефоне */
+    font-variant-numeric: tabular-nums;
+    box-shadow: 0 3px 0 rgba(8, 18, 45, 0.45);
+    overflow: hidden;
+}
+.res { white-space: nowrap; }
+
+/* Панель — карточка с содержимым экрана. */
+.panel { padding: 14px 16px; margin-top: 12px; }
+.panel-title { margin: 0 0 10px; font-size: 17px; font-weight: 800; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.fact { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.fact span { font-size: 12px; font-weight: 800; color: var(--muted); }
+.fact b { font-size: 17px; font-weight: 900; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hint { margin: 0; font-size: 14px; font-weight: 700; color: var(--muted); }
+.hint-warn { padding: 10px 12px; border-radius: 12px; background: #fdecc0; color: #7a4a00; }
+.hint-center { margin-top: 14px; text-align: center; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
+.btn-wide { width: 100%; }
+
+/* Выбор часов: чипы-радиокнопки, итог, кнопка. */
+.hours-form { margin: 0; display: grid; gap: 10px; }
+/* Чипы делят ширину поровну: 2 варианта — два широких, 8 — восемь узких в ряд. */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip-opt { position: relative; display: block; flex: 1 1 0; min-width: 34px; cursor: pointer; }
+.chip-opt input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.chip-opt span {
+    display: grid;
+    place-items: center;
+    min-height: 42px;
+    border-radius: 12px;
+    border: 2px solid var(--card-line);
+    background: #fff;
+    font-weight: 900;
+    font-size: 16px;
+    font-variant-numeric: tabular-nums;
+}
+.chip-max { flex: 1 0 100%; }
+.chip-opt input:checked + span { background: var(--blue); border-color: #1262b8; color: #fff; }
+.chip-opt input:focus-visible + span { outline: 3px solid var(--gold); outline-offset: 2px; }
+.hours-sum {
+    /* Итог — всегда одной строкой: шрифт подстраивается под ширину экрана. */
+    display: flex;
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 9px 10px;
+    border-radius: 12px;
+    background: #efe7d3;
+    font-size: clamp(11.5px, 3.4vw, 15px);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+}
+.hours-sum > span { flex: 0 0 auto; }
+.hours-sum b { font-weight: 900; }
+.hours-gain { color: #1c7a1c; }
+
+/* ====================== Экран «Работа» ====================== */
+.vacancies { display: grid; gap: 10px; }
+.vacancy { overflow: hidden; }
+.vacancy > summary {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 14px 10px 10px;
+    cursor: pointer;
+    list-style: none;
+}
+.vacancy > summary::-webkit-details-marker { display: none; }
+.vac-art {
+    flex: 0 0 56px;
+    height: 56px;
+    display: grid;
+    place-items: center;
+    border-radius: 14px;
+    background: linear-gradient(160deg, #8fb6ea, #c4dbf7);
+    font-size: 30px;
+    line-height: 1;
+    overflow: hidden;
+}
+.vac-art img { width: 100%; height: 100%; object-fit: cover; }
+.vac-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.vac-title { font-size: 18px; font-weight: 900; line-height: 1.15; }
+.vac-rates { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 13px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
+.vac-rates span { white-space: nowrap; }
+.vac-max {
+    flex: 0 0 auto;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--gold);
+    color: var(--navy);
+    font-size: 13px;
+    font-weight: 900;
+    white-space: nowrap;
+}
+.vac-max-none { background: #e3ddcd; color: var(--muted); }
+.vac-open { padding: 4px 14px 14px; border-top: 2px solid var(--card-line); padding-top: 12px; }
+.vacancy[open] > summary { background: #fffaf0; }
 
 /* ---------- Нижние вкладки ---------- */
 /* Подложка под вкладками: содержимое уходит под панель в цвет низа фона, а не
@@ -592,6 +735,8 @@ body.reloading #save-overlay { opacity: 1; transition: none; }
     .tile:hover { transform: translateY(-3px); }
     .session:hover, .stats:hover { filter: brightness(1.02); }
     .notes { max-width: 640px; }
+    /* Экраны локаций — одна колонка читаемой ширины по центру. */
+    body:not(.screen-home) .page { max-width: 640px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

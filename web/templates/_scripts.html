@@ -1,6 +1,6 @@
 {# Общий клиентский JS (таймеры, энергия, guard от двойного нажатия, overlay,
    модалки сессий, форма шагов). Подключается и старым dashboard.html, и новым
-   v2/home.html — единый источник, parity-контракты JS↔сервер править здесь. #}
+   v2/shell.html — единый источник, parity-контракты JS↔сервер править здесь. #}
 <script>
     /* JS-таймер: между HTMX-обновлениями (каждые 15 сек) плавно убывает время
        до конца смены/тренировки/приключения. Каждый таймер-элемент имеет
@@ -196,6 +196,11 @@
            сохраняет серверный текст спиннера ("новый день" / "синхронизация"). */
         const cfg = e.detail && e.detail.requestConfig;
         const isReload = cfg && typeof cfg.path === "string" && cfg.path.indexOf("/reload") === 0;
+        /* GET /status — дешёвый рендер из памяти (переход между экранами /v2,
+           кнопки «Отмена»): ничего не сохраняется, overlay не показываем. */
+        const verb = cfg && typeof cfg.verb === "string" ? cfg.verb.toLowerCase() : "get";
+        const isQuiet = verb === "get" && cfg && typeof cfg.path === "string" && cfg.path.indexOf("/status") === 0;
+        if (isQuiet) return;
         if (!isReload) {
             const t = document.getElementById("save-overlay-text");
             if (t) t.textContent = "Сохраняем...";
@@ -225,11 +230,14 @@
            «Продать» / «Надеть» адресуют предмет по индексу, и нажатие по
            устаревшей строке попало бы в другой предмет. Подтягиваем свежий
            фрагмент. Путь берём у load-триггера страницы (у старого интерфейса
-           в нём ?sort=), заголовки — из hx-headers на <body> (метка /v2). */
+           в нём ?sort=; у /v2 — data-reload-path: его load-запрос может быть
+           дешёвым /status, а после bfcache нужна полная синхронизация), заголовки — из hx-headers на <body> (метка /v2). */
         const trigger = document.querySelector('[hx-trigger="load"][hx-get]');
         let headers = {};
         try { headers = JSON.parse(document.body.getAttribute("hx-headers") || "{}"); } catch (err) { headers = {}; }
-        htmx.ajax("GET", trigger ? trigger.getAttribute("hx-get") : "/reload", {
+        const overlayText = document.getElementById("save-overlay-text");
+        if (overlayText) overlayText.textContent = "Синхронизирую данные…";
+        htmx.ajax("GET", trigger ? (trigger.dataset.reloadPath || trigger.getAttribute("hx-get")) : "/reload", {
             target: "#status-bar", swap: "innerHTML", headers: headers,
         });
     });

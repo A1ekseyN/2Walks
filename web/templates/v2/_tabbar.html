@@ -1,0 +1,9 @@
+{# Нижние вкладки — общие для всех экранов. #}
+<nav class="tabbar" aria-label="Разделы">
+    {% for tab in v2.tabs %}
+    <a class="tab{% if tab.active %} is-active{% endif %}" href="{{ tab.href }}"{% if tab.active %} aria-current="page"{% endif %}>
+        <span class="tab-ico">{% if tab.img %}<img src="{{ tab.img }}" alt="">{% else %}<span aria-hidden="true">{{ tab.emoji }}</span>{% endif %}</span>
+        <span class="tab-label">{{ tab.label }}</span>
+    </a>
+    {% endfor %}
+</nav>

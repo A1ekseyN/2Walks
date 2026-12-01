@@ -1,0 +1,83 @@
+{# Общие макросы экранов нового интерфейса. Подключать:
+   {% import "v2/_macros.html" as ui with context %} #}
+
+{# Значок: картинка, если файл есть, иначе эмодзи-заглушка. #}
+{% macro icon(img, emoji) -%}
+{% if img %}<img src="{{ img }}" alt="" class="ico-img">{% else %}<span class="ico-emoji" aria-hidden="true">{{ emoji }}</span>{% endif %}
+{%- endmacro %}
+
+{# Шапка экрана локации: «Назад» на главный, название и полоска ресурсов
+   (шаги «осталось / всего», энергия, деньги — то, чем платят на любом экране). Счётчик энергии
+   несёт те же data-атрибуты, что на главном: его двигает общий tickEnergy(). #}
+{% macro screen_header(title) -%}
+<header class="topbar topbar-screen">
+    <a class="back" href="/v2" aria-label="Назад на главный экран"><span aria-hidden="true">‹</span></a>
+    <h1 class="screen-title">{{ title }}</h1>
+</header>
+<div class="resbar" aria-label="Ресурсы">
+    <span class="res"><span aria-hidden="true">🏃</span> {{ "{:,}".format(state.steps.can_use).replace(",", " ") }} / {{ "{:,}".format(max_steps).replace(",", " ") }}</span>
+    <span class="res"><span aria-hidden="true">🔋</span>
+        <span data-energy="{{ state.energy }}"
+              data-energy-max="{{ energy_max_now }}"
+              data-energy-stamp="{{ energy_time_stamp }}"
+              data-energy-interval="{{ energy_interval_sec }}">{{ state.energy }}</span> / {{ energy_max_now }}</span>
+    <span class="res"><span aria-hidden="true">💰</span> {{ state.money|v2money }} $</span>
+</div>
+{%- endmacro %}
+
+{# Карточка активной сессии: картинка/значок, название, таймер, полоса.
+   Нажатие открывает модалку с подробностями (общий JS: data-open-session-modal;
+   таймер и полосу двигает он же по data-end-ts / data-progress-*-ts).
+   `title` — свой заголовок вместо «Тип · Название» (на экране локации). #}
+{% macro session_card(s, title=None) -%}
+<button type="button" class="session session-{{ s.kind }}" data-open-session-modal="{{ s.modal }}">
+    <span class="session-art">
+        {% if s.img %}<img src="{{ s.img }}" alt="">{% else %}<span aria-hidden="true">{{ s.emoji }}</span>{% endif %}
+    </span>
+    <span class="session-body">
+        <span class="session-title"><span class="session-emoji" aria-hidden="true">{{ s.emoji }} </span>{{ title if title else s.title ~ " · " ~ s.subtitle }}</span>
+        <span class="session-timer">
+            <span class="clock" aria-hidden="true">🕑</span>
+            {% if s.finished %}<span class="timer-finished">Завершено</span>
+            {% elif s.end_ts %}<span data-end-ts="{{ s.end_ts }}" class="timer-active">…</span>
+            {% else %}—{% endif %}
+            {# Процент выполнения — справа от таймера. Число обновляет общий JS
+               (тот же селектор, что двигает полосу), формат — два знака. #}
+            {% if s.start_ts and s.end_ts %}
+            <span class="session-pct"><span data-progress-start-ts="{{ s.start_ts }}" data-progress-end-ts="{{ s.end_ts }}">{{ '%.2f' % s.progress }}</span>%</span>
+            {% endif %}
+        </span>
+        {% if s.start_ts and s.end_ts %}
+        <progress class="bar bar-blue" data-progress-start-ts="{{ s.start_ts }}" data-progress-end-ts="{{ s.end_ts }}" value="{{ '%.2f' % s.progress }}" max="100"></progress>
+        {% endif %}
+    </span>
+</button>
+{%- endmacro %}
+
+{# Выбор часов: чипы-радиокнопки + итог выбранного варианта + одна кнопка.
+   Итог перерисовывает app.js по data-o-* выбранного чипа; без JS форма тоже
+   работает — отправляется отмеченный вариант. НЕ называть атрибут data-energy:
+   его ищет общий счётчик энергии. #}
+{% macro hours_form(action, choices, submit_label, work_type=None, prefix="") -%}
+<form hx-post="{{ action }}" hx-target="#status-bar" hx-swap="innerHTML" class="hours-form" data-hours-form>
+    {% if work_type %}<input type="hidden" name="work_type" value="{{ work_type }}">{% endif %}
+    <div class="chips" role="radiogroup" aria-label="Сколько часов">
+        {% for c in choices %}
+        <label class="chip-opt{% if c.is_max %} chip-max{% endif %}">
+            <input type="radio" name="hours" value="{{ c.h }}" {% if c.checked %}checked{% endif %}
+                   data-o-time="{{ c.real_time }}" data-o-steps="{{ c.steps }}"
+                   data-o-cost="{{ c.energy }}" data-o-salary="{{ c.salary|v2money }}">
+            <span>{{ prefix if not c.is_max else "" }}{{ c.label }}</span>
+        </label>
+        {% endfor %}
+    </div>
+    {% set sel = (choices | selectattr("checked") | list | first) or choices[-1] %}
+    <div class="hours-sum" aria-live="polite">
+        <span>🕑 <b data-sum="time">{{ sel.real_time }}</b></span>
+        <span>🏃 −<b data-sum="steps">{{ sel.steps }}</b></span>
+        <span>🔋 −<b data-sum="cost">{{ sel.energy }}</b></span>
+        <span class="hours-gain">💰 +<b data-sum="salary">{{ sel.salary|v2money }}</b> $</span>
+    </div>
+    <button type="submit" class="btn btn-wide">{{ submit_label }}</button>
+</form>
+{%- endmacro %}

@@ -1,0 +1,103 @@
+{# Плашки, общие для всех экранов нового интерфейса: связь с облаком, ошибка
+   последнего действия, завершение активностей, находка при полном инвентаре.
+   Подключаются каждым фрагментом сразу под шапкой — чтобы «Смена завершена»
+   или отказ действия были видны на том экране, где игрок сейчас. #}
+{% if last_reload and not last_reload.ok %}
+<div class="note note-warn">
+    <strong>⚠️ Нет связи с облаком</strong>
+    <small>Показаны данные из памяти сервера ({{ last_reload.at.strftime('%H:%M:%S') }}).{% if last_reload.error %} {{ last_reload.error }}{% endif %}</small>
+</div>
+{% endif %}
+
+{# Ошибка последнего действия. Endpoint'ы общие со старым интерфейсом и кладут
+   текст в разные ключи (drop_error — и продажа, и надевание); здесь — одно
+   место для всех, чтобы отказ не прошёл молча, даже если баннер, из которого
+   нажали кнопку, после ответа уже не рендерится. steps_error — в форме шагов. #}
+{% for err in [drop_error, triumphs_error, work_error, gym_error, adventure_error, skill_error, bank_error, forge_error, loadout_error] if err %}
+<div class="note note-error" role="alert"><strong>❌ {{ err }}</strong></div>
+{% endfor %}
+
+{# Уведомления о завершении активностей — висят до явного закрытия. #}
+{% if session_events_view %}
+<section id="session-events" class="notes">
+    {% for ev in session_events_view %}
+    <div class="note" style="--note: {{ ev.color }};">
+        <form hx-post="/web/notifications/dismiss" hx-target="#status-bar" hx-swap="innerHTML" class="note-close">
+            <input type="hidden" name="id" value="{{ ev.id }}">
+            <button type="submit" title="Закрыть" aria-label="Закрыть">×</button>
+        </form>
+        <strong>{{ ev.emoji }} {{ ev.title }}</strong>
+        <small>{{ ev.text }}</small>
+        {% if ev.drop is defined %}
+            {% if ev.drop %}
+            <small class="note-strong">
+                🎁 Нашли: <b>{{ ev.drop.item_type|title if ev.drop.item_type else '?' }}</b>
+                ({{ grade_short(ev.drop.grade) }})
+                · +{{ ev.drop.bonus if ev.drop.bonus else 0 }} {{ ev.drop.characteristic|title if ev.drop.characteristic else '?' }}
+                · качество {{ "%.1f"|format(ev.drop.quality|float) if ev.drop.quality is not none else '?' }}
+                · {{ ev.drop.price if ev.drop.price else 0 }} $
+            </small>
+            {% if ev.drop_actions.can_act %}
+            <div class="btn-row">
+                {% if ev.drop_actions.is_ring %}
+                <form hx-post="/web/equipment/wear" hx-target="#status-bar" hx-swap="innerHTML">
+                    <input type="hidden" name="inventory_index" value="{{ ev.drop_actions.index }}">
+                    <input type="hidden" name="slot_attr" value="finger_01">
+                    <button type="submit" class="btn">💍 На палец 1</button>
+                </form>
+                <form hx-post="/web/equipment/wear" hx-target="#status-bar" hx-swap="innerHTML">
+                    <input type="hidden" name="inventory_index" value="{{ ev.drop_actions.index }}">
+                    <input type="hidden" name="slot_attr" value="finger_02">
+                    <button type="submit" class="btn">💍 На палец 2</button>
+                </form>
+                {% else %}
+                <form hx-post="/web/equipment/wear" hx-target="#status-bar" hx-swap="innerHTML">
+                    <input type="hidden" name="inventory_index" value="{{ ev.drop_actions.index }}">
+                    <button type="submit" class="btn">🧥 Надеть</button>
+                </form>
+                {% endif %}
+                <form hx-post="/web/inventory/sell" hx-target="#status-bar" hx-swap="innerHTML"
+                      hx-confirm="Продать за {{ ev.drop.price if ev.drop.price else 0 }} $?">
+                    <input type="hidden" name="index" value="{{ ev.drop_actions.index }}">
+                    <button type="submit" class="btn btn-ghost">💰 Продать</button>
+                </form>
+            </div>
+            {% endif %}
+            {% else %}
+            <small>🔍 Находок нет</small>
+            {% endif %}
+        {% endif %}
+        {% if ev.action and ev.action.type == 'allocate' %}
+        <div class="btn-row"><a href="/#skills" class="btn">🎯 Распределить очки</a></div>
+        {% endif %}
+    </div>
+    {% endfor %}
+    {% if session_events_view|length > 1 %}
+    <form hx-post="/web/notifications/dismiss_all" hx-target="#status-bar" hx-swap="innerHTML">
+        <button type="submit" class="btn btn-ghost btn-small">Закрыть все ({{ session_events_view|length }})</button>
+    </form>
+    {% endif %}
+</section>
+{% endif %}
+
+{# Находка при полном инвентаре — не закрывается, пока не разрешена. #}
+{% if pending_drop_view.banner %}
+<section id="pending-drop" class="notes">
+    <div class="note" style="--note: #f97316;">
+        <strong>🎁 Найдена находка</strong>
+        <small>Инвентарь полон — реши, что делать.</small>
+        <small class="note-strong">
+            {{ pending_drop_view.item.type|title }} <em>{{ pending_drop_view.item.grade }}</em>
+            · +{{ pending_drop_view.item.bonus }} {{ pending_drop_view.item.characteristic|title }}
+            · качество {{ "%.1f"|format(pending_drop_view.item.quality) if pending_drop_view.item.quality is number else pending_drop_view.item.quality }}
+        </small>
+        <div class="btn-row">
+            <form hx-post="/web/drop/sell_new" hx-target="#status-bar" hx-swap="innerHTML"
+                  hx-confirm="Продать находку за {{ pending_drop_view.item.sell_price|v2money }} $?">
+                <button type="submit" class="btn">💰 Продать находку ({{ pending_drop_view.item.sell_price|v2money }} $)</button>
+            </form>
+            <a href="/#inventory" class="btn btn-ghost">🎒 Освободить место</a>
+        </div>
+    </div>
+</section>
+{% endif %}

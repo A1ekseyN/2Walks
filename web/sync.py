@@ -92,6 +92,17 @@ def try_reload_state() -> ReloadStatus:
     return status
 
 
+def invalidate_last_reload() -> None:
+    """Память сервера заведомо разошлась с Sheets (STALE-конфликт): следующая
+    загрузка страницы обязана сделать полный reload, а не довольствоваться
+    «синхронизировались недавно». Без этого новый интерфейс (быстрый переход
+    через `GET /status`, см. `web.main._v2_shell`) после STALE-тоста и
+    перезагрузки страницы показывал бы откатившееся действие как выполненное и
+    упирался в тот же конфликт до истечения окна свежести."""
+    global _last_reload
+    _last_reload = None
+
+
 def persist_state_to_cloud() -> Literal["OK", "STALE"]:
     """Save state (CSV + Sheets save_safe) с optimistic concurrency.
 

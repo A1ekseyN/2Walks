@@ -19,7 +19,7 @@
 | `tile-bank` | плитка «Банк» | 3:2 |
 | `tile-forge` | плитка «Кузница» | 3:2 |
 | `tile-equipment` | плитка «Экипировка» | 3:2 |
-| `session-work-watchman` | карточка активной смены — Сторож | квадрат, ~400×400 |
+| `session-work-watchman` | карточка активной смены и строка вакансии на экране «Работа» — Сторож | квадрат, ~400×400 |
 | `session-work-factory` | — Завод | квадрат |
 | `session-work-courier_foot` | — Курьер | квадрат |
 | `session-work-forwarder` | — Экспедитор | квадрат |

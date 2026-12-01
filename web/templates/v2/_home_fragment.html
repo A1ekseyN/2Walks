@@ -1,13 +1,10 @@
 {# Главный экран нового интерфейса (/v2). Рендерится в #status-bar: при первом
    GET /v2, через GET /reload и как ответ ЛЮБОГО mutation-endpoint'а, если
    запрос пришёл с заголовком X-2Walks-UI: v2 (см. _render_dashboard_or_stale).
-   Контекст — тот же, что у _status_fragment.html, плюс `v2` (_build_v2_home_view).
+   Контекст — тот же, что у _status_fragment.html, плюс `v2` (_build_v2_view).
 
    Картинка вместо заглушки: положить файл в web/static/v2/img/ (имена — README там же). #}
-
-{% macro icon(img, emoji) -%}
-{% if img %}<img src="{{ img }}" alt="" class="ico-img">{% else %}<span class="ico-emoji" aria-hidden="true">{{ emoji }}</span>{% endif %}
-{%- endmacro %}
+{% import "v2/_macros.html" as ui with context %}
 
 <header class="topbar">
     <a class="logo" href="/v2" aria-label="2Walks">
@@ -18,105 +15,7 @@
     {% endif %}
 </header>
 
-{% if last_reload and not last_reload.ok %}
-<div class="note note-warn">
-    <strong>⚠️ Нет связи с облаком</strong>
-    <small>Показаны данные из памяти сервера ({{ last_reload.at.strftime('%H:%M:%S') }}).{% if last_reload.error %} {{ last_reload.error }}{% endif %}</small>
-</div>
-{% endif %}
-
-{# Ошибка последнего действия. Endpoint'ы общие со старым интерфейсом и кладут
-   текст в разные ключи (drop_error — и продажа, и надевание); здесь — одно
-   место для всех, чтобы отказ не прошёл молча, даже если баннер, из которого
-   нажали кнопку, после ответа уже не рендерится. steps_error — в форме шагов. #}
-{% for err in [drop_error, triumphs_error, work_error, gym_error, adventure_error, skill_error, bank_error, forge_error, loadout_error] if err %}
-<div class="note note-error" role="alert"><strong>❌ {{ err }}</strong></div>
-{% endfor %}
-
-{# Уведомления о завершении активностей — висят до явного закрытия. #}
-{% if session_events_view %}
-<section id="session-events" class="notes">
-    {% for ev in session_events_view %}
-    <div class="note" style="--note: {{ ev.color }};">
-        <form hx-post="/web/notifications/dismiss" hx-target="#status-bar" hx-swap="innerHTML" class="note-close">
-            <input type="hidden" name="id" value="{{ ev.id }}">
-            <button type="submit" title="Закрыть" aria-label="Закрыть">×</button>
-        </form>
-        <strong>{{ ev.emoji }} {{ ev.title }}</strong>
-        <small>{{ ev.text }}</small>
-        {% if ev.drop is defined %}
-            {% if ev.drop %}
-            <small class="note-strong">
-                🎁 Нашли: <b>{{ ev.drop.item_type|title if ev.drop.item_type else '?' }}</b>
-                ({{ grade_short(ev.drop.grade) }})
-                · +{{ ev.drop.bonus if ev.drop.bonus else 0 }} {{ ev.drop.characteristic|title if ev.drop.characteristic else '?' }}
-                · качество {{ "%.1f"|format(ev.drop.quality|float) if ev.drop.quality is not none else '?' }}
-                · {{ ev.drop.price if ev.drop.price else 0 }} $
-            </small>
-            {% if ev.drop_actions.can_act %}
-            <div class="btn-row">
-                {% if ev.drop_actions.is_ring %}
-                <form hx-post="/web/equipment/wear" hx-target="#status-bar" hx-swap="innerHTML">
-                    <input type="hidden" name="inventory_index" value="{{ ev.drop_actions.index }}">
-                    <input type="hidden" name="slot_attr" value="finger_01">
-                    <button type="submit" class="btn">💍 На палец 1</button>
-                </form>
-                <form hx-post="/web/equipment/wear" hx-target="#status-bar" hx-swap="innerHTML">
-                    <input type="hidden" name="inventory_index" value="{{ ev.drop_actions.index }}">
-                    <input type="hidden" name="slot_attr" value="finger_02">
-                    <button type="submit" class="btn">💍 На палец 2</button>
-                </form>
-                {% else %}
-                <form hx-post="/web/equipment/wear" hx-target="#status-bar" hx-swap="innerHTML">
-                    <input type="hidden" name="inventory_index" value="{{ ev.drop_actions.index }}">
-                    <button type="submit" class="btn">🧥 Надеть</button>
-                </form>
-                {% endif %}
-                <form hx-post="/web/inventory/sell" hx-target="#status-bar" hx-swap="innerHTML"
-                      hx-confirm="Продать за {{ ev.drop.price if ev.drop.price else 0 }} $?">
-                    <input type="hidden" name="index" value="{{ ev.drop_actions.index }}">
-                    <button type="submit" class="btn btn-ghost">💰 Продать</button>
-                </form>
-            </div>
-            {% endif %}
-            {% else %}
-            <small>🔍 Находок нет</small>
-            {% endif %}
-        {% endif %}
-        {% if ev.action and ev.action.type == 'allocate' %}
-        <div class="btn-row"><a href="/#skills" class="btn">🎯 Распределить очки</a></div>
-        {% endif %}
-    </div>
-    {% endfor %}
-    {% if session_events_view|length > 1 %}
-    <form hx-post="/web/notifications/dismiss_all" hx-target="#status-bar" hx-swap="innerHTML">
-        <button type="submit" class="btn btn-ghost btn-small">Закрыть все ({{ session_events_view|length }})</button>
-    </form>
-    {% endif %}
-</section>
-{% endif %}
-
-{# Находка при полном инвентаре — не закрывается, пока не разрешена. #}
-{% if pending_drop_view.banner %}
-<section id="pending-drop" class="notes">
-    <div class="note" style="--note: #f97316;">
-        <strong>🎁 Найдена находка</strong>
-        <small>Инвентарь полон — реши, что делать.</small>
-        <small class="note-strong">
-            {{ pending_drop_view.item.type|title }} <em>{{ pending_drop_view.item.grade }}</em>
-            · +{{ pending_drop_view.item.bonus }} {{ pending_drop_view.item.characteristic|title }}
-            · качество {{ "%.1f"|format(pending_drop_view.item.quality) if pending_drop_view.item.quality is number else pending_drop_view.item.quality }}
-        </small>
-        <div class="btn-row">
-            <form hx-post="/web/drop/sell_new" hx-target="#status-bar" hx-swap="innerHTML"
-                  hx-confirm="Продать находку за {{ format_money(pending_drop_view.item.sell_price) }} $?">
-                <button type="submit" class="btn">💰 Продать находку ({{ format_money(pending_drop_view.item.sell_price) }} $)</button>
-            </form>
-            <a href="/#inventory" class="btn btn-ghost">🎒 Освободить место</a>
-        </div>
-    </div>
-</section>
-{% endif %}
+{% include "v2/_notices.html" %}
 
 {% if triumphs_view.has_unclaimed %}
 <section id="triumphs-unclaimed" class="notes">
@@ -141,7 +40,7 @@
            интерфейсе: data-toggle-steps / #steps-section — общий JS). #}
         <section id="stats" class="card stats" data-toggle-steps title="Нажми, чтобы ввести шаги">
             <div class="stat">
-                <div class="stat-ico">{{ icon(v2.icons.steps, '🏃') }}</div>
+                <div class="stat-ico">{{ ui.icon(v2.icons.steps, '🏃') }}</div>
                 <div class="stat-body">
                     <div class="stat-line">
                         <span class="stat-name">Шаги</span>
@@ -166,7 +65,7 @@
             </div>
 
             <div class="stat">
-                <div class="stat-ico">{{ icon(v2.icons.energy, '🔋') }}</div>
+                <div class="stat-ico">{{ ui.icon(v2.icons.energy, '🔋') }}</div>
                 <div class="stat-body">
                     <div class="stat-line">
                         <span class="stat-name">Энергия</span>
@@ -178,12 +77,18 @@
                             / {{ energy_max_now }}
                         </span>
                     </div>
-                    <progress id="energy-bar" class="bar bar-blue" value="{{ state.energy }}" max="{{ energy_max_now if energy_max_now > 0 else 1 }}"></progress>
+                    {# Справа от полосы — через сколько энергия станет полной (как
+                       процент у уровня). При полной энергии подпись скрыта.
+                       Раз в минуту её пересчитывает app.js. #}
+                    <div class="bar-with-pct">
+                        <progress id="energy-bar" class="bar bar-blue" value="{{ state.energy }}" max="{{ energy_max_now if energy_max_now > 0 else 1 }}"></progress>
+                        <span class="pct" id="energy-eta" title="До полной энергии"{% if not v2.energy_eta %} hidden{% endif %}>{{ v2.energy_eta }}</span>
+                    </div>
                 </div>
             </div>
 
             <div class="stat">
-                <div class="stat-ico">{{ icon(v2.icons.level, '⭐') }}</div>
+                <div class="stat-ico">{{ ui.icon(v2.icons.level, '⭐') }}</div>
                 <div class="stat-body">
                     <div class="stat-line">
                         <span class="stat-name">Уровень{% if char_level_up_skills > 0 %} <a class="chip" href="/#skills">+{{ char_level_up_skills }} очк.</a>{% endif %}</span>
@@ -200,14 +105,14 @@
                высоту, чтобы плитки локаций помещались на экран телефона. #}
             <div class="stat stat-pair">
                 <div class="stat-half">
-                    <div class="stat-ico">{{ icon(v2.icons.money, '💰') }}</div>
+                    <div class="stat-ico">{{ ui.icon(v2.icons.money, '💰') }}</div>
                     <div class="stat-half-body">
                         <span class="stat-cap">Деньги</span>
-                        <span class="stat-val">{{ format_money(state.money).replace(",", " ") }} $</span>
+                        <span class="stat-val">{{ state.money|v2money }} $</span>
                     </div>
                 </div>
                 <div class="stat-half">
-                    <div class="stat-ico">{{ icon(v2.icons.streak, '🔥') }}</div>
+                    <div class="stat-ico">{{ ui.icon(v2.icons.streak, '🔥') }}</div>
                     <div class="stat-half-body">
                         <span class="stat-cap">Серия</span>
                         <span class="stat-val">{{ streak_view.days }} дн.</span>
@@ -227,23 +132,7 @@
         {% if v2.sessions %}
         <section id="active-sessions" class="sessions{% if v2.sessions|length > 1 %} sessions-compact{% endif %}">
             {% for s in v2.sessions %}
-            <button type="button" class="session session-{{ s.kind }}" data-open-session-modal="{{ s.modal }}">
-                <span class="session-art">
-                    {% if s.img %}<img src="{{ s.img }}" alt="">{% else %}<span aria-hidden="true">{{ s.emoji }}</span>{% endif %}
-                </span>
-                <span class="session-body">
-                    <span class="session-title"><span class="session-emoji" aria-hidden="true">{{ s.emoji }} </span>{{ s.title }} · {{ s.subtitle }}</span>
-                    <span class="session-timer">
-                        <span class="clock" aria-hidden="true">🕑</span>
-                        {% if s.finished %}<span class="timer-finished">Завершено</span>
-                        {% elif s.end_ts %}<span data-end-ts="{{ s.end_ts }}" class="timer-active">…</span>
-                        {% else %}—{% endif %}
-                    </span>
-                    {% if s.start_ts and s.end_ts %}
-                    <progress class="bar bar-blue" data-progress-start-ts="{{ s.start_ts }}" data-progress-end-ts="{{ s.end_ts }}" value="{{ '%.2f' % s.progress }}" max="100"></progress>
-                    {% endif %}
-                </span>
-            </button>
+            {{ ui.session_card(s) }}
             {% endfor %}
             {% include "_session_modals.html" %}
         </section>
@@ -263,11 +152,4 @@
     </nav>
 </div>
 
-<nav class="tabbar" aria-label="Разделы">
-    {% for tab in v2.tabs %}
-    <a class="tab{% if tab.active %} is-active{% endif %}" href="{{ tab.href }}"{% if tab.active %} aria-current="page"{% endif %}>
-        <span class="tab-ico">{% if tab.img %}<img src="{{ tab.img }}" alt="">{% else %}<span aria-hidden="true">{{ tab.emoji }}</span>{% endif %}</span>
-        <span class="tab-label">{{ tab.label }}</span>
-    </a>
-    {% endfor %}
-</nav>
+{% include "v2/_tabbar.html" %}

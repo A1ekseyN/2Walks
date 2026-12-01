@@ -61,7 +61,9 @@ from inventory import Wear_Equipped_Items
 from level import CharLevel
 from locations import icon_loc
 from skill_bonus import stamina_skill_bonus_def
-from web.sync import get_last_reload, persist_state_to_cloud, try_reload_state
+from web.sync import (
+    get_last_reload, invalidate_last_reload, persist_state_to_cloud, try_reload_state,
+)
 from work import (
     WORK_HOUR_BUTTONS, WORK_MAX_HOURS, Work, _speed_bonus_pct, max_work_hours,
     work_check_done,
@@ -242,6 +244,8 @@ def _stale_response() -> HTMLResponse:
     """
     from google_sheets_db import GameStateRepo
     from sync_diff import diff_states, format_diff_brief, has_changes
+    # Страница сейчас перезагрузится — эта загрузка обязана сходить в Sheets.
+    invalidate_last_reload()
     try:
         fresh = GameStateRepo().load()
     except Exception:  # noqa: BLE001
@@ -275,6 +279,8 @@ def _stale_response_full_page() -> HTMLResponse:
     """
     from google_sheets_db import GameStateRepo
     from sync_diff import diff_states, format_diff_brief, has_changes
+    # Страница сейчас перезагрузится — эта загрузка обязана сходить в Sheets.
+    invalidate_last_reload()
     try:
         fresh = GameStateRepo().load()
     except Exception:  # noqa: BLE001
@@ -316,10 +322,15 @@ def _render_dashboard_or_stale(request: Request, template_name: str,
         return _stale_response_full_page()
     # Новый интерфейс (/v2): его HTMX-запросы помечены заголовком, и все
     # существующие endpoint'ы отдают ему свой фрагмент вместо старого.
-    if template_name == "_status_fragment.html" and _is_v2_request(request):
-        template_name = "v2/_home_fragment.html"
-    if template_name.startswith("v2/"):
-        context["v2"] = _build_v2_home_view(game.state, context)
+    # Заголовок называет и экран (`v2` — главный, `v2:work` — «Работа»): ответ
+    # на действие перерисовывает тот экран, с которого оно пришло.
+    screen = context.get("v2_screen")            # полная страница (route /v2[/…])
+    if template_name == "_status_fragment.html":
+        screen = _v2_screen(request)
+        if screen:
+            template_name = _V2_SCREENS[screen]["fragment"]
+    if screen:
+        context["v2"] = _build_v2_view(game.state, context, screen)
     return templates.TemplateResponse(request, template_name, context)
 
 
@@ -1319,11 +1330,17 @@ def _build_low_quality_warning(state) -> dict:
 # Новый интерфейс — /v2 (4.69). Живёт РЯДОМ со старым (GET /), на тех же
 # endpoint'ах и том же `_dashboard_context`: отличается только шаблонами.
 #
-# Как фрагмент попадает в нужный интерфейс: страница /v2 помечает все свои
-# HTMX-запросы заголовком `X-2Walks-UI: v2` (hx-headers на <body>), а
-# `_render_dashboard_or_stale` — единая точка рендера — подменяет
-# `_status_fragment.html` на `v2/_home_fragment.html`. Поэтому ни один
-# mutation-endpoint про v2 не знает.
+# Как фрагмент попадает в нужный интерфейс: страница помечает все свои
+# HTMX-запросы заголовком `X-2Walks-UI` (hx-headers на <body>): `v2` — главный
+# экран, `v2:<экран>` — экран локации. `_render_dashboard_or_stale` — единая
+# точка рендера — подменяет `_status_fragment.html` на фрагмент этого экрана
+# (`_V2_SCREENS`). Поэтому ни один mutation-endpoint про v2 не знает.
+#
+# Экраны — отдельные страницы (`/v2`, `/v2/work`, …), переход между ними —
+# обычная ссылка. Чтобы каждый переход не запускал синхронизацию с Sheets
+# (2–5 сек overlay), страница после загрузки зовёт дешёвый `GET /status`, если
+# последний успешный reload был меньше `_V2_SYNC_FRESH_SEC` назад, и полный
+# `GET /reload` — иначе (см. `_v2_shell`).
 #
 # Графика подключается постепенно: файл `web/static/v2/img/<имя>.(webp|png|jpg)`
 # появился → он рисуется вместо заглушки (эмодзи на градиенте). Список имён —
@@ -1335,8 +1352,49 @@ _V2_IMG_DIR = Path(__file__).parent / "static" / "v2" / "img"
 _V2_IMG_EXTENSIONS = ("webp", "png", "jpg")
 
 
-def _is_v2_request(request: Request) -> bool:
-    return request.headers.get(_V2_UI_HEADER, "").lower() == "v2"
+# Экраны нового интерфейса: ключ — имя в адресе (`/v2/<ключ>`) и в заголовке
+# (`v2:<ключ>`). Новый экран = запись здесь + фрагмент + ветка в `_build_v2_view`.
+_V2_SCREENS: dict[str, dict[str, str]] = {
+    "home": {"fragment": "v2/_home_fragment.html", "title": "2Walks"},
+    "work": {"fragment": "v2/_work_fragment.html", "title": "Работа"},
+}
+# Сколько секунд после успешной синхронизации переход между экранами
+# обходится без нового похода в Sheets.
+_V2_SYNC_FRESH_SEC = 60
+
+
+def _v2_screen(request: Request) -> Optional[str]:
+    """Экран нового интерфейса, с которого пришёл запрос, или None (старый UI).
+
+    `v2` → главный; `v2:work` → «Работа»; `v2:<неизвестный>` → главный (лучше
+    знакомый экран, чем разметка старого интерфейса внутри нового).
+    """
+    value = request.headers.get(_V2_UI_HEADER, "").strip().lower()
+    if value == "v2":
+        return "home"
+    if value.startswith("v2:"):
+        name = value[3:]
+        return name if name in _V2_SCREENS else "home"
+    return None
+
+
+def _v2_money(amount: float) -> str:
+    """Деньги в новом интерфейсе: `1 770.90` (разряды через пробел, как шаги)."""
+    return format_money(amount).replace(",", " ")
+
+
+templates.env.filters["v2money"] = _v2_money
+
+
+def _v2_static(name: str) -> str:
+    """URL своего css/js с `?m=<mtime>`: правка файла видна сразу, без сброса
+    кэша браузера (важно при просмотре с телефона во время разработки)."""
+    path = Path(__file__).parent / "static" / "v2" / name
+    try:
+        stamp = int(path.stat().st_mtime)
+    except OSError:
+        stamp = 0
+    return f"/static/v2/{name}?m={stamp}"
 
 
 def _v2_asset(*names: str) -> Optional[str]:
@@ -1351,6 +1409,22 @@ def _v2_asset(*names: str) -> Optional[str]:
             if path.is_file():
                 return f"/static/v2/img/{name}.{ext}?m={int(path.stat().st_mtime)}"
     return None
+
+
+def _v2_energy_eta(energy: int, energy_max: int, interval_sec: float,
+                   stamp: float, now_ts: float) -> str:
+    """«Через сколько энергия станет полной»: `38 мин` / `1 ч 12 мин`, пусто —
+    если уже полная. Та же арифметика, что у регенерации (+1 за `interval_sec`
+    от `stamp`); минуты округляются вверх. JS-близнец — `energyEtaText` в
+    `web/static/v2/app.js` (обновляет подпись раз в минуту) — править оба."""
+    if energy >= energy_max or not interval_sec or interval_sec <= 0:
+        return ""
+    seconds = (energy_max - energy) * interval_sec - max(0.0, now_ts - (stamp or now_ts))
+    if seconds <= 0:
+        return ""
+    minutes = int(-(-seconds // 60))
+    hours, mins = divmod(minutes, 60)
+    return f"{hours} ч {mins} мин" if hours else f"{mins} мин"
 
 
 def _v2_pct(value: float, total: float) -> float:
@@ -1415,16 +1489,66 @@ def _build_v2_sessions(state, context: dict) -> list:
     return out
 
 
-def _build_v2_home_view(state, context: dict) -> dict:
-    """Данные главного экрана v2 поверх обычного dashboard-контекста.
+def _v2_hour_choices(options: list, max_option: Optional[dict]) -> list:
+    """Почасовые варианты + «Max» одним списком для чипов выбора часов.
+    Последний вариант (наибольший) выбран по умолчанию — типичный случай
+    «запустить на максимум» остаётся в одно нажатие."""
+    choices = [dict(opt, is_max=False, label=str(opt["h"])) for opt in options]
+    if max_option:
+        choices.append(dict(max_option, is_max=True, label=f'Max · {max_option["h"]} ч'))
+    for choice in choices:
+        choice["checked"] = False
+    if choices:
+        choices[-1]["checked"] = True
+    return choices
+
+
+def _build_v2_work_view(state, context: dict) -> dict:
+    """Экран «Работа»: вакансии с выбором часов либо активная смена с
+    добавлением часов. Все цифры — из готового контекста (`work_vacancies`,
+    `work_add_hour_options`, …), которым пользуется и старый интерфейс."""
+    if state.work.active and state.work.work_type:
+        return {
+            "active": True,
+            "salary_per_hour": context["work_effective_salary"],
+            "total": context["work_effective_total"],
+            "hours": state.work.hours,
+            "add_choices": _v2_hour_choices(context["work_add_hour_options"],
+                                            context["work_add_max_option"]),
+            "add_shortfall": context["work_add_shortfall"],
+            "vacancies": [],
+        }
+    vacancies = []
+    for vac in context["work_vacancies"]:
+        vacancies.append({
+            "key": vac["key"], "title": vac["title"], "icon": vac["icon"],
+            # Та же картинка, что у карточки активной смены этой вакансии.
+            "img": _v2_asset(f'session-work-{vac["key"]}', "session-work"),
+            "salary_per_hour": vac["salary_per_hour"],
+            "steps_per_hour": vac["steps_per_hour"],
+            "energy_per_hour": vac["energy_per_hour"],
+            "max_hours": vac["max_hours"],
+            "choices": _v2_hour_choices(vac["hour_options"], vac["max_option"]),
+            "shortfall": vac["shortfall"],
+        })
+    return {"active": False, "vacancies": vacancies}
+
+
+def _build_v2_view(state, context: dict, screen: str) -> dict:
+    """Данные нового интерфейса поверх обычного dashboard-контекста.
 
     Только display: ничего не мутирует и не считает игровую логику заново —
-    берёт готовые значения из `context`. Плитки и вкладки пока ведут в секции
-    старого интерфейса (`/#work`) — отдельные экраны v2 появятся позже.
+    берёт готовые значения из `context`. Общая часть (вкладки, сессии, значки)
+    нужна каждому экрану; плитки — главному; `work` — экрану «Работа».
+    Плитка/вкладка ведёт на экран v2, если он уже есть в `_V2_SCREENS`, иначе —
+    в секцию старого интерфейса (`/#gym`).
     """
+    def link(key: str) -> str:
+        return f"/v2/{key}" if key in _V2_SCREENS else f"/#{key}"
+
     def tile(key: str, label: str, emoji: str, badge: str = "") -> dict:
         return {"key": key, "label": label, "emoji": emoji, "badge": badge,
-                "href": f"/#{key}", "img": _v2_asset(f"tile-{key}")}
+                "href": link(key), "img": _v2_asset(f"tile-{key}")}
 
     running = "идёт"
     forge_view = context["forge_view"]
@@ -1441,6 +1565,7 @@ def _build_v2_home_view(state, context: dict) -> dict:
         tile("forge", "Кузница", "🔨", forge_badge),
         tile("equipment", "Экипировка", "🧥", worn),
     ]
+    # Экраны локаций открываются «из» главного — подсвечена вкладка «Главная».
     tabs = [
         {"key": "home", "label": "Главная", "emoji": "🏠", "href": "/v2", "active": True},
         {"key": "character", "label": "Персонаж", "emoji": "👤", "href": "/#bonuses", "active": False},
@@ -1449,9 +1574,19 @@ def _build_v2_home_view(state, context: dict) -> dict:
     ]
     for tab in tabs:
         tab["img"] = _v2_asset(f'tab-{tab["key"]}')
-    return {
+    sessions = _build_v2_sessions(state, context)
+    view = {
+        "screen": screen,
+        "title": _V2_SCREENS[screen]["title"],
+        "fragment": _V2_SCREENS[screen]["fragment"],
+        "header": "v2" if screen == "home" else f"v2:{screen}",
+        "css": _v2_static("app.css"),
+        "js": _v2_static("app.js"),
         "steps_pct": _v2_pct(state.steps.can_use, context["max_steps"]),
-        "sessions": _build_v2_sessions(state, context),
+        "energy_eta": _v2_energy_eta(state.energy, context["energy_max_now"],
+                                     context["energy_interval_sec"],
+                                     context["energy_time_stamp"], context["now_ts"]),
+        "sessions": sessions,
         "tiles": tiles,
         "tabs": tabs,
         "bg": _v2_asset("bg"),
@@ -1459,22 +1594,59 @@ def _build_v2_home_view(state, context: dict) -> dict:
         "icons": {name: _v2_asset(f"icon-{name}")
                   for name in ("steps", "energy", "money", "level", "streak")},
     }
+    if screen == "work":
+        view["work"] = _build_v2_work_view(state, context)
+        view["work_session"] = next((s for s in sessions if s["kind"] == "work"), None)
+    return view
 
 
-@app.get("/v2", response_class=HTMLResponse)
-async def dashboard_v2(request: Request):
-    """Главный экран нового интерфейса. Та же модель, что у GET /: мгновенный
-    shell из памяти (defer_sync, без Sheets и мутаций), затем страница сама
-    дёргает GET /reload — он вернёт v2-фрагмент по заголовку `X-2Walks-UI`."""
+def _v2_sync_is_fresh(state) -> bool:
+    """Можно ли обойтись без похода в Sheets: последний reload успешен, моложе
+    `_V2_SYNC_FRESH_SEC`, и день не сменился. STALE-конфликт сбрасывает статус
+    (`invalidate_last_reload`), часы, ушедшие назад, свежестью не считаются."""
+    if bool(state.date_last_enter) and str(datetime.now().date()) != str(state.date_last_enter):
+        return False
+    last = get_last_reload()
+    return (last is not None and last.ok
+            and 0 <= (datetime.now() - last.at).total_seconds() < _V2_SYNC_FRESH_SEC)
+
+
+def _v2_shell(request: Request, screen: str):
+    """Полная страница экрана нового интерфейса. Та же модель, что у GET /:
+    мгновенный shell из памяти (defer_sync, без Sheets и мутаций), затем
+    страница сама запрашивает свежий фрагмент.
+
+    Какой запрос — решается здесь. Синхронизация была недавно и успешно (и день
+    не сменился) → дешёвый `GET /status`: рендер из памяти + финализаторы, без
+    похода в Sheets и без overlay — переход между экранами мгновенный. Иначе →
+    полный `GET /reload` под overlay «Синхронизирую данные…».
+    """
     state = game.state
     if state is None:
         raise RuntimeError("game.state не инициализирован — должен быть вызван init_game_state() в lifespan.")
     pending_rollover = bool(state.date_last_enter) and \
         str(datetime.now().date()) != str(state.date_last_enter)
+    fresh = _v2_sync_is_fresh(state)
     context = _dashboard_context(request, defer_sync=True)
-    context["auto_reload"] = True
+    context["v2_screen"] = screen
+    context["auto_reload"] = not fresh
+    context["v2_sync_path"] = "/status" if fresh else "/reload"
     context["pending_rollover"] = pending_rollover
-    return _render_dashboard_or_stale(request, "v2/home.html", context)
+    return _render_dashboard_or_stale(request, "v2/shell.html", context)
+
+
+@app.get("/v2", response_class=HTMLResponse)
+async def dashboard_v2(request: Request):
+    """Главный экран нового интерфейса."""
+    return _v2_shell(request, "home")
+
+
+@app.get("/v2/{screen}", response_class=HTMLResponse)
+async def screen_v2(request: Request, screen: str):
+    """Экран локации нового интерфейса (`/v2/work`). Неизвестный экран — 404."""
+    if screen not in _V2_SCREENS or screen == "home":
+        raise HTTPException(status_code=404, detail="Нет такого экрана")
+    return _v2_shell(request, screen)
 
 
 @app.get("/healthz")
@@ -1525,7 +1697,7 @@ async def dashboard(request: Request, sort: str = 'default'):
 
 
 @app.get("/reload", response_class=HTMLResponse)
-async def reload_fragment(request: Request, sort: str = 'default'):
+async def reload_fragment(request: Request, sort: str = 'default', soft: bool = False):
     """Async-reload endpoint (4.48.5.5). Вызывается через HTMX `hx-trigger="load"`
     сразу после мгновенного рендера GET /.
 
@@ -1538,7 +1710,10 @@ async def reload_fragment(request: Request, sort: str = 'default'):
     badge через last_reload), поэтому endpoint всегда отдаёт валидный fragment —
     скелетон в `#status-bar` гарантированно заменяется.
     """
-    try_reload_state()
+    # `soft=1` (новый интерфейс, возврат «Назад» из bfcache): синхронизация была
+    # только что — не ходим в Sheets повторно, отдаём то же, что GET /status.
+    if not (soft and game.state is not None and _v2_sync_is_fresh(game.state)):
+        try_reload_state()
     context = _dashboard_context(request, inventory_sort=sort)
     return _render_dashboard_or_stale(request, "_status_fragment.html", context)
 

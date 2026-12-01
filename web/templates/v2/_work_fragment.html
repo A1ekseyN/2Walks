@@ -1,0 +1,83 @@
+{# Экран «Работа» нового интерфейса (/v2/work). Рендерится в #status-bar: при
+   загрузке страницы и как ответ на действие, пришедшее с этого экрана
+   (заголовок X-2Walks-UI: v2:work). Данные — `v2.work` (_build_v2_work_view)
+   поверх того же контекста, что у секции «Работа» старого интерфейса.
+
+   Действия — те же endpoint'ы: POST /web/work/start, POST /web/work/add_hours. #}
+{% import "v2/_macros.html" as ui with context %}
+
+{{ ui.screen_header(v2.title) }}
+
+{% include "v2/_notices.html" %}
+
+{% set w = v2.work %}
+
+{% if w.active %}
+    {# Идёт смена: карточка с таймером (нажатие — подробности) и добавление часов.
+       Вакансию сменить нельзя до конца смены — как в старом интерфейсе и CLI. #}
+    {% if v2.work_session %}
+    {% set s = v2.work_session %}
+    <section id="active-sessions" class="sessions">
+        {{ ui.session_card(s, "Идёт смена · " ~ s.subtitle) }}
+        {% include "_session_modals.html" %}
+    </section>
+    {% endif %}
+
+    <section class="card panel">
+        <div class="facts">
+            <div class="fact"><span>Ставка</span><b>{{ w.salary_per_hour|v2money }} $/ч</b></div>
+            <div class="fact"><span>Часов в смене</span><b>{{ w.hours }}</b></div>
+            <div class="fact"><span>Итог за смену</span><b>{{ w.total|v2money }} $</b></div>
+        </div>
+    </section>
+
+    <section class="card panel">
+        <h2 class="panel-title">Добавить часы</h2>
+        {% if w.add_choices %}
+        {{ ui.hours_form("/web/work/add_hours", w.add_choices, "Добавить к смене", prefix="+") }}
+        {% else %}
+        {% if w.add_shortfall %}
+        <p class="hint hint-warn">Не хватает на +1 ч: {{ w.add_shortfall }}</p>
+        {% else %}
+        {# Вакансии нет в таблице (переименована / битый сейв) — про ресурсы врать не будем. #}
+        <p class="hint hint-warn">Добавить часы к этой смене нельзя.</p>
+        {% endif %}
+        {% endif %}
+    </section>
+
+    <p class="hint hint-center">Сменить вакансию можно после окончания смены.</p>
+{% else %}
+    {# Смены нет: вакансии. Раскрыта одна за раз (атрибут name у <details>);
+       в раскрытой — выбор часов и кнопка старта. #}
+    <section class="vacancies">
+        {% for v in w.vacancies %}
+        <details class="card vacancy" name="vacancy">
+            <summary>
+                <span class="vac-art">
+                    {% if v.img %}<img src="{{ v.img }}" alt="">{% else %}<span aria-hidden="true">{{ v.icon }}</span>{% endif %}
+                </span>
+                <span class="vac-body">
+                    <span class="vac-title">{{ v.title }}</span>
+                    <span class="vac-rates">
+                        <span>💰 {{ v.salary_per_hour|v2money }} $/ч</span>
+                        <span>🏃 {{ "{:,}".format(v.steps_per_hour).replace(",", " ") }}/ч</span>
+                        <span>🔋 {{ v.energy_per_hour }}/ч</span>
+                    </span>
+                </span>
+                <span class="vac-max{% if v.max_hours == 0 %} vac-max-none{% endif %}">
+                    {% if v.max_hours > 0 %}до {{ v.max_hours }} ч{% else %}нет ресурсов{% endif %}
+                </span>
+            </summary>
+            <div class="vac-open">
+                {% if v.choices %}
+                {{ ui.hours_form("/web/work/start", v.choices, "Начать смену", work_type=v.key) }}
+                {% else %}
+                <p class="hint hint-warn">Не хватает на 1 ч: {{ v.shortfall or '🏃 / 🔋' }}</p>
+                {% endif %}
+            </div>
+        </details>
+        {% endfor %}
+    </section>
+{% endif %}
+
+{% include "v2/_tabbar.html" %}

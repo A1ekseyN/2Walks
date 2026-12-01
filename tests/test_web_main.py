@@ -6687,7 +6687,7 @@ def test_v2_home_uses_async_reload_and_shared_guard():
     with TestClient(app) as client:
         body = client.get("/v2").text
     assert 'hx-get="/reload"' in body
-    assert 'class="reloading"' in body
+    assert 'class="screen-home reloading"' in body
     assert '''hx-headers='{"X-2Walks-UI": "v2"}\'''' in body
     assert 'let mutationInFlight = false;' in body
     assert 'function formatRemaining(seconds)' in body
@@ -6790,8 +6790,10 @@ def test_v2_tile_and_tab_links_point_to_existing_old_sections():
         new = client.get("/v2").text
         old = client.get("/").text
     targets = set(re.findall(r'class="(?:tile|tab)[^"]*" href="/#([a-z-]+)"', new))
-    assert targets == {"work", "adventure", "gym", "bank", "forge", "equipment",
+    # «Работа» уже имеет экран в новом интерфейсе — её плитка туда и ведёт.
+    assert targets == {"adventure", "gym", "bank", "forge", "equipment",
                        "bonuses", "inventory", "triumphs"}
+    assert 'class="tile tile-work" href="/v2/work"' in new
     for section_id in targets:
         assert f'<section id="{section_id}">' in old, section_id
     assert 'function openHashSection()' in old
@@ -7003,7 +7005,7 @@ def test_shared_script_refreshes_bfcache_and_clears_overlay_on_error():
     with TestClient(app) as client:
         for path in ("/", "/v2"):
             body = client.get(path).text
-            assert 'htmx.ajax("GET", trigger ? trigger.getAttribute("hx-get") : "/reload"' in body, path
+            assert 'trigger.dataset.reloadPath || trigger.getAttribute("hx-get")' in body, path
             assert '"htmx:responseError", "htmx:timeout"' in body, path
 
 
@@ -7041,3 +7043,351 @@ def test_v2_money_uses_space_separator_and_streak_days():
         body = client.get("/status", headers=_V2_HEADERS).text
     assert '<span class="stat-val">1 770.90 $</span>' in body
     assert '<span class="stat-val">4 дн.</span>' in body
+
+
+# ----- 4.69.2.0 / 4.69.2.1: каркас экранов нового интерфейса + экран «Работа» -----
+
+_V2_WORK = {"X-2Walks-UI": "v2:work"}
+
+
+def _mark_synced(monkeypatch, seconds_ago=5, ok=True):
+    """Подменяет «последнюю синхронизацию» — от неё зависит, какой запрос
+    страница сделает после загрузки (/status или /reload)."""
+    status = web_sync.ReloadStatus(ok=ok, at=datetime.now() - timedelta(seconds=seconds_ago))
+    monkeypatch.setattr("web.main.get_last_reload", lambda: status)
+
+
+def test_v2_work_screen_renders():
+    _setup_state(_state_for_work())
+    with TestClient(app) as client:
+        response = client.get("/v2/work")
+    assert response.status_code == 200
+    body = response.text
+    assert '<h1 class="screen-title">Работа</h1>' in body
+    assert 'class="back" href="/v2"' in body
+    assert '"X-2Walks-UI": "v2:work"' in body.split("<body", 1)[1].split(">", 1)[0]
+    assert 'class="screen-work' in body
+    assert 'class="resbar"' in body
+    assert 'class="tabbar"' in body
+    for title in ("Сторож", "Завод", "Курьер", "Экспедитор"):
+        assert f'<span class="vac-title">{title}</span>' in body
+    # Главный экран сюда не подмешан.
+    assert 'class="tiles"' not in body and 'id="stats"' not in body
+
+
+def test_v2_unknown_screen_is_404_and_home_alias_too():
+    _setup_state()
+    with TestClient(app) as client:
+        assert client.get("/v2/nope").status_code == 404
+        assert client.get("/v2/home").status_code == 404
+        assert client.get("/v2").status_code == 200
+
+
+def test_v2_header_selects_screen_fragment():
+    """`v2:work` → фрагмент «Работы»; `v2` → главный; неизвестный экран →
+    главный (а не разметка старого интерфейса); регистр не важен."""
+    _setup_state(_state_for_work())
+    with TestClient(app) as client:
+        work = client.get("/status", headers=_V2_WORK).text
+        home = client.get("/status", headers=_V2_HEADERS).text
+        unknown = client.get("/status", headers={"X-2Walks-UI": "v2:nope"}).text
+        upper = client.get("/status", headers={"X-2Walks-UI": "V2:WORK"}).text
+    assert 'class="vacancies"' in work and 'class="tiles"' not in work
+    assert 'class="tiles"' in home and 'class="vacancies"' not in home
+    assert 'class="tiles"' in unknown and '📊 Stats' not in unknown
+    assert 'class="vacancies"' in upper
+
+
+def test_v2_work_vacancy_choices_default_to_max():
+    """Чипы часов повторяют варианты старого интерфейса (тот же билдер), по
+    умолчанию выбран наибольший; итог под чипами — для него."""
+    import re
+    from web.main import _build_work_vacancies
+    _setup_state(_state_for_work())
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_WORK).text
+    vac = next(v for v in _build_work_vacancies(game.state) if v["key"] == "factory")
+    assert vac["max_hours"] > 1
+    expected = len(vac["hour_options"]) + (1 if vac["max_option"] else 0)
+    factory = body[body.index('<span class="vac-title">Завод</span>'):
+                   body.index('<span class="vac-title">Курьер</span>')]
+    assert f'до {vac["max_hours"]} ч' in factory
+    assert factory.count('type="radio" name="hours"') == expected
+    assert re.findall(r'name="hours" value="(\d+)" checked', factory) == [str(vac["max_hours"])]
+    assert 'name="work_type" value="factory"' in factory
+    assert 'hx-post="/web/work/start"' in factory
+    assert f'<b data-sum="steps">{vac["max_hours"] * vac["steps_per_hour"]}</b>' in factory
+    # Атрибут data-energy зарезервирован за счётчиком энергии — у чипов его нет.
+    assert factory.count('data-energy=') == 0
+
+
+def test_v2_hour_choices_include_max_chip_and_single_default():
+    from web.main import _v2_hour_choices
+    hourly = [{"h": h, "steps": h * 10, "energy": h, "salary": h * 2.0, "real_time": f"{h}h"}
+              for h in range(1, 9)]
+    top = {"h": 11, "steps": 110, "energy": 11, "salary": 22.0, "real_time": "11h"}
+    with_max = _v2_hour_choices(hourly, top)
+    assert [c["label"] for c in with_max] == ["1", "2", "3", "4", "5", "6", "7", "8", "Max · 11 ч"]
+    assert [c["h"] for c in with_max if c["checked"]] == [11]
+    assert with_max[-1]["is_max"] is True and not any(c["is_max"] for c in with_max[:-1])
+    without = _v2_hour_choices(hourly[:3], None)
+    assert [c["h"] for c in without if c["checked"]] == [3]
+    assert _v2_hour_choices([], None) == []
+    assert "checked" not in hourly[0]          # исходные варианты не мутируются
+
+
+def test_v2_work_vacancy_without_resources_shows_shortfall():
+    state = _state_for_work(steps_can_use=100, energy=1)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_WORK).text
+    assert 'нет ресурсов' in body
+    assert 'Не хватает на 1 ч' in body
+    assert 'type="radio" name="hours"' not in body
+
+
+def test_v2_work_start_from_work_screen_shows_active_shift():
+    _setup_state(_state_for_work())
+    with TestClient(app) as client:
+        body = client.post("/web/work/start", data={"work_type": "watchman", "hours": "2"},
+                           headers=_V2_WORK).text
+    assert game.state.work.active is True and game.state.work.hours == 2
+    assert 'Идёт смена · Сторож' in body
+    assert 'data-open-session-modal="modal-work-session"' in body
+    assert 'id="modal-work-session"' in body
+    assert 'hx-post="/web/work/add_hours"' in body
+    assert 'class="vacancies"' not in body          # вакансию сменить нельзя до конца смены
+    assert 'Часов в смене' in body
+    assert '<span>+1</span>' in body                # чипы добавления часов с «+»
+
+
+def test_v2_work_add_hours_and_error_note():
+    _setup_state(_state_for_work())
+    with TestClient(app) as client:
+        client.post("/web/work/start", data={"work_type": "watchman", "hours": "1"}, headers=_V2_WORK)
+        ok = client.post("/web/work/add_hours", data={"hours": "2"}, headers=_V2_WORK).text
+        bad = client.post("/web/work/add_hours", data={"hours": "999"}, headers=_V2_WORK).text
+    assert game.state.work.hours == 3
+    assert 'Идёт смена · Сторож' in ok and 'note-error' not in ok
+    assert 'class="note note-error"' in bad          # отказ виден на экране «Работа»
+    assert 'Идёт смена · Сторож' in bad
+
+
+def test_v2_work_screen_shows_finish_notification():
+    """Плашки общие для всех экранов: «Смена завершена» видна и на «Работе»."""
+    state = _state_for_work()
+    state.push_session_event('work_done', vacancy='factory', hours=4, earned=20.0)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_WORK).text
+    assert 'Смена завершена' in body
+    assert 'hx-post="/web/notifications/dismiss"' in body
+    assert 'class="vacancies"' in body
+
+
+def test_v2_navigation_uses_cheap_status_when_recently_synced(monkeypatch):
+    """Переход между экранами не должен каждый раз ходить в Sheets: после
+    недавней успешной синхронизации страница зовёт /status и без overlay."""
+    _setup_state(_state_for_work())
+    _mark_synced(monkeypatch, seconds_ago=5)
+    with TestClient(app) as client:
+        body = client.get("/v2/work").text
+    assert 'hx-get="/status" data-reload-path="/reload?soft=1"' in body
+    assert 'reloading' not in body.split("<body", 1)[1].split(">", 1)[0]
+
+
+@pytest.mark.parametrize("kwargs", [{"seconds_ago": 600}, {"seconds_ago": 5, "ok": False}])
+def test_v2_navigation_uses_full_reload_when_stale_or_failed(monkeypatch, kwargs):
+    _setup_state(_state_for_work())
+    _mark_synced(monkeypatch, **kwargs)
+    with TestClient(app) as client:
+        body = client.get("/v2/work").text
+    assert 'hx-get="/reload" data-reload-path="/reload?soft=1"' in body
+    assert 'class="screen-work reloading"' in body
+
+
+def test_v2_navigation_uses_full_reload_on_new_day(monkeypatch):
+    state = _state_for_work()
+    state.date_last_enter = "2000-01-01"
+    _setup_state(state)
+    _mark_synced(monkeypatch, seconds_ago=5)
+    with TestClient(app) as client:
+        body = client.get("/v2").text
+    assert 'hx-get="/reload"' in body
+    assert 'Начался новый день' in body
+
+
+def test_v2_static_urls_carry_mtime():
+    """css/js нового интерфейса — с ?m=<mtime>: правка видна без сброса кэша."""
+    import re
+    _setup_state()
+    with TestClient(app) as client:
+        body = client.get("/v2").text
+        assert re.search(r'href="/static/v2/app\.css\?m=\d+"', body)
+        js = re.search(r'src="(/static/v2/app\.js\?m=\d+)"', body)
+        assert js and client.get(js.group(1)).status_code == 200
+
+
+def test_v2_money_filter():
+    from web.main import _v2_money
+    assert _v2_money(1770.9) == "1 770.90"
+    assert _v2_money(1234567.5) == "1 234 567.50"
+    assert _v2_money(0) == "0.00"
+
+
+def test_v2_hours_form_js_contract():
+    """ПРОВЕРКА НАЛИЧИЯ (JS не исполняется): итог под чипами перерисовывает
+    app.js по data-o-* выбранного чипа в элементы data-sum. Переименование на
+    одной стороне молча заморозит итог на «Max» при отправке другого варианта."""
+    from pathlib import Path
+    _setup_state(_state_for_work())
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_WORK).text
+    assert 'data-hours-form' in body
+    for key in ("time", "steps", "cost", "salary"):
+        assert f'data-o-{key}="' in body
+        assert f'data-sum="{key}"' in body
+    js = (Path(__file__).resolve().parent.parent / 'web' / 'static' / 'v2' / 'app.js').read_text(encoding='utf-8')
+    assert '["time", "steps", "cost", "salary"]' in js
+    assert '"data-o-" + key' in js
+    assert '[data-hours-form]' in js
+
+
+def test_v2_work_active_facts_use_effective_salary():
+    """Ставка и итог активной смены — с бонусом к зарплате, как в старом UI."""
+    from web.main import _v2_money
+    state = _state_for_work()
+    state.gym.earnings_boost = 50
+    _setup_state(state)
+    with TestClient(app) as client:
+        client.post("/web/work/start", data={"work_type": "watchman", "hours": "2"}, headers=_V2_WORK)
+        body = client.get("/status", headers=_V2_WORK).text
+    rate = round(game.state.work.salary * 1.5, 2)
+    assert rate != game.state.work.salary
+    assert f'<span>Ставка</span><b>{_v2_money(rate)} $/ч</b>' in body
+    assert '<span>Часов в смене</span><b>2</b>' in body
+    assert f'<span>Итог за смену</span><b>{_v2_money(round(rate * 2, 2))} $</b>' in body
+
+
+def test_v2_work_active_without_resources_shows_add_shortfall():
+    state = _state_for_work(steps_can_use=0, energy=0)
+    state.steps.today = 0
+    state.work.active = True
+    state.work.work_type = "watchman"
+    state.work.salary = 2
+    state.work.hours = 4
+    state.work.start = datetime.now() - timedelta(hours=1)
+    state.work.end = datetime.now() + timedelta(hours=3)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_WORK).text
+    assert 'Не хватает на +1 ч' in body
+    assert 'type="radio"' not in body
+    assert 'Сменить вакансию можно после' in body
+    assert 'Идёт смена · Сторож' in body
+
+
+def test_v2_stale_conflict_forces_full_reload_on_next_page_load(monkeypatch):
+    """После STALE страница перезагружается сама — эта загрузка обязана сходить
+    в Sheets, даже если синхронизация была секунду назад. Иначе откатившееся
+    действие осталось бы в памяти сервера и показывалось бы как выполненное."""
+    from google_sheets_db import GameStateRepo
+    _setup_state(_state_for_work())
+    with TestClient(app) as client:
+        client.get("/reload", headers=_V2_WORK)                 # успешная синхронизация «только что»
+        assert web_sync.get_last_reload().ok is True
+        assert 'hx-get="/status"' in client.get("/v2/work").text  # окно свежести действует
+        monkeypatch.setattr(GameStateRepo, "save_safe",
+                            lambda self, sd, expected_last_modified: "STALE")
+        stale = client.post("/web/work/start", data={"work_type": "watchman", "hours": "1"},
+                            headers=_V2_WORK).text
+        assert 'window.location.reload' in stale
+        assert web_sync.get_last_reload() is None
+        after = client.get("/v2/work").text
+    assert 'hx-get="/reload"' in after
+    assert 'class="screen-work reloading"' in after
+
+
+def test_v2_finalizer_stale_also_invalidates_freshness():
+    state = GameState.default_new_game()
+    state.finalize_stale = True
+    _setup_state(state)
+    with TestClient(app) as client:
+        client.get("/reload", headers=_V2_HEADERS)
+        game.state.finalize_stale = True
+        client.get("/status", headers=_V2_HEADERS)
+        assert web_sync.get_last_reload() is None
+        assert 'hx-get="/reload"' in client.get("/v2").text
+
+
+def test_soft_reload_skips_sheets_only_when_fresh(monkeypatch):
+    """`/reload?soft=1` (возврат «Назад» в новом интерфейсе): при свежей
+    синхронизации в Sheets не ходим; иначе и без soft — ходим как обычно."""
+    calls = []
+    real = web_sync.try_reload_state
+    monkeypatch.setattr("web.main.try_reload_state", lambda: (calls.append(1), real())[1])
+    _setup_state()
+    with TestClient(app) as client:
+        client.get("/reload?soft=1", headers=_V2_HEADERS)      # ещё не синхронизировались → полный
+        assert len(calls) == 1
+        soft = client.get("/reload?soft=1", headers=_V2_HEADERS)
+        assert len(calls) == 1 and 'class="tabbar"' in soft.text   # свежо → пропуск
+        client.get("/reload", headers=_V2_HEADERS)              # без soft — всегда полный
+        assert len(calls) == 2
+        web_sync.invalidate_last_reload()
+        client.get("/reload?soft=1", headers=_V2_HEADERS)
+        assert len(calls) == 3
+
+
+def test_shared_script_keeps_status_get_quiet():
+    """ПРОВЕРКА НАЛИЧИЯ: GET /status (переход между экранами) не показывает
+    overlay «Сохраняем...» — ничего не сохраняется."""
+    _setup_state()
+    with TestClient(app) as client:
+        body = client.get("/v2").text
+    assert 'cfg.path.indexOf("/status") === 0' in body
+    assert 'if (isQuiet) return;' in body
+
+
+def test_v2_resbar_shows_steps_left_and_total():
+    """Полоска ресурсов на экране локации: шаги «осталось / всего», как на главном."""
+    state = _state_for_work(steps_can_use=1342)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_WORK).text
+    resbar = body[body.index('class="resbar"'):body.index('</div>', body.index('class="resbar"'))]
+    total = "{:,}".format(game.state.steps.today + 0).replace(",", " ")
+    assert "1 342 / " in resbar
+    assert resbar.count(" / ") == 2          # шаги и энергия
+    assert total.split()[0] in resbar
+
+
+def test_v2_energy_eta_text():
+    from web.main import _v2_energy_eta
+    now = 1_000_000.0
+    assert _v2_energy_eta(71, 71, 60, now, now) == ""                 # полная
+    assert _v2_energy_eta(80, 71, 60, now, now) == ""                 # выше максимума
+    assert _v2_energy_eta(67, 71, 60, now, now) == "4 мин"
+    assert _v2_energy_eta(67, 71, 60, now - 30, now) == "4 мин"       # 3.5 мин → вверх
+    assert _v2_energy_eta(67, 71, 60, now - 60, now) == "3 мин"
+    assert _v2_energy_eta(0, 71, 61, now, now) == "1 ч 13 мин"        # 4331 с
+    assert _v2_energy_eta(0, 60, 60, now, now) == "1 ч 0 мин"
+    assert _v2_energy_eta(70, 71, 60, now - 600, now) == ""           # уже должна была восстановиться
+    assert _v2_energy_eta(10, 71, 0, now, now) == ""                  # нет интервала
+
+
+def test_v2_home_shows_energy_eta_only_when_not_full():
+    import re
+    state = GameState.default_new_game()
+    _setup_state(state)
+    with TestClient(app) as client:
+        full = client.get("/status", headers=_V2_HEADERS).text
+        game.state.energy = max(0, game.state.energy - 10)
+        game.state.energy_time_stamp = datetime.now().timestamp()
+        low = client.get("/status", headers=_V2_HEADERS).text
+    assert re.search(r'id="energy-eta"[^>]* hidden></span>', full)
+    assert re.search(r'id="energy-eta" title="До полной энергии">\d+ мин</span>', low)
+    # JS-близнец на месте (ПРОВЕРКА НАЛИЧИЯ — JS не исполняется).
+    from pathlib import Path
+    js = (Path(__file__).resolve().parent.parent / 'web' / 'static' / 'v2' / 'app.js').read_text(encoding='utf-8')
+    assert 'function energyEtaText(energy, max, interval, stamp, now)' in js
