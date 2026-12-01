@@ -183,16 +183,6 @@
             </div>
 
             <div class="stat">
-                <div class="stat-ico">{{ icon(v2.icons.money, '🪙') }}</div>
-                <div class="stat-body">
-                    <div class="stat-line">
-                        <span class="stat-name">Деньги</span>
-                        <span class="stat-val">{{ format_money(state.money) }} $</span>
-                    </div>
-                </div>
-            </div>
-
-            <div class="stat">
                 <div class="stat-ico">{{ icon(v2.icons.level, '⭐') }}</div>
                 <div class="stat-body">
                     <div class="stat-line">
@@ -206,12 +196,21 @@
                 </div>
             </div>
 
-            <div class="stat">
-                <div class="stat-ico">{{ icon(v2.icons.streak, '📅') }}</div>
-                <div class="stat-body">
-                    <div class="stat-line">
-                        <span class="stat-name">Серия дней</span>
-                        <span class="stat-val">{{ streak_view.days }}</span>
+            {# Деньги и серия дней — одной строкой из двух половин: экономит
+               высоту, чтобы плитки локаций помещались на экран телефона. #}
+            <div class="stat stat-pair">
+                <div class="stat-half">
+                    <div class="stat-ico">{{ icon(v2.icons.money, '🪙') }}</div>
+                    <div class="stat-half-body">
+                        <span class="stat-cap">Деньги</span>
+                        <span class="stat-val">{{ format_money(state.money).replace(",", " ") }} $</span>
+                    </div>
+                </div>
+                <div class="stat-half">
+                    <div class="stat-ico">{{ icon(v2.icons.streak, '📅') }}</div>
+                    <div class="stat-half-body">
+                        <span class="stat-cap">Серия</span>
+                        <span class="stat-val">{{ streak_view.days }} дн.</span>
                     </div>
                 </div>
             </div>
@@ -226,14 +225,14 @@
 
         {# Активные сессии — нажатие открывает модалку с деталями. #}
         {% if v2.sessions %}
-        <section id="active-sessions" class="sessions">
+        <section id="active-sessions" class="sessions{% if v2.sessions|length > 1 %} sessions-compact{% endif %}">
             {% for s in v2.sessions %}
             <button type="button" class="session session-{{ s.kind }}" data-open-session-modal="{{ s.modal }}">
                 <span class="session-art">
                     {% if s.img %}<img src="{{ s.img }}" alt="">{% else %}<span aria-hidden="true">{{ s.emoji }}</span>{% endif %}
                 </span>
                 <span class="session-body">
-                    <span class="session-title">{{ s.title }} · {{ s.subtitle }}</span>
+                    <span class="session-title"><span class="session-emoji" aria-hidden="true">{{ s.emoji }} </span>{{ s.title }} · {{ s.subtitle }}</span>
                     <span class="session-timer">
                         <span class="clock" aria-hidden="true">🕑</span>
                         {% if s.finished %}<span class="timer-finished">Завершено</span>

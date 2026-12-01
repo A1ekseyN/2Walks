@@ -18,6 +18,7 @@
     --radius: 22px;
     --gap: 14px;
     --tabbar-h: 72px;
+    --page-bottom: #4f9f4c;   /* цвет низа фона — подложка под вкладками; при своём bg подобрать */
     --page-bg: linear-gradient(180deg, #2a74d8 0%, #4f9ded 30%, #9fd4f6 55%, #8fd08a 72%, #4f9f4c 100%);
     color-scheme: light;
 }
@@ -66,13 +67,13 @@ img { display: block; max-width: 100%; }
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    margin-bottom: var(--gap);
+    margin-bottom: 10px;
 }
 .logo {
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    font-size: 34px;
+    font-size: 30px;
     font-weight: 900;
     font-style: italic;
     letter-spacing: -0.5px;
@@ -83,7 +84,7 @@ img { display: block; max-width: 100%; }
 .logo img { height: 40px; width: auto; }
 .logo-2 { color: var(--gold); }
 .logo-w { color: #fff; }
-.logo-shoe { font-size: 26px; font-style: normal; margin-left: 6px; text-shadow: none; }
+.logo-shoe { font-size: 22px; font-style: normal; margin-left: 6px; text-shadow: none; }
 .title-badge {
     display: inline-flex;
     align-items: center;
@@ -107,23 +108,23 @@ img { display: block; max-width: 100%; }
     border-radius: var(--radius);
     box-shadow: 0 6px 0 rgba(12, 40, 95, 0.22), 0 14px 28px rgba(12, 40, 95, 0.22);
 }
-.stats { padding: 6px 18px; cursor: pointer; }
+.stats { padding: 4px 16px; cursor: pointer; }
 .stat {
     display: flex;
     align-items: center;
-    gap: 14px;
-    padding: 11px 0;
+    gap: 12px;
+    padding: 7px 0;
     border-top: 2px solid var(--card-line);
 }
 .stats > .stat:first-child { border-top: 0; }
 .stat-ico {
-    flex: 0 0 44px;
-    height: 44px;
+    flex: 0 0 36px;
+    height: 36px;
     display: grid;
     place-items: center;
 }
-.ico-emoji { font-size: 32px; line-height: 1; }
-.ico-img { width: 44px; height: 44px; object-fit: contain; }
+.ico-emoji { font-size: 27px; line-height: 1; }
+.ico-img { width: 36px; height: 36px; object-fit: contain; }
 .stat-body { flex: 1; min-width: 0; }
 .stat-line {
     display: flex;
@@ -131,9 +132,9 @@ img { display: block; max-width: 100%; }
     justify-content: space-between;
     gap: 10px;
 }
-.stat-name { font-size: 18px; font-weight: 800; }
+.stat-name { font-size: 16px; font-weight: 800; }
 .stat-val {
-    font-size: 21px;
+    font-size: 19px;
     font-weight: 900;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -150,9 +151,17 @@ img { display: block; max-width: 100%; }
     text-decoration: none;
     vertical-align: middle;
 }
+/* Две половины в одной строке: Деньги | Серия дней. */
+.stat-pair { gap: 10px; }
+.stat-half { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 10px; }
+.stat-half + .stat-half { flex: 0 0 auto; padding-left: 10px; border-left: 2px solid var(--card-line); }
+.stat-half-body { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.15; }
+/* Крупная сумма на узком экране: сначала мельче шрифт, в крайнем случае — многоточие. */
+.stat-half:first-child .stat-val { font-size: clamp(15px, 4.6vw, 19px); overflow: hidden; text-overflow: ellipsis; }
+.stat-cap { font-size: 12px; font-weight: 800; color: var(--muted); white-space: nowrap; }
 .bar-with-pct { display: flex; align-items: center; gap: 10px; }
 .bar-with-pct .bar { flex: 1; }
-.pct { font-size: 15px; font-weight: 800; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pct { font-size: 14px; margin-top: 4px; font-weight: 800; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* Полосы — нативный <progress>: значение двигает общий JS (таймеры сессий). */
 progress.bar {
@@ -160,8 +169,8 @@ progress.bar {
     appearance: none;
     display: block;
     width: 100%;
-    height: 13px;
-    margin: 6px 0 0;
+    height: 10px;
+    margin: 4px 0 0;
     border: 0;
     border-radius: 999px;
     background: var(--track);
@@ -264,12 +273,12 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
 .err { color: var(--danger) !important; font-weight: 700; }
 
 /* ---------- Активные сессии ---------- */
-.sessions { display: grid; gap: 10px; margin-top: var(--gap); }
+.sessions { display: grid; gap: 10px; margin-top: 12px; }
 .session {
     display: flex;
     align-items: stretch;
     width: 100%;
-    min-height: 104px;
+    min-height: 88px;
     padding: 0;
     border: 2px solid #f3f8ff;
     border-radius: var(--radius);
@@ -282,10 +291,10 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
     box-shadow: 0 6px 0 rgba(12, 40, 95, 0.2), 0 12px 24px rgba(12, 40, 95, 0.2);
 }
 .session-art {
-    flex: 0 0 104px;
+    flex: 0 0 88px;
     display: grid;
     place-items: center;
-    font-size: 52px;
+    font-size: 44px;
     line-height: 1;
     background: linear-gradient(160deg, #8fb6ea, #c4dbf7);
 }
@@ -296,7 +305,7 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
     display: flex;
     flex-direction: column;
     justify-content: center;
-    padding: 12px 16px;
+    padding: 8px 16px 10px;
 }
 .session-title {
     font-size: 16px;
@@ -312,7 +321,7 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
     align-items: center;
     gap: 4px 8px;
     flex-wrap: wrap;           /* длинный таймер («1 нед 2 д 3:42:10») переносится */
-    font-size: clamp(20px, 6vw, 26px);
+    font-size: clamp(20px, 6vw, 24px);
     font-weight: 900;
     font-variant-numeric: tabular-nums;
     line-height: 1.2;
@@ -321,13 +330,32 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
 .session .bar { background: #a9c3e6; }
 .session progress.bar::-webkit-progress-bar { background: #a9c3e6; }
 .timer-finished { color: #c2410c; }
+.session-emoji { display: none; }
+/* Две и больше сессий — в два столбца и без картинки (значок уходит в
+   заголовок), чтобы плитки локаций остались на экране телефона. На широком экране высота
+   не ограничена — там карточки остаются обычными. */
+@media (max-width: 899px) {
+    .sessions-compact { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .sessions-compact .session { min-height: 0; border-radius: 18px; }
+    .sessions-compact .session-art { display: none; }
+    .sessions-compact .session-emoji { display: inline; }
+    .sessions-compact .session-body { padding: 8px 12px 10px; }
+    .sessions-compact .session-title { font-size: 13px; min-height: 2.4em; }
+    /* Длинный таймер («1 нед 2 д 3:42:10») в половинной карточке переносится по пробелам. */
+    .sessions-compact .session-timer { font-size: clamp(15px, 4.6vw, 19px); }
+    .sessions-compact .session-timer > * { min-width: 0; white-space: normal; }
+    /* Нечётная последняя карточка (3 сессии) — на всю ширину, без пустой ячейки. */
+    .sessions-compact .session:nth-of-type(odd):last-of-type { grid-column: 1 / -1; }
+    .sessions-compact .session-timer .clock { display: none; }
+    .sessions-compact .session .bar { height: 8px; margin-top: 4px; }
+}
 
 /* ---------- Плитки локаций ---------- */
 .tiles {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px;
-    margin-top: var(--gap);
+    gap: 10px;
+    margin-top: 12px;
 }
 .tile {
     display: flex;
@@ -344,10 +372,10 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
 .tile:active { transform: translateY(3px) scale(0.98); }
 .tile-art {
     position: relative;
-    aspect-ratio: 4 / 3;
+    aspect-ratio: 3 / 2;
     display: grid;
     place-items: center;
-    font-size: 46px;
+    font-size: 42px;
     line-height: 1;
     background: linear-gradient(160deg, #6fb1f2, #bfe0fb);
 }
@@ -373,9 +401,9 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
     box-shadow: 0 2px 0 rgba(0, 0, 0, 0.25);
 }
 .tile-label {
-    padding: 9px 4px 10px;
+    padding: 7px 4px 8px;
     text-align: center;
-    font-size: clamp(11px, 3.4vw, 15px);
+    font-size: clamp(10.5px, 3.1vw, 15px);
     font-weight: 800;
     white-space: nowrap;
     overflow: hidden;
@@ -383,11 +411,25 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
 }
 
 /* ---------- Нижние вкладки ---------- */
+/* Подложка под вкладками: содержимое уходит под панель в цвет низа фона, а не
+   просвечивает обрезанными строками между панелью и краем экрана. */
+body::after {
+    content: "";
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    height: calc(var(--tabbar-h) + 16px + env(safe-area-inset-bottom));
+    background: linear-gradient(to top, var(--page-bottom) 72%, transparent);
+    pointer-events: none;
+}
 .tabbar {
     position: fixed;
-    left: 50%;
+    left: 0;
+    right: 0;
+    margin: 0 auto;
     bottom: calc(8px + env(safe-area-inset-bottom));
-    transform: translateX(-50%);
     z-index: 50;
     display: grid;
     grid-template-columns: repeat(4, 1fr);
@@ -526,12 +568,11 @@ body.reloading #save-overlay { opacity: 1; transition: none; }
 
 /* ---------- Узкие телефоны ---------- */
 @media (max-width: 380px) {
-    .logo { font-size: 28px; }
-    .stat-name { font-size: 16px; }
-    .stat-val { font-size: 18px; }
-    .tile-art { font-size: 38px; }
-    .session-art { flex-basis: 84px; font-size: 42px; }
-    .session-timer { font-size: 22px; }
+    .logo { font-size: 26px; }
+    .stat-name { font-size: 15px; }
+    .stat-val { font-size: 17px; }
+    .tile-art { font-size: 34px; }
+    .session-art { flex-basis: 76px; font-size: 38px; }
     .tiles { gap: 9px; }
 }
 

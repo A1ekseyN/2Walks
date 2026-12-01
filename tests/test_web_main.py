@@ -6668,7 +6668,7 @@ def test_v2_home_renders_main_screen():
         response = client.get("/v2")
     assert response.status_code == 200
     body = response.text
-    for label in ("Шаги", "Энергия", "Деньги", "Уровень", "Серия дней",
+    for label in ("Шаги", "Энергия", "Деньги", "Уровень", "Серия",
                   "Работа", "Приключение", "Спортзал", "Банк", "Кузница",
                   "Экипировка", "Главная", "Персонаж", "Инвентарь", "Достижения"):
         assert label in body
@@ -7005,3 +7005,39 @@ def test_shared_script_refreshes_bfcache_and_clears_overlay_on_error():
             body = client.get(path).text
             assert 'htmx.ajax("GET", trigger ? trigger.getAttribute("hx-get") : "/reload"' in body, path
             assert '"htmx:responseError", "htmx:timeout"' in body, path
+
+
+def test_v2_two_sessions_use_compact_layout_one_does_not():
+    """Две и больше активных сессий — компактная раскладка (два столбца),
+    чтобы плитки локаций помещались на экран телефона; одна — обычная."""
+    state = _state_for_work()
+    state.work.active = True
+    state.work.work_type = "watchman"
+    state.work.salary = 2
+    state.work.hours = 4
+    state.work.start = datetime.now() - timedelta(hours=1)
+    state.work.end = datetime.now() + timedelta(hours=3)
+    _setup_state(state)
+    with TestClient(app) as client:
+        one = client.get("/status", headers=_V2_HEADERS).text
+    assert 'class="sessions"' in one and 'sessions-compact' not in one
+
+    state.training.active = True
+    state.training.skill_name = "stamina"
+    state.training.time_end = datetime.now() + timedelta(minutes=10)
+    state.training.timestamp = (datetime.now() - timedelta(minutes=2)).timestamp()
+    with TestClient(app) as client:
+        two = client.get("/status", headers=_V2_HEADERS).text
+    assert 'class="sessions sessions-compact"' in two
+    assert two.count('class="session-emoji"') == 2
+
+
+def test_v2_money_uses_space_separator_and_streak_days():
+    state = GameState.default_new_game()
+    state.money = 1770.9
+    state.steps.daily_bonus = 4
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    assert '<span class="stat-val">1 770.90 $</span>' in body
+    assert '<span class="stat-val">4 дн.</span>' in body
