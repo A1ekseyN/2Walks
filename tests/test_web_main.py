@@ -6655,3 +6655,353 @@ def test_web_equipment_view_back_slot_shows_slots():
         body = client.get("/status").text
     assert 'Спина' in body
     assert 'слотов' in body
+
+
+# ----- 4.69: новый интерфейс /v2 (живёт рядом со старым, на тех же endpoint'ах) -----
+
+_V2_HEADERS = {"X-2Walks-UI": "v2"}
+
+
+def test_v2_home_renders_main_screen():
+    _setup_state()
+    with TestClient(app) as client:
+        response = client.get("/v2")
+    assert response.status_code == 200
+    body = response.text
+    for label in ("Шаги", "Энергия", "Деньги", "Уровень", "Серия дней",
+                  "Работа", "Приключение", "Спортзал", "Банк", "Кузница",
+                  "Экипировка", "Главная", "Персонаж", "Инвентарь", "Достижения"):
+        assert label in body
+    assert 'class="tabbar"' in body
+    assert '/static/v2/app.css' in body
+    assert VERSION in body
+    # Старый интерфейс сюда не подмешан.
+    assert '📊 Stats' not in body
+    assert 'picocss' not in body
+
+
+def test_v2_home_uses_async_reload_and_shared_guard():
+    """Та же модель, что у GET /: shell из памяти + GET /reload, общий JS
+    (guard от двойного нажатия, таймеры) подключён из _scripts.html."""
+    _setup_state()
+    with TestClient(app) as client:
+        body = client.get("/v2").text
+    assert 'hx-get="/reload"' in body
+    assert 'class="reloading"' in body
+    assert '''hx-headers='{"X-2Walks-UI": "v2"}\'''' in body
+    assert 'let mutationInFlight = false;' in body
+    assert 'function formatRemaining(seconds)' in body
+    assert 'id="save-overlay"' in body
+
+
+def test_v2_home_does_not_mutate_state(monkeypatch):
+    """GET /v2 — read-only (defer_sync): ни Sheets-reload, ни persist."""
+    calls = []
+    monkeypatch.setattr("web.main.try_reload_state", lambda: calls.append("reload"))
+    monkeypatch.setattr("web.main.persist_state_to_cloud", lambda: calls.append("persist"))
+    state = GameState.default_new_game()
+    state.date_last_enter = "2000-01-01"          # rollover ждёт /reload
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/v2").text
+    assert calls == []
+    assert game.state.date_last_enter == "2000-01-01"
+    assert 'Начался новый день' in body
+
+
+def test_v2_header_switches_fragment_for_get_endpoints():
+    _setup_state()
+    with TestClient(app) as client:
+        for path in ("/status", "/reload"):
+            new = client.get(path, headers=_V2_HEADERS).text
+            old = client.get(path).text
+            assert 'class="tabbar"' in new and '📊 Stats' not in new, path
+            assert 'class="tabbar"' not in old and '📊 Stats' in old, path
+
+
+def test_v2_header_switches_fragment_for_mutation_endpoint():
+    """Mutation-endpoint'ы про v2 не знают — фрагмент подменяется в единой
+    точке рендера. Ошибка валидации шагов показывается в v2-форме."""
+    state = GameState.default_new_game()
+    state.steps.today = 500
+    _setup_state(state)
+    with TestClient(app) as client:
+        new = client.post("/web/steps", data={"steps": "100"}, headers=_V2_HEADERS).text
+        old = client.post("/web/steps", data={"steps": "100"}).text
+    assert 'class="tabbar"' in new
+    assert 'form-visible' in new and '❌' in new
+    assert 'class="tabbar"' not in old
+    assert game.state.steps.today == 500
+
+
+def test_v2_stale_fragment_still_returned():
+    """STALE-ответ важнее выбора шаблона: toast + reload, как в старом UI."""
+    state = GameState.default_new_game()
+    state.finalize_stale = True
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    assert 'window.location.reload' in body
+    assert 'class="tabbar"' not in body
+    assert game.state.finalize_stale is False
+
+
+def test_v2_active_work_session_card_and_modal():
+    state = _state_for_work()
+    state.work.active = True
+    state.work.work_type = "watchman"
+    state.work.salary = 2
+    state.work.hours = 4
+    state.work.start = datetime.now() - timedelta(hours=1)
+    state.work.end = datetime.now() + timedelta(hours=3)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    assert 'Работа · Сторож' in body
+    assert 'data-open-session-modal="modal-work-session"' in body
+    assert 'id="modal-work-session"' in body          # общая модалка подключена
+    assert 'class="session session-work"' in body      # сама карточка, не модалка
+    assert 'class="bar bar-blue" data-progress-start-ts=' in body
+    assert body.count('<span class="tile-badge">идёт</span>') == 1   # плитка «Работа»
+
+
+def test_v2_no_sessions_block_when_idle():
+    _setup_state()
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    assert 'id="active-sessions"' not in body
+    assert '<span class="tile-badge">идёт</span>' not in body
+
+
+def test_v2_locked_tiles_have_lock_badge():
+    """Новая игра: банк и кузница закрыты — на плитках замок."""
+    _setup_state()
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    assert body.count('<span class="tile-badge">🔒</span>') == 2
+
+
+def test_v2_tile_and_tab_links_point_to_existing_old_sections():
+    """Пока экранов локаций в v2 нет, плитки/вкладки ведут в секции старого
+    интерфейса — id секции должен существовать, иначе ссылка никуда не ведёт."""
+    import re
+    _setup_state()
+    with TestClient(app) as client:
+        new = client.get("/v2").text
+        old = client.get("/").text
+    targets = set(re.findall(r'class="(?:tile|tab)[^"]*" href="/#([a-z-]+)"', new))
+    assert targets == {"work", "adventure", "gym", "bank", "forge", "equipment",
+                       "bonuses", "inventory", "triumphs"}
+    for section_id in targets:
+        assert f'<section id="{section_id}">' in old, section_id
+    assert 'function openHashSection()' in old
+
+
+def test_v2_asset_placeholder_then_image(monkeypatch, tmp_path):
+    """Графика подключается по имени файла: нет файла — заглушка, появился —
+    <img>; у карточки смены сначала ищется картинка вакансии, потом общая."""
+    import web.main as web_main
+    monkeypatch.setattr(web_main, "_V2_IMG_DIR", tmp_path)
+    assert web_main._v2_asset("tile-work") is None
+
+    (tmp_path / "tile-work.png").write_bytes(b"x")
+    (tmp_path / "session-work.webp").write_bytes(b"x")
+    assert web_main._v2_asset("tile-work").startswith("/static/v2/img/tile-work.png?m=")
+    assert web_main._v2_asset("session-work-watchman", "session-work").startswith(
+        "/static/v2/img/session-work.webp?m=")
+
+    (tmp_path / "session-work-watchman.jpg").write_bytes(b"x")
+    assert "session-work-watchman.jpg" in web_main._v2_asset(
+        "session-work-watchman", "session-work")
+
+    _setup_state()
+    with TestClient(app) as client:
+        body = client.get("/v2").text
+    assert '<img src="/static/v2/img/tile-work.png?m=' in body
+
+
+def test_v2_pct_is_clamped():
+    from web.main import _v2_pct
+    assert _v2_pct(5, 0) == 0.0
+    assert _v2_pct(-5, 10) == 0.0
+    assert _v2_pct(50, 10) == 100.0
+    assert _v2_pct(1, 3) == 33.33
+
+
+def test_old_dashboard_links_to_v2_and_keeps_own_fragment():
+    _setup_state()
+    with TestClient(app) as client:
+        body = client.get("/").text
+    assert 'href="/v2"' in body
+    assert 'class="tabbar"' not in body
+    assert '📊 Stats' in body
+
+
+def test_v2_training_adventure_forge_session_cards():
+    """Все ветки _build_v2_sessions: каждая активная сессия даёт карточку,
+    модалку и бейдж «идёт» на своей плитке."""
+    from forge import start_repair_session
+    state = _forge_unlocked_state()
+    item = _forge_item(item_type='shoes', grade='a-grade', quality=50.0)
+    state.inventory.append(item)
+    start_repair_session(state, item, 10)
+    state.training.active = True
+    state.training.skill_name = "stamina"
+    state.training.time_end = datetime.now() + timedelta(minutes=10)
+    state.training.timestamp = (datetime.now() - timedelta(minutes=2)).timestamp()
+    state.gym.stamina = 4
+    state.adventure.active = True
+    state.adventure.name = "walk_easy"
+    state.adventure.start_ts = datetime.now().timestamp() - 60
+    state.adventure.end_ts = datetime.now().timestamp() + 600
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    assert 'Спортзал · Stamina → 5 ур.' in body
+    assert 'Приключение · Прогулка вокруг озера' in body
+    assert 'Кузница · ' in body
+    for kind in ("training", "adventure", "forge"):
+        assert f'class="session session-{kind}"' in body
+        assert f'data-open-session-modal="modal-{kind}-session"' in body
+        assert f'id="modal-{kind}-session"' in body
+    assert body.count('<span class="tile-badge">идёт</span>') == 3
+    # Банк закрыт (замок), Кузница открыта и занята («идёт», без замка).
+    assert body.count('<span class="tile-badge">🔒</span>') == 1
+
+
+def test_v2_pending_drop_banner():
+    _setup_state(_state_with_pending_and_full_inventory())
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    assert 'class="tabbar"' in body
+    assert 'id="pending-drop"' in body
+    assert "💰 Продать находку (120.00 $)" in body
+    assert 'hx-post="/web/drop/sell_new"' in body
+    assert 'href="/#inventory"' in body
+
+
+def test_v2_session_event_banner_with_drop_actions():
+    state = _state_for_adventure()
+    item = {
+        'item_name': ['helmet'], 'item_type': ['helmet'], 'grade': ['a-grade'],
+        'characteristic': ['stamina'], 'bonus': [8], 'quality': [80.0], 'price': [50],
+    }
+    state.inventory = [item]
+    state.push_session_event(
+        'adventure_done', name='walk_easy',
+        drop={'disposition': 'inventory', 'item_type': 'helmet',
+              'grade': 'a-grade', 'characteristic': 'stamina', 'bonus': 8,
+              'quality': 80.0, 'price': 50},
+        drop_ref=item)
+    state.push_session_event('work_done', vacancy='factory', hours=4, earned=20.0)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    assert 'class="tabbar"' in body
+    assert 'Приключение пройдено' in body and 'Смена завершена' in body
+    assert 'Нашли' in body and 'Helmet' in body
+    assert body.count('hx-post="/web/notifications/dismiss"') == 2
+    assert 'hx-post="/web/notifications/dismiss_all"' in body
+    assert 'hx-post="/web/equipment/wear"' in body
+    assert 'name="inventory_index" value="0"' in body
+    assert 'hx-post="/web/inventory/sell"' in body
+
+
+def test_v2_low_quality_warning_and_title_badge():
+    state = GameState.default_new_game()
+    state.title = "Король"
+    state.equipment.head = {
+        'item_name': ['helmet'], 'item_type': ['helmet'], 'grade': ['a-grade'],
+        'characteristic': ['stamina'], 'bonus': [8], 'quality': [0.0], 'price': [0],
+    }
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    assert 'class="title-badge"' in body and 'Король' in body
+    assert 'class="stats-warn" href="/#forge"' in body
+    assert 'Сломано: 1' in body
+    assert '<span class="tile-badge">1/8</span>' in body
+
+
+def test_v2_steps_success_updates_fragment():
+    state = GameState.default_new_game()
+    state.steps.today = 500
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/steps", data={"steps": "4321"}, headers=_V2_HEADERS).text
+    assert game.state.steps.today == 4321
+    assert 'class="tabbar"' in body
+    assert 'form-visible' not in body
+    assert 'Сегодня пройдено: 4 321' in body
+
+
+def test_v2_work_start_returns_session_card():
+    """Обычная мутация из нового интерфейса: endpoint тот же, ответ — v2."""
+    _setup_state(_state_for_work())
+    with TestClient(app) as client:
+        body = client.post("/web/work/start", data={"work_type": "watchman", "hours": "1"},
+                           headers=_V2_HEADERS).text
+    assert game.state.work.active is True
+    assert 'class="session session-work"' in body
+    assert 'Работа · Сторож' in body
+    assert 'class="tabbar"' in body
+
+
+def test_v2_header_other_value_keeps_old_fragment():
+    _setup_state()
+    with TestClient(app) as client:
+        upper = client.get("/status", headers={"X-2Walks-UI": "V2"}).text
+        other = client.get("/status", headers={"X-2Walks-UI": "v3"}).text
+    assert 'class="tabbar"' in upper
+    assert 'class="tabbar"' not in other and '📊 Stats' in other
+
+
+def test_v2_full_page_stale():
+    state = GameState.default_new_game()
+    state.finalize_stale = True
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/v2").text
+    assert 'window.location.reload' in body
+    assert 'class="tabbar"' not in body
+
+
+def test_v2_shows_action_error_even_without_source_banner():
+    """Отказ действия не должен пройти молча: продажа по несуществующему
+    индексу отвечает v2-фрагментом с текстом ошибки (ключ drop_error)."""
+    _setup_state()
+    with TestClient(app) as client:
+        body = client.post("/web/inventory/sell", data={"index": "99"},
+                           headers=_V2_HEADERS).text
+    assert 'class="tabbar"' in body
+    assert 'class="note note-error"' in body
+
+
+@pytest.mark.parametrize("path,data", [
+    ("/web/notifications/dismiss", {"id": "1"}),
+    ("/web/notifications/dismiss_all", {}),
+    ("/web/drop/sell_new", {}),
+    ("/web/triumphs/claim_all", {}),
+    ("/web/triumphs/dismiss_unclaimed", {}),
+    ("/web/equipment/wear", {"inventory_index": "99"}),
+    ("/web/inventory/sell", {"index": "99"}),
+])
+def test_v2_every_endpoint_used_by_home_returns_v2_fragment(path, data):
+    _setup_state()
+    with TestClient(app) as client:
+        response = client.post(path, data=data, headers=_V2_HEADERS)
+    assert response.status_code == 200
+    assert 'class="tabbar"' in response.text
+    assert '📊 Stats' not in response.text
+
+
+def test_shared_script_refreshes_bfcache_and_clears_overlay_on_error():
+    """ПРОВЕРКА НАЛИЧИЯ (JS не исполняется): общий скрипт обоих интерфейсов
+    подтягивает свежий фрагмент при возврате из bfcache (иначе кнопки
+    инвентаря адресуют устаревшие индексы) и снимает overlay на 5xx/таймауте."""
+    _setup_state()
+    with TestClient(app) as client:
+        for path in ("/", "/v2"):
+            body = client.get(path).text
+            assert 'htmx.ajax("GET", trigger ? trigger.getAttribute("hx-get") : "/reload"' in body, path
+            assert '"htmx:responseError", "htmx:timeout"' in body, path

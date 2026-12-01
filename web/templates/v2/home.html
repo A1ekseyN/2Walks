@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="light">
+    <meta name="theme-color" content="#2f7fe0">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="2Walks">
+    <title>2Walks — версия {{ version }}</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏃</text></svg>">
+    <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+    <link rel="stylesheet" href="/static/v2/app.css?v={{ version }}">
+    <script src="https://unpkg.com/htmx.org@1.9.10"></script>
+</head>
+{# hx-headers наследуется всеми HTMX-запросами страницы: по этому заголовку
+   сервер отдаёт v2-фрагмент вместо старого (_render_dashboard_or_stale). #}
+<body class="{% if auto_reload %}reloading{% endif %}" hx-headers='{"X-2Walks-UI": "v2"}'
+      {% if v2.bg %}style="--page-bg: url('{{ v2.bg }}');"{% endif %}>
+<main class="page">
+    {% if away_report and away_report.has_events %}
+    <section id="away-report" class="notes">
+        <div class="note" style="--note: #3b82f6;">
+            <strong>🕒 Пока тебя не было</strong>
+            <small>Последний вход: {{ away_report.since_dt }} · прошло {{ away_report.elapsed_label }}</small>
+            <ul>
+                {% for item in away_report['items'] %}
+                <li>{{ item.emoji }} {{ item.text }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+    </section>
+    {% endif %}
+
+    <div id="status-bar">
+        {% include "v2/_home_fragment.html" %}
+    </div>
+
+    <p class="footnote">
+        v{{ version }} · <a href="/">старый интерфейс</a>
+    </p>
+
+    {% if auto_reload %}
+    <div hx-get="/reload" hx-trigger="load" hx-target="#status-bar" hx-swap="innerHTML" style="display:none"></div>
+    {% endif %}
+</main>
+
+<div id="save-overlay" aria-hidden="true">
+    <div class="save-overlay-card">
+        <div class="save-overlay-spinner"></div>
+        <span id="save-overlay-text">{% if auto_reload %}{% if pending_rollover %}🌅 Начался новый день — обновляю счётчики…{% else %}Синхронизирую данные…{% endif %}{% else %}Сохраняем...{% endif %}</span>
+    </div>
+</div>
+
+{% include "_scripts.html" %}
+<script>
+    /* Полоса энергии: общий tickEnergy() обновляет только число — подтягиваем
+       за ним <progress>. Слушатели зарегистрированы ПОСЛЕ общих, поэтому
+       срабатывают после tickEnergy. */
+    function syncEnergyBar() {
+        const el = document.querySelector("[data-energy]");
+        const bar = document.getElementById("energy-bar");
+        if (!el || !bar) return;
+        const v = parseInt(el.textContent, 10);
+        if (!Number.isNaN(v)) bar.value = v;
+    }
+    setInterval(syncEnergyBar, 60 * 1000);
+    document.addEventListener("DOMContentLoaded", syncEnergyBar);
+    document.body.addEventListener("htmx:afterSwap", syncEnergyBar);
+
+</script>
+</body>
+</html>

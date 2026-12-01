@@ -314,6 +314,12 @@ def _render_dashboard_or_stale(request: Request, template_name: str,
         if template_name == "_status_fragment.html":
             return _stale_response()
         return _stale_response_full_page()
+    # Новый интерфейс (/v2): его HTMX-запросы помечены заголовком, и все
+    # существующие endpoint'ы отдают ему свой фрагмент вместо старого.
+    if template_name == "_status_fragment.html" and _is_v2_request(request):
+        template_name = "v2/_home_fragment.html"
+    if template_name.startswith("v2/"):
+        context["v2"] = _build_v2_home_view(game.state, context)
     return templates.TemplateResponse(request, template_name, context)
 
 
@@ -1307,6 +1313,168 @@ def _build_low_quality_warning(state) -> dict:
     broken = [i for i in all_low if i.get('quality', [0])[0] == 0]
     low = [i for i in all_low if i.get('quality', [0])[0] > 0]
     return {'broken': broken, 'low': low}
+
+
+# ----------------------------------------------------------------------------
+# Новый интерфейс — /v2 (4.69). Живёт РЯДОМ со старым (GET /), на тех же
+# endpoint'ах и том же `_dashboard_context`: отличается только шаблонами.
+#
+# Как фрагмент попадает в нужный интерфейс: страница /v2 помечает все свои
+# HTMX-запросы заголовком `X-2Walks-UI: v2` (hx-headers на <body>), а
+# `_render_dashboard_or_stale` — единая точка рендера — подменяет
+# `_status_fragment.html` на `v2/_home_fragment.html`. Поэтому ни один
+# mutation-endpoint про v2 не знает.
+#
+# Графика подключается постепенно: файл `web/static/v2/img/<имя>.(webp|png|jpg)`
+# появился → он рисуется вместо заглушки (эмодзи на градиенте). Список имён —
+# `web/static/v2/img/README.md`.
+# ----------------------------------------------------------------------------
+
+_V2_UI_HEADER = "x-2walks-ui"
+_V2_IMG_DIR = Path(__file__).parent / "static" / "v2" / "img"
+_V2_IMG_EXTENSIONS = ("webp", "png", "jpg")
+
+
+def _is_v2_request(request: Request) -> bool:
+    return request.headers.get(_V2_UI_HEADER, "").lower() == "v2"
+
+
+def _v2_asset(*names: str) -> Optional[str]:
+    """URL первой найденной картинки из `names` или None (тогда — заглушка).
+
+    Несколько имён = от частного к общему (`session-work-watchman` → `session-work`).
+    `?m=<mtime>` — чтобы замена файла сразу была видна, без сброса кэша браузера.
+    """
+    for name in names:
+        for ext in _V2_IMG_EXTENSIONS:
+            path = _V2_IMG_DIR / f"{name}.{ext}"
+            if path.is_file():
+                return f"/static/v2/img/{name}.{ext}?m={int(path.stat().st_mtime)}"
+    return None
+
+
+def _v2_pct(value: float, total: float) -> float:
+    if not total or total <= 0:
+        return 0.0
+    return round(max(0.0, min(100.0, value / total * 100)), 2)
+
+
+def _build_v2_sessions(state, context: dict) -> list:
+    """Карточки активных сессий для главного экрана v2 (до 4 одновременно)."""
+    from adventure_data import ADVENTURE_RU_LABELS
+    out = []
+    if state.work.active:
+        display = _WORK_DISPLAY.get(state.work.work_type or "", {})
+        out.append({
+            "kind": "work", "modal": "modal-work-session",
+            "title": "Работа",
+            "subtitle": display.get("title") or (state.work.work_type or "?").title(),
+            "emoji": display.get("icon", "🏭"),
+            # Имя вакансии в путь — только известное (work_type из сейва: мусорное
+            # значение не должно уходить в файловую систему).
+            "img": (_v2_asset(f"session-work-{state.work.work_type}", "session-work")
+                    if state.work.work_type in _WORK_DISPLAY else _v2_asset("session-work")),
+            "start_ts": context["work_start_ts"], "end_ts": context["work_end_ts"],
+            "progress": context["work_progress"], "finished": False,
+        })
+    if state.training.active:
+        skill = state.training.skill_name or ""
+        subtitle = _GYM_SKILL_DISPLAY.get(skill, {}).get(
+            "title", skill.replace("_", " ").title() or "?")
+        target = context["training_skill_target"]
+        if target is not None:
+            subtitle = f"{subtitle} → {target} ур."
+        out.append({
+            "kind": "training", "modal": "modal-training-session",
+            "title": "Спортзал", "subtitle": subtitle, "emoji": "🏋",
+            "img": _v2_asset("session-gym"),
+            "start_ts": context["training_start_ts"], "end_ts": context["training_end_ts"],
+            "progress": context["training_progress"], "finished": False,
+        })
+    if state.adventure.active:
+        name = state.adventure.name or ""
+        out.append({
+            "kind": "adventure", "modal": "modal-adventure-session",
+            "title": "Приключение",
+            "subtitle": ADVENTURE_RU_LABELS.get(name, name.title() or "?"),
+            "emoji": "🗺",
+            "img": _v2_asset("session-adventure"),
+            "start_ts": context["adv_start_ts"], "end_ts": context["adv_end_ts"],
+            "progress": context["adv_progress"],
+            "finished": context["adventure_finished"],
+        })
+    forge_session = context["forge_view"].get("active_session")
+    if state.forge.active and forge_session:
+        out.append({
+            "kind": "forge", "modal": "modal-forge-session",
+            "title": "Кузница", "subtitle": forge_session["label"], "emoji": "🔨",
+            "img": _v2_asset("session-forge"),
+            "start_ts": context["forge_start_ts"], "end_ts": context["forge_end_ts"],
+            "progress": context["forge_progress"], "finished": False,
+        })
+    return out
+
+
+def _build_v2_home_view(state, context: dict) -> dict:
+    """Данные главного экрана v2 поверх обычного dashboard-контекста.
+
+    Только display: ничего не мутирует и не считает игровую логику заново —
+    берёт готовые значения из `context`. Плитки и вкладки пока ведут в секции
+    старого интерфейса (`/#work`) — отдельные экраны v2 появятся позже.
+    """
+    def tile(key: str, label: str, emoji: str, badge: str = "") -> dict:
+        return {"key": key, "label": label, "emoji": emoji, "badge": badge,
+                "href": f"/#{key}", "img": _v2_asset(f"tile-{key}")}
+
+    running = "идёт"
+    forge_view = context["forge_view"]
+    if forge_view.get("locked"):
+        forge_badge = "🔒"
+    else:
+        forge_badge = running if state.forge.active else ""
+    worn = f'{context["equipment_worn"]}/{context["equipment_total_slots"]}'
+    tiles = [
+        tile("work", "Работа", "💼", running if state.work.active else ""),
+        tile("adventure", "Приключение", "🏞", running if state.adventure.active else ""),
+        tile("gym", "Спортзал", "🏋", running if state.training.active else ""),
+        tile("bank", "Банк", "🏦", "🔒" if context["bank_view"].get("locked_reason") else ""),
+        tile("forge", "Кузница", "🔨", forge_badge),
+        tile("equipment", "Экипировка", "🧥", worn),
+    ]
+    tabs = [
+        {"key": "home", "label": "Главная", "emoji": "🏠", "href": "/v2", "active": True},
+        {"key": "character", "label": "Персонаж", "emoji": "👤", "href": "/#bonuses", "active": False},
+        {"key": "inventory", "label": "Инвентарь", "emoji": "🎒", "href": "/#inventory", "active": False},
+        {"key": "triumphs", "label": "Достижения", "emoji": "🏆", "href": "/#triumphs", "active": False},
+    ]
+    for tab in tabs:
+        tab["img"] = _v2_asset(f'tab-{tab["key"]}')
+    return {
+        "steps_pct": _v2_pct(state.steps.can_use, context["max_steps"]),
+        "sessions": _build_v2_sessions(state, context),
+        "tiles": tiles,
+        "tabs": tabs,
+        "bg": _v2_asset("bg"),
+        "logo": _v2_asset("logo"),
+        "icons": {name: _v2_asset(f"icon-{name}")
+                  for name in ("steps", "energy", "money", "level", "streak")},
+    }
+
+
+@app.get("/v2", response_class=HTMLResponse)
+async def dashboard_v2(request: Request):
+    """Главный экран нового интерфейса. Та же модель, что у GET /: мгновенный
+    shell из памяти (defer_sync, без Sheets и мутаций), затем страница сама
+    дёргает GET /reload — он вернёт v2-фрагмент по заголовку `X-2Walks-UI`."""
+    state = game.state
+    if state is None:
+        raise RuntimeError("game.state не инициализирован — должен быть вызван init_game_state() в lifespan.")
+    pending_rollover = bool(state.date_last_enter) and \
+        str(datetime.now().date()) != str(state.date_last_enter)
+    context = _dashboard_context(request, defer_sync=True)
+    context["auto_reload"] = True
+    context["pending_rollover"] = pending_rollover
+    return _render_dashboard_or_stale(request, "v2/home.html", context)
 
 
 @app.get("/healthz")
