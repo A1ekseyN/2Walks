@@ -1361,6 +1361,7 @@ _V2_SCREENS: dict[str, dict[str, str]] = {
     "gym": {"fragment": "v2/_gym_fragment.html", "title": "Спортзал"},
     "bank": {"fragment": "v2/_bank_fragment.html", "title": "Банк"},
     "inventory": {"fragment": "v2/_inventory_fragment.html", "title": "Инвентарь"},
+    "equipment": {"fragment": "v2/_equipment_fragment.html", "title": "Экипировка"},
 }
 # Сколько секунд после успешной синхронизации переход между экранами
 # обходится без нового похода в Sheets.
@@ -2072,6 +2073,240 @@ def _build_v2_inventory_view(state, context: dict) -> dict:
     }
 
 
+# Экран «Экипировка»: значок слота (совпадает со значком типа предмета).
+_V2_SLOT_EMOJI: dict[str, str] = {
+    "head": "🪖", "neck": "📿", "torso": "👕", "finger_01": "💍",
+    "finger_02": "💍", "legs": "👖", "foots": "👟", "back": "🎒",
+}
+
+
+def _v2_item_row(item: dict) -> dict:
+    """Предмет строкой — общий вид для слотов Экипировки и кандидатов на замену
+    (те же поля, что у строки Инвентаря)."""
+    from equipment_bonus import _is_broken
+
+    item_type = (item.get("item_type") or ["?"])[0]
+    grade = (item.get("grade") or [None])[0]
+    char_key, bonus_label, bonus_value = _v2_item_bonus(item)
+    name = _V2_ITEM_TYPE_NAMES.get(item_type) or str(
+        (item.get("item_name") or [item_type])[0]).replace("_", " ").capitalize()
+    known = grade in _V2_GRADE_CLASSES
+    return {
+        "name": name,
+        "char": char_key,
+        "bonus_label": bonus_label,
+        "bonus_value": bonus_value,
+        "quality": _v2_quality_label(item),
+        "quality_class": _v2_quality_class(item),
+        "quality_value": _v2_quality_value(item),
+        "grade": grade_short(grade) if known else "",
+        "grade_class": _V2_GRADE_CLASSES.get(grade, ""),
+        "broken": _is_broken(item),
+        "title": (f"{name} {grade_short(grade)} · {bonus_label}" if known
+                  else f"{name} · {bonus_label}"),
+    }
+
+
+def _build_v2_equipment_view(state, context: dict) -> dict:
+    """Экран «Экипировка»: слоты, автоподбор и наборы на одном экране.
+
+    Слоты и «можно ли снять» — из готового `equipment_view`, подбор и наборы —
+    из `loadout_view` / `loadout_preview` (те же билдеры и endpoint'ы, что у
+    секций «Экипировка» и «Loadout» старого интерфейса). Здесь — раскладка:
+    строка надетого предмета, кандидаты из инвентаря с вердиктом «лучше / хуже»
+    и предупреждение о вместимости при смене рюкзака.
+    """
+    import re
+
+    from bonus import backpack_capacity, backpack_slots_bonus
+
+    capacity = backpack_capacity(state)
+    worn_backpack_slots = backpack_slots_bonus(state)
+    inventory_count = len(state.inventory)
+
+    def backpack_warning(count_after: int, slots_after: int) -> str:
+        """Текст подтверждения, если после действия предметов станет больше, чем
+        вместит инвентарь (вместимость зависит от надетого рюкзака). Сама
+        механика не меняется — только предупреждаем (решение владельца)."""
+        capacity_after = capacity - worn_backpack_slots + slots_after
+        # Рюкзак не хуже надетого вместимость не уменьшает — спрашивать не о чем
+        # (даже если инвентарь уже переполнен со старого сейва).
+        if slots_after >= worn_backpack_slots or count_after <= capacity_after:
+            return ""
+        return (f"Инвентарь вместит {capacity_after}, а предметов будет {count_after}. "
+                "Новые находки не поместятся, пока не освободишь место. Продолжить?")
+
+    slots = []
+    for slot_view in context["equipment_view"]["slots"]:
+        slot = slot_view["slot_attr"]
+        item = slot_view["item"]
+        row = _v2_item_row(item) if item else None
+        is_back = slot == "back"
+        candidates = []
+        for candidate in slot_view["candidates"]:
+            index = candidate["index"]
+            if not 0 <= index < inventory_count:
+                continue
+            other = state.inventory[index]
+            crow = _v2_item_row(other)
+            verdict = ""
+            if row and row["char"] == crow["char"]:
+                verdict = ("up" if crow["bonus_value"] > row["bonus_value"]
+                           else "down" if crow["bonus_value"] < row["bonus_value"] else "same")
+            warn = ""
+            if is_back:
+                # Замена — «ноль в ноль» по числу предметов; в пустой слот — на один меньше.
+                warn = backpack_warning(inventory_count if item else inventory_count - 1,
+                                        crow["bonus_value"])
+            candidates.append(dict(crow, index=index, verdict=verdict, warn=warn))
+        # Лучшие сверху: сначала с той же характеристикой, что надета, затем по бонусу.
+        # Качество «нет данных» (999 — значение для сортировки «хуже сверху») здесь
+        # идёт последним, а не первым.
+        candidates.sort(key=lambda c: (
+            0 if row and c["char"] == row["char"] else 1,
+            -c["bonus_value"],
+            -(c["quality_value"] if c["quality_value"] <= 100 else -1), c["index"]))
+        slots.append({
+            "key": slot,
+            "label": slot_view["slot_label"],
+            "emoji": _V2_SLOT_EMOJI.get(slot, "📦"),
+            "item": row,
+            "candidates": candidates,
+            # Слот без типов предметов (сейчас «Ноги») — заложен на будущее. Если в
+            # нём всё же что-то надето (старый сейв) — показываем как обычный слот,
+            # иначе предмет нельзя было бы ни увидеть, ни снять.
+            "planned": not _SLOT_TO_ITEM_TYPES.get(slot) and not item,
+            # Точка в свёрнутой строке: есть что надеть лучше; в пустой слот — любой
+            # предмет, который что-то даёт (сломанный не в счёт).
+            "better": any(c["verdict"] == "up" for c in candidates)
+                      or (not item and any(c["bonus_value"] > 0 for c in candidates)),
+            "can_unequip": slot_view["can_unequip"],
+            "block_reason": slot_view["block_reason"] or "",
+            "unwear_warn": backpack_warning(inventory_count + 1, 0) if is_back and item else "",
+        })
+
+    bonuses = [
+        {"emoji": "🏃", "label": "Stamina", "value": context["equipment_stamina_bonus"], "unit": ""},
+        {"emoji": "🔋", "label": "Energy Max", "value": context["equipment_energy_max_bonus"], "unit": ""},
+        {"emoji": "⚡", "label": "Speed", "value": context["equipment_speed_skill_bonus"], "unit": ""},
+        {"emoji": "🍀", "label": "Luck", "value": context["equipment_luck_bonus"], "unit": ""},
+        {"emoji": "🎒", "label": "Инвентарь", "value": worn_backpack_slots, "unit": " сл."},
+    ]
+    def worn_bonus(char: str, equipment: dict) -> int:
+        """Действующий бонус набора предметов по характеристике: сломанные = 0
+        (как в сводке сверху и в игре), в отличие от `loadout.total_bonus`,
+        который считает номинал."""
+        total = 0
+        for worn_item in equipment.values():
+            if worn_item:
+                key, _, value = _v2_item_bonus(worn_item)
+                if key == char:
+                    total += value
+        return total
+
+    current = {slot: getattr(state.equipment, slot, None) for slot in _EQUIPMENT_SLOT_LABELS}
+    preview = context.get("loadout_preview")
+    loadout = context["loadout_view"]
+    # Кнопки подбора: сколько сейчас и сколько можно собрать из того, что есть
+    # (тот же расчёт, что сделает подбор). Три состояния: можно улучшить, уже
+    # максимум, предметов с такой характеристикой нет.
+    from loadout import find_optimal_loadout as _best_loadout, preview_loadout_diff as _loadout_diff
+
+    characteristics = []
+    for c in loadout["characteristics"]:
+        now = worn_bonus(c["key"], current)
+        best = dict(current)
+        for slot, _, new_item in _loadout_diff(state, _best_loadout(state, c["key"])):
+            best[slot] = new_item
+        best_bonus = max(now, worn_bonus(c["key"], best))
+        status = "none" if best_bonus <= 0 else "max" if best_bonus <= now else "gain"
+        characteristics.append(dict(c, current_bonus=now, max_bonus=best_bonus, status=status))
+    # Вкладка, которую надо показать сразу: предпросмотр живёт на своей вкладке.
+    tab = ""
+    preview_view = None
+    if preview:
+        from loadout import (find_optimal_loadout, loadout_final_inventory_size,
+                             preview_loadout_diff, resolve_preset_to_loadout)
+        is_optimize = preview.get("kind") == "optimize"
+        tab = "optimize" if is_optimize else "presets"
+        # Что поменяется — заново тем же расчётом, что у готового `loadout_preview`,
+        # но предметами, а не строками вида «helmet a-grade (+8 stamina)».
+        if is_optimize:
+            target = find_optimal_loadout(state, preview["subject_key"])
+        else:
+            target, _ = resolve_preset_to_loadout(state, preview["subject_key"])
+        diff = preview_loadout_diff(state, target)
+        changes = [{
+            "slot": _EQUIPMENT_SLOT_LABELS.get(slot, slot),
+            "old": _v2_item_row(old) if old else None,
+            "new": _v2_item_row(new_item) if new_item else None,
+        } for slot, old, new_item in diff]
+        # То же правило, что в `loadout.apply_loadout`: считается, сколько
+        # предметов окажется в инвентаре ПОСЛЕ переодевания (обмен «снял — надел»
+        # его не увеличивает). Не помещаются — «Применить» ответил бы отказом,
+        # поэтому вместо кнопки сразу объясняем.
+        # Бонус «было → станет» — от той же цели и теми же действующими
+        # значениями, что и список изменений (не из готового `loadout_preview`:
+        # тот посчитан до финализаторов и по номиналу).
+        after = dict(current)
+        for slot, _, new_item in diff:
+            after[slot] = new_item
+        bonus_before = worn_bonus(preview["subject_key"], current) if is_optimize else 0
+        bonus_after = worn_bonus(preview["subject_key"], after) if is_optimize else 0
+        # Итог по всем характеристикам, которые меняются: подбор под одну часто
+        # снимает предметы на другую (29 Stamina ради 21 Energy Max) — цену
+        # переодевания видно целиком. У подбора выбранная характеристика первой.
+        totals = []
+        for c in loadout["characteristics"]:
+            before, now_after = worn_bonus(c["key"], current), worn_bonus(c["key"], after)
+            primary = is_optimize and c["key"] == preview["subject_key"]
+            if before != now_after or (primary and diff):
+                totals.append({"icon": c["icon"], "label": c["label"], "before": before,
+                               "after": now_after, "delta": now_after - before, "primary": primary})
+        totals.sort(key=lambda t: not t["primary"])
+        final_size = loadout_final_inventory_size(state, diff)
+        blocked = ""
+        if changes and final_size > capacity:
+            blocked = (f"Не хватит места: после переодевания в инвентаре окажется {final_size} "
+                       f"предметов, а помещается {capacity}.")
+        # Предупреждения движка («Слот finger_01: предмет из preset не найден…»)
+        # — своими словами и с названием слота.
+        warnings = []
+        for text in preview.get("warnings") or []:
+            match = re.match(r"^Слот (\w+):", str(text))
+            if match and "не найден" in str(text):
+                label = _EQUIPMENT_SLOT_LABELS.get(match.group(1), match.group(1))
+                warnings.append(f"{label}: предмета из набора больше нет — слот останется как есть.")
+            else:
+                warnings.append(str(text))
+        if any(new_item is not None and _v2_item_row(new_item)["broken"] for _, _, new_item in diff):
+            warnings.append("Среди предметов есть сломанный — бонуса он не даёт, пока не починишь.")
+        preview_view = {
+            "kind": "optimize" if is_optimize else "preset",
+            "subject_key": preview["subject_key"],
+            "subject_label": preview["subject_label"],
+            "changes": changes,
+            "bonus_before": bonus_before,
+            "bonus_after": bonus_after,
+            "totals": totals,
+            "warnings": warnings,
+            "blocked": blocked,
+            "apply_endpoint": preview["apply_endpoint"],
+            "field": "characteristic" if is_optimize else "name",
+        }
+    return {
+        "worn": context["equipment_worn"],
+        "total": context["equipment_total_slots"],
+        "bonuses": bonuses,
+        "slots": slots,
+        "inventory_full": bool(context["equipment_view"]["inventory_full"]),
+        "characteristics": characteristics,
+        "presets": loadout["presets"],
+        "preview": preview_view,
+        "force_tab": tab,
+    }
+
+
 def _v2_tile_money(amount: float) -> str:
     """Сумма для значка на плитке (ширина ≈ 100 px): `512.25 $`, от 10 000 —
     без копеек (`12 540 $`), от миллиона — `1.25M $`."""
@@ -2170,6 +2405,8 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
         view["bank"] = _build_v2_bank_view(state, context)
     elif screen == "inventory":
         view["inventory"] = _build_v2_inventory_view(state, context)
+    elif screen == "equipment":
+        view["equipment"] = _build_v2_equipment_view(state, context)
     return view
 
 

@@ -1,0 +1,256 @@
+{# Экран «Экипировка» нового интерфейса (/v2/equipment). Рендерится в
+   #status-bar: при загрузке страницы и как ответ на действие, пришедшее с этого
+   экрана (заголовок X-2Walks-UI: v2:equipment). Данные — `v2.equipment`
+   (_build_v2_equipment_view) поверх `equipment_view`, `loadout_view` и
+   `loadout_preview` — тех же, что у секций «Экипировка» и «Loadout» старого
+   интерфейса.
+
+   Действия — те же endpoint'ы:
+     POST /web/equipment/wear (inventory_index, slot_attr), /web/equipment/unwear (slot_attr)
+     POST /web/loadout/preview, /web/loadout/optimize (characteristic)
+     POST /web/preset/save, /web/preset/preview_load, /web/preset/load, /web/preset/delete (name)
+
+   Три вкладки: «Слоты», «Подбор», «Наборы» — переключает app.js
+   (data-eq-tab / data-eq-pane); сервер называет вкладку сам, когда пришёл
+   предпросмотр (data-eq-force). Без JS видны все три блока подряд. #}
+{% import "v2/_macros.html" as ui with context %}
+
+{# Предмет в две строки: название + цветной грейд, ниже бонус и качество. #}
+{% macro item_facts(it) -%}
+<span class="vac-rates item-facts">
+    <span class="item-bonus">{{ it.bonus_label }}</span>
+    {% if it.broken %}<span class="item-broken-mark">🔨 сломан</span>
+    {% elif it.quality %}<span>качество <b class="q {{ it.quality_class }}">{{ it.quality }}</b></span>{% endif %}
+</span>
+{%- endmacro %}
+
+{# Предмет одной строкой (кандидат на замену, строка предпросмотра). #}
+{% macro item_short(it) -%}
+{% if it %}<span class="eq-unit">{% if it.grade %}<span class="grade grade-mini {{ it.grade_class }}">{{ it.grade }}</span>{% endif %}<span class="eq-short">{{ it.bonus_label }}{% if it.broken %} · <span class="item-broken-mark">сломан</span>{% elif it.quality %} · <b class="q {{ it.quality_class }}">{{ it.quality }}</b>{% endif %}</span></span>{% else %}<span class="eq-short eq-none">пусто</span>{% endif %}
+{%- endmacro %}
+
+{# Предпросмотр подбора / набора: что поменяется, «Применить» и «Отмена». #}
+{% macro preview_card(p) -%}
+<section class="card panel eq-preview" id="eq-preview">
+    <h2 class="panel-title">
+        {% if p.kind == 'optimize' %}Подбор под {{ p.subject_label }}{% else %}Набор {{ p.subject_label }}{% endif %}
+    </h2>
+    {% if p.changes %}
+    <ul class="eq-changes">
+        {% for c in p.changes %}
+        <li>
+            <span class="eq-change-slot">{{ c.slot }}</span>
+            <span class="eq-change-row">{{ item_short(c.old) }} <span class="eq-arrow" aria-hidden="true">→</span> {{ item_short(c.new) }}</span>
+        </li>
+        {% endfor %}
+    </ul>
+    {# Итог по каждой характеристике, которая меняется, — и прирост, и потери. #}
+    {% if p.totals %}
+    <ul class="eq-totals">
+        {% for t in p.totals %}
+        <li class="eq-total{% if t.primary %} eq-total-main{% endif %}">
+            <span><span aria-hidden="true">{{ t.icon }}</span> {{ t.label }}</span>
+            <span class="eq-total-nums"><b>+{{ t.before }}</b> → <b>+{{ t.after }}</b>
+                <span class="{% if t.delta > 0 %}cmp-up{% elif t.delta < 0 %}cmp-down{% else %}cmp-same{% endif %}">({{ '%+d' % t.delta }})</span></span>
+        </li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+    {% else %}
+    <p class="hint">{% if p.kind == 'optimize' %}Сейчас уже надето лучшее — менять нечего.{% elif p.warnings %}Менять нечего.{% else %}Этот набор уже надет — менять нечего.{% endif %}</p>
+    {% endif %}
+    {% for w in p.warnings %}
+    <p class="hint hint-warn">{{ w }}</p>
+    {% endfor %}
+    {% if p.blocked %}
+    <p class="hint hint-warn">{{ p.blocked }} <a href="/v2/inventory">Освободить место</a></p>
+    {% endif %}
+    <div class="item-actions">
+        {% if p.changes and not p.blocked %}
+        <form hx-post="{{ p.apply_endpoint }}" hx-target="#status-bar" hx-swap="innerHTML">
+            <input type="hidden" name="{{ p.field }}" value="{{ p.subject_key }}">
+            <button type="submit" class="btn btn-wide">Применить</button>
+        </form>
+        {% endif %}
+        <form>
+            <button type="button" class="btn btn-ghost btn-wide" hx-get="/status" hx-target="#status-bar" hx-swap="innerHTML">{% if p.changes and not p.blocked %}Отмена{% else %}Закрыть{% endif %}</button>
+        </form>
+    </div>
+</section>
+{%- endmacro %}
+
+{{ ui.screen_header(v2.title) }}
+
+{% include "v2/_notices.html" %}
+
+{% set eq = v2.equipment %}
+
+<section class="card panel eq-head">
+    <div class="inv-cap">
+        <span><span aria-hidden="true">🧥</span> Надето <b>{{ eq.worn }}</b> из <b>{{ eq.total }}</b></span>
+    </div>
+    <div class="eq-bonuses" aria-label="Бонусы экипировки">
+        {% for b in eq.bonuses %}
+        <span class="eq-bonus{% if not b.value %} eq-bonus-zero{% endif %}"><span aria-hidden="true">{{ b.emoji }}</span> {{ b.label }} <b>+{{ b.value }}{{ b.unit }}</b></span>
+        {% endfor %}
+    </div>
+    <div class="inv-sort eq-tabs" role="tablist" aria-label="Раздел" data-eq-tabs{% if eq.force_tab %} data-eq-force="{{ eq.force_tab }}"{% endif %}>
+        <button type="button" class="chip-btn is-on" role="tab" data-eq-tab="slots" aria-selected="true">Слоты</button>
+        <button type="button" class="chip-btn" role="tab" data-eq-tab="optimize" aria-selected="false">Подбор</button>
+        <button type="button" class="chip-btn" role="tab" data-eq-tab="presets" aria-selected="false">Наборы{% if eq.presets %} {{ eq.presets|length }}{% endif %}</button>
+    </div>
+</section>
+
+{# ---------- Слоты ---------- #}
+<div data-eq-pane="slots">
+<section class="items eq-slots">
+    {% for sl in eq.slots %}
+    {% if sl.planned %}
+    {# Слот заложен на будущее: предметов этого типа в игре пока нет. #}
+    <div class="card item eq-slot eq-planned">
+        <div class="eq-summary">
+            <span class="vac-art item-art"><span aria-hidden="true">{{ sl.emoji }}</span></span>
+            <span class="vac-body">
+                <span class="eq-slot-label">{{ sl.label }}</span>
+                <span class="vac-rates item-facts"><span>пока не добавлено</span></span>
+            </span>
+        </div>
+    </div>
+    {% else %}
+    <details class="card item eq-slot{% if sl.item and sl.item.broken %} item-broken{% endif %}{% if not sl.item %} eq-empty{% endif %}" name="eq-slot">
+        <summary>
+            <span class="vac-art item-art"><span aria-hidden="true">{{ sl.emoji }}</span></span>
+            <span class="vac-body">
+                <span class="item-top">
+                    <span class="eq-slot-label">{{ sl.label }}</span>
+                    {% if sl.better %}<span class="gym-ready eq-better" title="В инвентаре есть что надеть"></span>{% endif %}
+                </span>
+                {% if sl.item %}
+                {{ item_facts(sl.item) }}
+                {% else %}
+                <span class="vac-rates item-facts"><span>пусто</span></span>
+                {% endif %}
+            </span>
+            {% if sl.item and sl.item.grade %}<span class="grade {{ sl.item.grade_class }}">{{ sl.item.grade }}</span>{% endif %}
+        </summary>
+        <div class="vac-open item-open">
+            {% if sl.item and sl.item.broken %}
+            <p class="hint hint-warn">Сломанный предмет не даёт бонуса. Починить можно в Кузнице.</p>
+            {% endif %}
+            {% if sl.candidates %}
+            <p class="eq-cand-title">В инвентаре:</p>
+            <ul class="eq-cands">
+                {% for c in sl.candidates %}
+                <li class="eq-cand">
+                    <span class="eq-cand-info">
+                        {{ item_short(c) }}
+                        {% if c.verdict == 'up' %}<b class="cmp cmp-up">▲ лучше</b>
+                        {% elif c.verdict == 'down' %}<b class="cmp cmp-down">▼ хуже</b>
+                        {% elif c.verdict == 'same' %}<b class="cmp cmp-same">= так же</b>{% endif %}
+                    </span>
+                    <form hx-post="/web/equipment/wear" hx-target="#status-bar" hx-swap="innerHTML"
+                          {% if c.warn %}hx-confirm="{{ c.warn }}"{% endif %}>
+                        <input type="hidden" name="inventory_index" value="{{ c.index }}">
+                        <input type="hidden" name="slot_attr" value="{{ sl.key }}">
+                        <button type="submit" class="btn btn-small">{% if sl.item %}Заменить{% else %}Надеть{% endif %}</button>
+                    </form>
+                </li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p class="hint">В инвентаре нет предметов для этого слота.</p>
+            {% endif %}
+            {% if sl.item %}
+            {% if sl.can_unequip %}
+            <form hx-post="/web/equipment/unwear" hx-target="#status-bar" hx-swap="innerHTML"
+                  {% if sl.unwear_warn %}hx-confirm="{{ sl.unwear_warn }}"{% endif %}>
+                <input type="hidden" name="slot_attr" value="{{ sl.key }}">
+                <button type="submit" class="btn btn-ghost btn-wide">Снять</button>
+            </form>
+            {% else %}
+            <button type="button" class="btn btn-ghost btn-wide" disabled>Снять</button>
+            <p class="hint">{{ sl.block_reason or 'Снять сейчас нельзя.' }} <a href="/v2/inventory">Освободить место</a></p>
+            {% endif %}
+            {% endif %}
+        </div>
+    </details>
+    {% endif %}
+    {% endfor %}
+</section>
+</div>
+
+{# ---------- Подбор ---------- #}
+<div data-eq-pane="optimize">
+    {% if eq.preview and eq.preview.kind == 'optimize' %}{{ preview_card(eq.preview) }}{% endif %}
+    <section class="card panel eq-opt">
+        <h2 class="panel-title">Подобрать лучшее</h2>
+        <p class="hint">Выбери характеристику — подбор покажет, какие предметы надеть, чтобы она стала максимальной. Сначала предпросмотр, ничего не меняется.</p>
+        <div class="eq-opt-list">
+            {% for c in eq.characteristics %}
+            <form hx-post="/web/loadout/preview" hx-target="#status-bar" hx-swap="innerHTML">
+                <input type="hidden" name="characteristic" value="{{ c.key }}">
+                {# Три состояния: можно улучшить («+0 → +21»), уже максимум, нет
+                   предметов. В двух последних нажимать незачем — кнопка приглушена. #}
+                <button type="submit" class="btn btn-ghost btn-wide eq-opt-btn{% if c.status != 'gain' %} eq-opt-idle{% endif %}"
+                        {% if c.status != 'gain' %}disabled{% endif %}>
+                    <span><span aria-hidden="true">{{ c.icon }}</span> {{ c.label }}</span>
+                    {% if c.status == 'gain' %}
+                    <span class="eq-opt-now">+{{ c.current_bonus }} <span aria-hidden="true">→</span><span class="sr-only"> можно собрать </span> <b>+{{ c.max_bonus }}</b></span>
+                    {% elif c.status == 'max' %}
+                    <span class="eq-opt-now">+{{ c.current_bonus }} <span class="eq-opt-ok">✓ максимум</span></span>
+                    {% else %}
+                    <span class="eq-opt-now">нет предметов</span>
+                    {% endif %}
+                </button>
+            </form>
+            {% endfor %}
+        </div>
+        <p class="hint">Рюкзак подбор не трогает: слот «Спина» остаётся как есть.</p>
+    </section>
+</div>
+
+{# ---------- Наборы ---------- #}
+<div data-eq-pane="presets">
+    {% if eq.preview and eq.preview.kind == 'preset' %}{{ preview_card(eq.preview) }}{% endif %}
+    <section class="card panel eq-presets">
+        <h2 class="panel-title">Сохранённые наборы</h2>
+        {% if eq.presets %}
+        <ul class="eq-preset-list">
+            {% for pr in eq.presets %}
+            <li class="eq-preset">
+                <div class="eq-preset-info">
+                    <b class="eq-preset-name">{{ pr.name }}</b>
+                    <span class="eq-preset-facts">
+                        <span>предметов: {{ pr.slots_filled }}</span>
+                        {% for c in eq.characteristics if pr.bonuses[c.key] %}
+                        <span><span aria-hidden="true">{{ c.icon }}</span> +{{ pr.bonuses[c.key] }}</span>
+                        {% endfor %}
+                    </span>
+                </div>
+                <div class="eq-preset-actions">
+                    <form hx-post="/web/preset/preview_load" hx-target="#status-bar" hx-swap="innerHTML">
+                        <input type="hidden" name="name" value="{{ pr.name }}">
+                        <button type="submit" class="btn btn-small">Надеть</button>
+                    </form>
+                    <form hx-post="/web/preset/delete" hx-target="#status-bar" hx-swap="innerHTML"
+                          hx-confirm="Удалить набор «{{ pr.name }}»? Предметы останутся.">
+                        <input type="hidden" name="name" value="{{ pr.name }}">
+                        <button type="submit" class="btn btn-ghost btn-small eq-del" aria-label="Удалить набор {{ pr.name }}" title="Удалить набор">✕</button>
+                    </form>
+                </div>
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p class="hint">Наборов пока нет. Набор запоминает, что сейчас надето, — потом его можно надеть одним нажатием.</p>
+        {% endif %}
+        <form hx-post="/web/preset/save" hx-target="#status-bar" hx-swap="innerHTML" class="eq-save">
+            <input type="text" name="name" placeholder="Название набора" required maxlength="40" autocomplete="off"
+                   aria-label="Название набора">
+            <button type="submit" class="btn">Сохранить</button>
+        </form>
+        <p class="hint">Сохраняет то, что надето сейчас. Набор с таким же названием будет заменён.</p>
+    </section>
+</div>
+
+{% include "v2/_tabbar.html" %}

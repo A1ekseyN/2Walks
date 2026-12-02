@@ -6795,7 +6795,8 @@ def test_v2_tile_and_tab_links_point_to_existing_old_sections():
     targets = set(re.findall(r'class="(?:tile|tab)[^"]*" href="/#([a-z-]+)"', new))
     # «Работа», «Приключение», «Спортзал», «Банк» уже имеют экраны в новом
     # интерфейсе — их плитки туда и ведут.
-    assert targets == {"forge", "equipment", "bonuses", "triumphs"}
+    assert targets == {"forge", "bonuses", "triumphs"}
+    assert 'class="tile tile-equipment" href="/v2/equipment"' in new
     assert 'class="tab" href="/v2/inventory"' in new
     assert 'class="tile tile-bank" href="/v2/bank"' in new
     assert 'class="tile tile-gym" href="/v2/gym"' in new
@@ -8855,3 +8856,453 @@ def test_v2_home_streak_shown_for_stored_streak_before_todays_steps():
     with TestClient(app) as client:
         body = client.get("/status", headers=_V2_HEADERS).text
     assert '<span class="stat-cap">Серия</span>' in body and '<span class="stat-val">3 дн.</span>' in body
+
+
+# ----- 4.69.2.6: экран «Экипировка» нового интерфейса -----
+
+_V2_EQ = {"X-2Walks-UI": "v2:equipment"}
+
+
+def _state_for_equipment():
+    state = _state_for_inventory([
+        _inv_item('helmet', 'a-grade', 'stamina', 3, quality=61.0),      # 0: хуже надетого
+        _inv_item('helmet', 's+grade', 'stamina', 5, quality=90.0),      # 1: лучше надетого
+        _inv_item('helmet', 's-grade', 'luck', 4, quality=77.0),         # 2: другая характеристика
+        _inv_item('ring', 'b-grade', 'luck', 2),                         # 3
+    ])
+    state.equipment.head = _inv_item('helmet', 's-grade', 'stamina', 4, quality=83.8)
+    state.equipment.foots = _inv_item('shoes', 'c-grade', 'energy_max', 1, quality=0)
+    return state
+
+
+def _eq_view(state, preview=None):
+    from web.main import (_build_equipment_view, _build_loadout_view,
+                          _build_v2_equipment_view)
+    from equipment_bonus import (equipment_energy_max_bonus, equipment_luck_bonus,
+                                 equipment_speed_skill_bonus, equipment_stamina_bonus)
+    return _build_v2_equipment_view(state, {
+        "equipment_view": _build_equipment_view(state),
+        "loadout_view": _build_loadout_view(state),
+        "loadout_preview": preview,
+        "equipment_worn": 2, "equipment_total_slots": 8,
+        "equipment_stamina_bonus": equipment_stamina_bonus(state),
+        "equipment_energy_max_bonus": equipment_energy_max_bonus(state),
+        "equipment_speed_skill_bonus": equipment_speed_skill_bonus(state),
+        "equipment_luck_bonus": equipment_luck_bonus(state),
+    })
+
+
+def _eq_slot(view, key):
+    return next(sl for sl in view["slots"] if sl["key"] == key)
+
+
+def test_v2_equipment_screen_renders_slots_and_tabs():
+    _setup_state(_state_for_equipment())
+    with TestClient(app) as client:
+        response = client.get("/v2/equipment")
+    assert response.status_code == 200
+    body = response.text
+    assert '<h1 class="screen-title">Экипировка</h1>' in body
+    assert '"X-2Walks-UI": "v2:equipment"' in body.split("<body", 1)[1].split(">", 1)[0]
+    assert 'Надето <b>2</b> из <b>8</b>' in body
+    for label in ("Голова", "Шея", "Торс", "Палец 1", "Палец 2", "Ноги", "Ступни", "Спина"):
+        assert f'<span class="eq-slot-label">{label}</span>' in body
+    assert re.findall(r'data-eq-tab="(\w+)"', body) == ['slots', 'optimize', 'presets']
+    assert re.findall(r'data-eq-pane="(\w+)"', body) == ['slots', 'optimize', 'presets']
+    assert 'data-eq-force' not in body
+    assert 'class="tab is-active" href="/v2" aria-current="page"' in body
+    assert 'class="tiles"' not in body and 'id="stats"' not in body
+
+
+def test_v2_home_tile_leads_to_equipment_screen():
+    _setup_state(_state_for_equipment())
+    with TestClient(app) as client:
+        body = client.get("/v2").text
+    assert 'class="tile tile-equipment" href="/v2/equipment"' in body
+
+
+def test_v2_equipment_legs_slot_is_planned_and_grey():
+    """Слот «Ноги» заложен на будущее (решение владельца): серый, не раскрывается."""
+    state = _state_for_equipment()
+    view = _eq_view(state)
+    assert [sl["key"] for sl in view["slots"] if sl["planned"]] == ["legs"]
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_EQ).text
+    legs = body.split('<span class="eq-slot-label">Ноги</span>', 1)
+    assert 'eq-planned' in legs[0].rsplit('<div class="card item', 1)[1]
+    assert 'пока не добавлено' in legs[1][:200]
+    assert body.count('<details class="card item eq-slot') == 7
+
+
+def test_v2_equipment_worn_item_row_and_broken_mark():
+    state = _state_for_equipment()
+    view = _eq_view(state)
+    head = _eq_slot(view, "head")["item"]
+    assert head["name"] == "Шлем" and head["bonus_label"] == "+4 Stamina" and head["quality"] == "83.80"
+    assert head["grade"] == "S" and head["grade_class"] == "grade-s" and not head["broken"]
+    assert _eq_slot(view, "foots")["item"]["broken"]
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_EQ).text
+    assert '<span class="item-bonus">+4 Stamina</span>' in body
+    assert 'качество <b class="q q-high">83.80</b>' in body
+    assert '🔨 сломан' in body and 'Починить можно в Кузнице' in body
+
+
+def test_v2_equipment_candidates_sorted_with_verdicts():
+    view = _eq_view(_state_for_equipment())
+    head = _eq_slot(view, "head")
+    # Сначала та же характеристика (лучший сверху), потом остальные.
+    assert [(c["index"], c["verdict"]) for c in head["candidates"]] == [(1, "up"), (0, "down"), (2, "")]
+    assert head["better"]
+    finger = _eq_slot(view, "finger_01")
+    assert [c["index"] for c in finger["candidates"]] == [3] and finger["better"]     # пусто, но есть что надеть
+    assert not _eq_slot(view, "foots")["better"] and _eq_slot(view, "foots")["candidates"] == []
+
+
+def test_v2_equipment_candidate_forms_and_no_confirm():
+    _setup_state(_state_for_equipment())
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_EQ).text
+    head = body.split('<span class="eq-slot-label">Голова</span>', 1)[1].split('</details>', 1)[0]
+    assert head.count('hx-post="/web/equipment/wear"') == 3
+    assert head.count('name="slot_attr" value="head"') == 4          # три замены + «Снять»
+    for index in (0, 1, 2):
+        assert f'name="inventory_index" value="{index}"' in head
+    assert '▲ лучше' in head and '▼ хуже' in head and '>Заменить<' in head
+    assert 'hx-post="/web/equipment/unwear"' in head and '>Снять<' in head
+    finger = body.split('<span class="eq-slot-label">Палец 1</span>', 1)[1].split('</details>', 1)[0]
+    assert '>Надеть<' in finger and 'unwear' not in finger
+    assert 'class="gym-ready eq-better"' in body
+    # Подтверждений на «Снять» / «Заменить» нет (всё обратимо); на вкладке слотов — ни одного.
+    assert 'hx-confirm' not in body.split('data-eq-pane="optimize"', 1)[0]
+
+
+def test_v2_equipment_unwear_blocked_when_inventory_full():
+    state = _state_for_equipment()
+    state.inventory += [_inv_item() for _ in range(6)]               # 10 из 10
+    view = _eq_view(state)
+    head = _eq_slot(view, "head")
+    assert view["inventory_full"] and not head["can_unequip"] and 'полон' in head["block_reason"]
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_EQ).text
+    assert 'hx-post="/web/equipment/unwear"' not in body
+    assert '<button type="button" class="btn btn-ghost btn-wide" disabled>Снять</button>' in body
+    assert '<a href="/v2/inventory">Освободить место</a>' in body
+    assert 'hx-post="/web/equipment/wear"' in body                   # замена работает и при полном
+
+
+def test_v2_equipment_backpack_downgrade_asks_confirmation():
+    """Рюкзак похуже: предметов станет больше вместимости — только предупреждаем
+    (решение владельца), сама механика не меняется."""
+    state = _state_for_inventory([_inv_item('backpack', 'c-grade', 'backpack_capacity', 2)]
+                                 + [_inv_item() for _ in range(14)])  # 15 предметов
+    state.equipment.back = _inv_item('backpack', 's+grade', 'backpack_capacity', 10)   # вместимость 20
+    back = _eq_slot(_eq_view(state), "back")
+    warn = back["candidates"][0]["warn"]
+    assert warn.startswith("Инвентарь вместит 12, а предметов будет 15.")
+    assert back["unwear_warn"].startswith("Инвентарь вместит 10, а предметов будет 16.")
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_EQ).text
+    spine = body.split('<span class="eq-slot-label">Спина</span>', 1)[1].split('</details>', 1)[0]
+    assert spine.count('hx-confirm="Инвентарь вместит') == 2
+    # Рюкзак получше или тот же запас — без вопроса.
+    state.inventory = [_inv_item('backpack', 'a-grade', 'backpack_capacity', 6)] + [_inv_item() for _ in range(5)]
+    back = _eq_slot(_eq_view(state), "back")
+    assert back["candidates"][0]["warn"] == "" and back["unwear_warn"] == ""
+
+
+def test_v2_equipment_bonus_summary():
+    state = _state_for_equipment()
+    state.equipment.back = _inv_item('backpack', 'a-grade', 'backpack_capacity', 6)
+    bonuses = {b["label"]: b["value"] for b in _eq_view(state)["bonuses"]}
+    # Сломанная обувь (+1 Energy Max) в сумму не входит.
+    assert bonuses == {"Stamina": 4, "Energy Max": 0, "Speed": 0, "Luck": 0, "Инвентарь": 6}
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_EQ).text
+    assert 'Stamina <b>+4</b>' in body and 'Инвентарь <b>+6 сл.</b>' in body
+    assert 'class="eq-bonus eq-bonus-zero"' in body
+
+
+def test_v2_equipment_wear_and_unwear_stay_on_screen():
+    state = _state_for_equipment()
+    better = state.inventory[1]
+    old = state.equipment.head
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/equipment/wear", data={"inventory_index": 1, "slot_attr": "head"},
+                           headers=_V2_EQ).text
+        assert state.equipment.head is better and any(it is old for it in state.inventory)
+        assert 'data-eq-tabs' in body and 'class="tiles"' not in body and 'id="equipment"' not in body
+        assert '<span class="item-bonus">+5 Stamina</span>' in body
+        body = client.post("/web/equipment/unwear", data={"slot_attr": "head"}, headers=_V2_EQ).text
+    assert state.equipment.head is None and 'data-eq-tabs' in body and 'note-error' not in body
+
+
+def test_v2_equipment_optimize_preview_and_apply():
+    state = _state_for_equipment()
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/loadout/preview", data={"characteristic": "stamina"}, headers=_V2_EQ).text
+        assert 'data-eq-force="optimize"' in body and 'id="eq-preview"' in body
+        preview = body.split('id="eq-preview"', 1)[1].split('</section>', 1)[0]
+        assert 'Подбор под' in preview and '<span class="eq-change-slot">Голова</span>' in preview
+        assert '+4 Stamina' in preview and '+5 Stamina' in preview
+        assert 'eq-total eq-total-main' in preview and 'Stamina</span>' in preview
+        assert '<b>+4</b> → <b>+5</b>' in preview and '(+1)' in preview
+        assert 'hx-post="/web/loadout/optimize"' in preview and 'name="characteristic" value="stamina"' in preview
+        assert 'hx-get="/status"' in preview and '>Отмена<' in preview
+        assert state.equipment.head['bonus'] == [4]                 # предпросмотр ничего не меняет
+        body = client.post("/web/loadout/optimize", data={"characteristic": "stamina"}, headers=_V2_EQ).text
+    assert state.equipment.head['bonus'] == [5]
+    assert 'id="eq-preview"' not in body and 'data-eq-force' not in body
+
+
+def test_v2_equipment_optimize_preview_when_nothing_to_change():
+    state = _state_for_equipment()
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/loadout/preview", data={"characteristic": "speed_skill"}, headers=_V2_EQ).text
+    preview = body.split('id="eq-preview"', 1)[1].split('</section>', 1)[0]
+    assert 'менять нечего' in preview and 'hx-post="/web/loadout/optimize"' not in preview and '>Закрыть<' in preview
+
+
+def test_v2_equipment_optimize_buttons_show_current_bonus():
+    _setup_state(_state_for_equipment())
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_EQ).text
+    pane = body.split('data-eq-pane="optimize"', 1)[1].split('data-eq-pane="presets"', 1)[0]
+    assert pane.count('hx-post="/web/loadout/preview"') == 4
+    for key in ("stamina", "energy_max", "speed_skill", "luck"):
+        assert f'name="characteristic" value="{key}"' in pane
+    # Stamina: надето +4, в инвентаре есть +5 — можно улучшить; Luck: +0 → +6
+    # (шлем +4 и кольцо +2); Energy Max и Speed: предметов нет.
+    assert re.search(r'\+4 <span aria-hidden="true">→</span>.*?<b>\+5</b>', pane, re.S)
+    assert re.search(r'\+0 <span aria-hidden="true">→</span>.*?<b>\+6</b>', pane, re.S)
+    assert pane.count('нет предметов') == 2 and pane.count('eq-opt-idle') == 2
+    assert 'Рюкзак подбор не трогает' in pane
+
+
+def test_v2_equipment_presets_save_preview_load_delete():
+    state = _state_for_equipment()
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_EQ).text
+        assert 'Наборов пока нет' in body and '>Наборы<' in body
+        body = client.post("/web/preset/save", data={"name": "Ходьба"}, headers=_V2_EQ).text
+        assert 'Ходьба' in state.equipment_presets
+        assert '<b class="eq-preset-name">Ходьба</b>' in body and '>Наборы 1<' in body
+        assert 'предметов: 2' in body and '🏃</span> +4' in body
+        assert 'hx-confirm="Удалить набор «Ходьба»? Предметы останутся."' in body
+        assert body.count('hx-confirm=') == 1                       # подтверждение — только у удаления
+        # Меняем экипировку и смотрим, что набор вернёт.
+        client.post("/web/equipment/wear", data={"inventory_index": 1, "slot_attr": "head"}, headers=_V2_EQ)
+        body = client.post("/web/preset/preview_load", data={"name": "Ходьба"}, headers=_V2_EQ).text
+        assert 'data-eq-force="presets"' in body
+        preview = body.split('id="eq-preview"', 1)[1].split('</section>', 1)[0]
+        assert 'Набор' in preview and 'Голова' in preview and 'hx-post="/web/preset/load"' in preview
+        assert 'name="name" value="Ходьба"' in preview
+        # Итог по характеристике, которая меняется (шлем +5 → +4 Stamina).
+        assert '<b>+5</b> → <b>+4</b>' in preview and 'cmp-down' in preview and 'eq-total-main' not in preview
+        body = client.post("/web/preset/load", data={"name": "Ходьба"}, headers=_V2_EQ).text
+        assert state.equipment.head['bonus'] == [4] and 'id="eq-preview"' not in body
+        body = client.post("/web/preset/delete", data={"name": "Ходьба"}, headers=_V2_EQ).text
+    assert state.equipment_presets == {} and 'Наборов пока нет' in body
+
+
+def test_v2_equipment_error_is_visible_on_screen():
+    _setup_state(_state_for_equipment())
+    with TestClient(app) as client:
+        body = client.post("/web/equipment/wear", data={"inventory_index": 99, "slot_attr": "head"},
+                           headers=_V2_EQ).text
+    assert 'class="note note-error"' in body and 'data-eq-tabs' in body
+
+
+def test_v2_equipment_preset_preview_warns_about_lost_item():
+    state = _state_for_equipment()
+    _setup_state(state)
+    with TestClient(app) as client:
+        client.post("/web/preset/save", data={"name": "Старый"}, headers=_V2_EQ)
+        # Шлем из набора «уходит»: надеваем другой, а прежний убираем из инвентаря.
+        client.post("/web/equipment/wear", data={"inventory_index": 1, "slot_attr": "head"}, headers=_V2_EQ)
+        state.inventory = [it for it in state.inventory
+                           if not (it['item_type'] == ['helmet'] and it['bonus'] == [4] and it['characteristic'] == ['stamina'])]
+        body = client.post("/web/preset/preview_load", data={"name": "Старый"}, headers=_V2_EQ).text
+    preview = body.split('id="eq-preview"', 1)[1].split('</section>', 1)[0]
+    assert 'Голова: предмета из набора больше нет — слот останется как есть.' in preview
+    assert 'preset' not in preview and 'eq-changes' not in preview
+    assert 'Менять нечего.' in preview and 'уже надет' not in preview
+    assert 'hx-post="/web/preset/load"' not in preview and '>Закрыть<' in preview
+
+
+def test_v2_equipment_optimize_swap_works_at_full_inventory():
+    """Подбор при полном инвентаре: обмен «снял — надел» число предметов не
+    меняет — предпросмотр не блокируется и «Применить» проходит."""
+    state = _state_for_equipment()
+    state.inventory += [_inv_item() for _ in range(6)]               # 10 из 10
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/loadout/preview", data={"characteristic": "stamina"}, headers=_V2_EQ).text
+        preview = body.split('id="eq-preview"', 1)[1].split('</section>', 1)[0]
+        assert 'Не хватит места' not in preview and 'hx-post="/web/loadout/optimize"' in preview
+        body = client.post("/web/loadout/optimize", data={"characteristic": "stamina"}, headers=_V2_EQ).text
+    assert 'note-error' not in body and state.equipment.head['bonus'] == [5]
+    assert len(state.inventory) == 10
+
+
+def test_v2_equipment_preview_blocked_when_result_does_not_fit():
+    """Набор с пустым слотом снимает предмет и ничего не надевает взамен — при
+    полном инвентаре итог не помещается: вместо «Применить» — объяснение."""
+    state = _state_for_equipment()
+    state.equipment.foots = None
+    _setup_state(state)
+    with TestClient(app) as client:
+        client.post("/web/preset/save", data={"name": "Без обуви"}, headers=_V2_EQ)
+        state.equipment.foots = _inv_item('shoes', 'c-grade', 'energy_max', 1)
+        state.inventory += [_inv_item() for _ in range(6)]           # 10 из 10
+        body = client.post("/web/preset/preview_load", data={"name": "Без обуви"}, headers=_V2_EQ).text
+        preview = body.split('id="eq-preview"', 1)[1].split('</section>', 1)[0]
+        assert 'Не хватит места: после переодевания в инвентаре окажется 11 предметов, а помещается 10.' in preview
+        assert '<a href="/v2/inventory">Освободить место</a>' in preview
+        assert 'hx-post="/web/preset/load"' not in preview and '>Закрыть<' in preview
+        assert 'eq-changes' in preview                                # что поменялось бы — видно
+        # Сервер и правда отказал бы — и отказ виден на этом экране.
+        body = client.post("/web/preset/load", data={"name": "Без обуви"}, headers=_V2_EQ).text
+    assert 'class="note note-error"' in body and 'data-eq-tabs' in body
+    assert state.equipment.foots is not None
+
+
+def test_v2_equipment_preset_save_error_is_visible():
+    _setup_state(_state_for_equipment())
+    with TestClient(app) as client:
+        body = client.post("/web/preset/save", data={"name": "   "}, headers=_V2_EQ).text
+    assert 'class="note note-error"' in body and 'data-eq-tabs' in body
+
+
+def test_v2_equipment_backpack_into_empty_slot_never_warns():
+    """Надеть рюкзак в пустой слот: предметов на один меньше, вместимость больше."""
+    state = _state_for_inventory([_inv_item('backpack', 'c-grade', 'backpack_capacity', 2)]
+                                 + [_inv_item() for _ in range(9)])   # 10 из 10
+    back = _eq_slot(_eq_view(state), "back")
+    assert back["item"] is None and back["candidates"][0]["warn"] == "" and back["unwear_warn"] == ""
+    # Сломанный рюкзак слотов не даёт, но и хуже не делает: 9 предметов при вместимости 10.
+    state.inventory[0] = _inv_item('backpack', 's-grade', 'backpack_capacity', 8, quality=0)
+    assert _eq_slot(_eq_view(state), "back")["candidates"][0]["warn"] == ""
+
+
+def test_v2_equipment_verdict_same_and_broken_worn():
+    state = _state_for_inventory([_inv_item('helmet', 's-grade', 'stamina', 4),
+                                  _inv_item('helmet', 'c-grade', 'stamina', 1)])
+    state.equipment.head = _inv_item('helmet', 's-grade', 'stamina', 4)
+    head = _eq_slot(_eq_view(state), "head")
+    assert [(c["index"], c["verdict"]) for c in head["candidates"]] == [(0, "same"), (1, "down")]
+    assert not head["better"]
+    state.equipment.head = _inv_item('helmet', 's-grade', 'stamina', 4, quality=0)   # сломан → 0
+    head = _eq_slot(_eq_view(state), "head")
+    assert [c["verdict"] for c in head["candidates"]] == ["up", "up"] and head["better"]
+
+
+def test_v2_equipment_numbers_use_effective_bonus_everywhere():
+    """Сломанный предмет = 0 и в сводке, и на кнопках подбора, и в предпросмотре."""
+    state = _state_for_inventory([_inv_item('helmet', 's+grade', 'stamina', 5, quality=0)])   # сломан
+    state.equipment.head = _inv_item('helmet', 'a-grade', 'stamina', 3)
+    state.equipment.foots = _inv_item('shoes', 'c-grade', 'stamina', 1, quality=0)             # сломан
+    view = _eq_view(state)
+    assert {b["label"]: b["value"] for b in view["bonuses"]}["Stamina"] == 3
+    assert next(c for c in view["characteristics"] if c["key"] == "stamina")["current_bonus"] == 3
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/loadout/preview", data={"characteristic": "stamina"}, headers=_V2_EQ).text
+    preview = body.split('id="eq-preview"', 1)[1].split('</section>', 1)[0]
+    # С 0.2.7u подбор считает сломанный предмет за ноль и не выбирает его:
+    # надетый целый A остаётся, менять нечего.
+    assert 'Сейчас уже надето лучшее' in preview and 'hx-post="/web/loadout/optimize"' not in preview
+    stamina = next(c for c in _eq_view(state)["characteristics"] if c["key"] == "stamina")
+    assert stamina["max_bonus"] == 3 and stamina["status"] == "max"
+    assert '✓ максимум' in body
+
+
+def test_v2_equipment_backpack_upgrade_never_warns_even_when_overfull():
+    state = _state_for_inventory([_inv_item('backpack', 'a-grade', 'backpack_capacity', 6)]
+                                 + [_inv_item() for _ in range(19)])  # 20 предметов при вместимости 12
+    state.equipment.back = _inv_item('backpack', 'c-grade', 'backpack_capacity', 2)
+    assert _eq_slot(_eq_view(state), "back")["candidates"][0]["warn"] == ""
+
+
+def test_v2_equipment_dot_ignores_broken_candidate_for_empty_slot():
+    state = _state_for_inventory([_inv_item('necklace', 's-grade', 'luck', 4, quality=0)])
+    neck = _eq_slot(_eq_view(state), "neck")
+    assert neck["candidates"] and not neck["better"]
+
+
+def test_v2_equipment_item_in_planned_slot_is_shown_and_removable():
+    state = _state_for_inventory([])
+    state.equipment.legs = _inv_item('pants', 'c-grade', 'stamina', 1)
+    legs = _eq_slot(_eq_view(state), "legs")
+    assert not legs["planned"] and legs["item"]["bonus_label"] == "+1 Stamina" and legs["can_unequip"]
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_EQ).text
+    assert 'eq-planned' not in body and 'name="slot_attr" value="legs"' in body
+
+
+def test_v2_equipment_candidate_without_quality_sorts_last():
+    legacy = _inv_item('helmet', 's-grade', 'stamina', 4)
+    del legacy['quality']
+    state = _state_for_inventory([legacy, _inv_item('helmet', 's-grade', 'stamina', 4, quality=95.0)])
+    assert [c["index"] for c in _eq_slot(_eq_view(state), "head")["candidates"]] == [1, 0]
+
+
+def test_v2_grade_badges_all_have_shadow():
+    """Тень («подставка») — у плашки любого грейда, не только S+: задаёт базовый
+    .grade, цвет — переменная у каждого грейда."""
+    css = (Path(__file__).resolve().parent.parent / "web" / "static" / "v2" / "app.css").read_text(encoding="utf-8")
+    base = css.split('.grade {', 1)[1].split('}', 1)[0]
+    assert 'box-shadow: 0 2px 0 var(--grade-edge)' in base and '--grade-edge:' in base
+    for name in ('grade-b', 'grade-a', 'grade-s', 'grade-sp'):
+        rule = css.split(f'.{name} {{', 1)[1].split('}', 1)[0]
+        assert '--grade-edge:' in rule and 'box-shadow' not in rule
+
+
+def test_v2_equipment_optimize_button_states():
+    """«+0 → +21» / «✓ максимум» / «нет предметов» — по тому, что можно собрать."""
+    state = _state_for_inventory([_inv_item('helmet', 'a-grade', 'energy_max', 3),
+                                  _inv_item('ring', 's-grade', 'energy_max', 4),
+                                  _inv_item('ring', 'b-grade', 'energy_max', 2)])
+    state.equipment.head = _inv_item('helmet', 's+grade', 'stamina', 5)
+    by_key = {c["key"]: c for c in _eq_view(state)["characteristics"]}
+    assert (by_key["energy_max"]["current_bonus"], by_key["energy_max"]["max_bonus"],
+            by_key["energy_max"]["status"]) == (0, 9, "gain")           # 3 + 4 + 2
+    assert (by_key["stamina"]["current_bonus"], by_key["stamina"]["max_bonus"],
+            by_key["stamina"]["status"]) == (5, 5, "max")
+    assert by_key["luck"]["status"] == "none" and by_key["speed_skill"]["status"] == "none"
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_EQ).text
+    pane = body.split('data-eq-pane="optimize"', 1)[1].split('data-eq-pane="presets"', 1)[0]
+    assert '✓ максимум' in pane and pane.count('нет предметов') == 2
+    assert pane.count(' disabled>') == 3                                 # всё, кроме Energy Max
+    energy = pane.split('value="energy_max"', 1)[1].split('</form>', 1)[0]
+    assert 'disabled' not in energy and '<b>+9</b>' in energy
+
+
+def test_v2_equipment_preview_shows_gains_and_losses():
+    """Подбор под одну характеристику снимает предметы на другую — в итоге видно
+    и прирост, и потери; выбранная характеристика первой."""
+    state = _state_for_inventory([_inv_item('helmet', 'a-grade', 'energy_max', 3),
+                                  _inv_item('ring', 's-grade', 'energy_max', 4)])
+    state.equipment.head = _inv_item('helmet', 's+grade', 'stamina', 5)
+    state.equipment.finger_01 = _inv_item('ring', 's-grade', 'luck', 4)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/loadout/preview", data={"characteristic": "energy_max"}, headers=_V2_EQ).text
+    preview = body.split('id="eq-preview"', 1)[1].split('</section>', 1)[0]
+    rows = re.findall(r'<li class="eq-total([^"]*)">.*?</span> (\w[\w ]*)</span>.*?<b>\+(\d+)</b> → <b>\+(\d+)</b>\s*<span class="(cmp-\w+)">\(([-+]\d+)\)',
+                      preview, re.S)
+    assert rows == [(' eq-total-main', 'Energy Max', '0', '7', 'cmp-up', '+7'),
+                    ('', 'Stamina', '5', '0', 'cmp-down', '-5'),
+                    ('', 'Luck', '4', '0', 'cmp-down', '-4')]

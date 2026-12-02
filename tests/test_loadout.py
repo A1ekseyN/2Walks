@@ -313,31 +313,60 @@ def test_apply_loadout_no_changes_returns_false():
     assert any('уже оптимальна' in w for w in warnings)
 
 
-def test_apply_loadout_capacity_check_blocks_overflow():
-    """Если unwear фаза переполнит инвентарь — reject без мутаций."""
+def test_apply_loadout_swap_at_full_inventory_succeeds():
+    """Обмен «снял — надел» инвентарь не увеличивает: проходит и при полном
+    (до 0.2.7u отклонялся из-за проверки промежуточного момента)."""
     s = GameState.default_new_game()
-    # equipment.head с item — будет unwear'нут
     equipped = _make_item(item_name='eq', item_type='helmet',
                            characteristic='stamina', bonus=3)
     s.equipment.head = equipped
-    # inventory переполнен до cap (10 базовых, без backpack_skill).
-    s.inventory = [_make_item(item_name=f'i{i}', characteristic='luck', bonus=1)
-                   for i in range(10)]
-    # Target пытается надеть НОВЫЙ helmet из inventory.
     better = _make_item(item_name='better', item_type='helmet',
                         characteristic='stamina', bonus=10)
-    s.inventory.append(better)  # теперь 11, уже выше cap=10 — невалидный setup
-    # Reset to valid setup: 9 inv + 1 better → 10 (at cap).
-    s.inventory = s.inventory[:9] + [better]
-    target = find_optimal_loadout(s, 'stamina')  # выберет better
+    s.inventory = [_make_item(item_name=f'i{i}', characteristic='luck', bonus=1)
+                   for i in range(9)] + [better]          # 10 из 10
+    target = find_optimal_loadout(s, 'stamina')
 
-    # Apply: unwear equipped → inventory = 11 > cap=10 → reject.
+    success, warnings = apply_loadout(s, target)
+    assert success is True and warnings == []
+    assert s.equipment.head is better
+    assert equipped in s.inventory and better not in s.inventory
+    assert len(s.inventory) == 10
+
+
+def test_apply_loadout_capacity_check_blocks_overflow():
+    """Отказ — только когда не поместится ИТОГ: предмет снимается, а взамен
+    ничего не надевается (набор с пустым слотом), инвентарь полон."""
+    s = GameState.default_new_game()
+    equipped = _make_item(item_name='eq', item_type='helmet',
+                           characteristic='stamina', bonus=3)
+    s.equipment.head = equipped
+    s.inventory = [_make_item(item_name=f'i{i}', characteristic='luck', bonus=1)
+                   for i in range(10)]                    # 10 из 10
+    target = {slot: getattr(s.equipment, slot) for slot in
+              ('head', 'neck', 'torso', 'finger_01', 'finger_02', 'legs', 'foots')}
+    target['head'] = None                                  # снять шлем, ничего не надеть
+
     success, warnings = apply_loadout(s, target)
     assert success is False
-    assert any('переполнится' in w for w in warnings)
-    # State не изменён.
-    assert s.equipment.head is equipped
-    assert better in s.inventory
+    assert any('переполнится (11/10)' in w for w in warnings)
+    assert s.equipment.head is equipped and len(s.inventory) == 10
+
+
+def test_loadout_final_inventory_size_counts_swaps_and_lost_items():
+    from loadout import loadout_final_inventory_size
+    s = GameState.default_new_game()
+    old = _make_item(item_name='old', item_type='helmet', characteristic='stamina', bonus=3)
+    new = _make_item(item_name='new', item_type='helmet', characteristic='stamina', bonus=10)
+    lost = _make_item(item_name='lost', item_type='helmet', characteristic='stamina', bonus=9)
+    s.equipment.head = old
+    s.inventory = [new]
+    assert loadout_final_inventory_size(s, [('head', old, new)]) == 1    # обмен
+    assert loadout_final_inventory_size(s, [('head', old, None)]) == 2   # только снять
+    assert loadout_final_inventory_size(s, [('neck', None, new)]) == 0   # только надеть
+    assert loadout_final_inventory_size(s, [('head', old, lost)]) == 2   # надеваемого нет — не вычитаем
+    # Кольцо переезжает с пальца на палец: в инвентарь не попадает.
+    ring = _make_item(item_name='r', item_type='ring', characteristic='luck', bonus=2)
+    assert loadout_final_inventory_size(s, [('finger_02', ring, None), ('finger_01', None, ring)]) == 1
 
 
 def test_apply_loadout_ring_relocation():
@@ -846,13 +875,13 @@ def test_preset_round_trip_through_state_dict():
     assert s2.equipment_presets['training']['head']['bonus'] == [5]
 
 
-def test_optimize_menu_apply_failure_capacity_shows_warning(monkeypatch, capsys):
-    """Capacity overflow при apply — warning, mutation не происходит."""
+def test_optimize_menu_swap_at_full_inventory_applies(monkeypatch, capsys):
+    """Обмен при полном инвентаре (раньше — отказ «переполнится»)."""
     equipped = _make_item(item_name='eq', item_type='helmet',
                            characteristic='stamina', bonus=3)
     better = _make_item(item_name='better', item_type='helmet',
                         characteristic='stamina', bonus=10)
-    # Inventory at cap (10) — apply переполнит до 11 на unwear фазе.
+    # Inventory at cap (10): обмен шлема на шлем — инвентарь остаётся 10.
     other_items = [_make_item(item_name=f'i{i}', characteristic='luck', bonus=1)
                    for i in range(9)]
     s = _state_with_items(
@@ -866,6 +895,29 @@ def test_optimize_menu_apply_failure_capacity_shows_warning(monkeypatch, capsys)
     Equipment.optimize_loadout_menu(None, s)
 
     out = capsys.readouterr().out
-    assert 'Не удалось применить' in out
-    assert 'переполнится' in out
-    assert s.equipment.head is equipped  # state не изменён
+    # С 0.2.7u обмен при полном инвентаре проходит: итог тот же, что был.
+    assert 'Не удалось применить' not in out and 'переполнится' not in out
+    assert s.equipment.head is better and equipped in s.inventory
+    assert len(s.inventory) == 10
+
+
+def test_optimizer_ignores_broken_items():
+    """0.2.7u: сломанный предмет (quality 0) даёт 0 — подбор не выбирает его
+    вместо целого, `total_bonus` его не считает."""
+    from loadout import total_bonus
+    s = GameState.default_new_game()
+    worn = _make_item(item_name='ok', item_type='helmet', characteristic='stamina', bonus=3)
+    broken = _make_item(item_name='broken', item_type='helmet', characteristic='stamina', bonus=10)
+    broken['quality'] = [0]
+    s.equipment.head = worn
+    s.inventory = [broken]
+    target = find_optimal_loadout(s, 'stamina')
+    assert target['head'] is worn                      # целый +3 лучше сломанного +10
+    assert total_bonus(s, 'stamina') == 3
+    # Надет сломанный, в инвентаре целый похуже — подбор меняет на целый.
+    s.equipment.head, s.inventory = broken, [worn]
+    assert total_bonus(s, 'stamina') == 0
+    assert find_optimal_loadout(s, 'stamina')['head'] is worn
+    # Только сломанные — слот остаётся как есть (keep-current).
+    s.inventory = []
+    assert find_optimal_loadout(s, 'stamina')['head'] is broken

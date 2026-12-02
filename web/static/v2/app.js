@@ -358,4 +358,33 @@
     });
     document.addEventListener("DOMContentLoaded", applyInventory);
     document.body.addEventListener("htmx:afterSwap", applyInventory);
+
+    /* Экран «Экипировка»: три вкладки (data-eq-tab → data-eq-pane). Выбор держим
+       до ухода со страницы — после действия экран перерисовывается, и игрок
+       должен остаться на той же вкладке. Сервер может назвать вкладку сам
+       (data-eq-force): предпросмотр подбора или набора живёт на своей вкладке.
+       Без JS видны все три блока подряд. */
+    var eqTab = "slots";
+    function renderEqTabs() {
+        var bar = document.querySelector("[data-eq-tabs]");
+        if (!bar) return;
+        var forced = bar.getAttribute("data-eq-force");
+        if (forced) { eqTab = forced; bar.removeAttribute("data-eq-force"); }
+        bar.querySelectorAll("[data-eq-tab]").forEach(function (btn) {
+            var on = btn.getAttribute("data-eq-tab") === eqTab;
+            btn.classList.toggle("is-on", on);
+            btn.setAttribute("aria-selected", on ? "true" : "false");
+        });
+        document.querySelectorAll("[data-eq-pane]").forEach(function (pane) {
+            pane.hidden = pane.getAttribute("data-eq-pane") !== eqTab;
+        });
+    }
+    document.body.addEventListener("click", function (e) {
+        var btn = e.target.closest && e.target.closest("[data-eq-tab]");
+        if (!btn) return;
+        eqTab = btn.getAttribute("data-eq-tab");
+        renderEqTabs();
+    });
+    document.addEventListener("DOMContentLoaded", renderEqTabs);
+    document.body.addEventListener("htmx:afterSwap", renderEqTabs);
 })();

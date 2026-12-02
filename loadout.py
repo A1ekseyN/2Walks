@@ -21,7 +21,7 @@ Slot 'legs' существует в Equipment dataclass, но ни один item
 from typing import Optional
 
 from bonus import backpack_capacity
-from equipment import _SLOT_ATTR, _equip_from_inventory, _unequip
+from equipment import _SLOT_ATTR, _equip_from_inventory
 from state import GameState
 
 
@@ -61,7 +61,15 @@ def _bonus_for(item: dict, characteristic: str) -> int:
     Future-proof для multi-characteristic items: индексирует bonus[] по
     позиции characteristic[] (если match найден). Возвращает 0 если
     item не имеет этой characteristic.
+
+    Сломанный предмет (quality 0, механика 4.61) = 0, как во всех
+    `equipment_bonus`-функциях (с 0.2.7u): иначе подбор выбирал сломанный S+
+    вместо целого A — по номиналу «лучше», а реальный бонус падал до нуля — и
+    `total_bonus` расходился с тем, что действует в игре.
     """
+    from equipment_bonus import _is_broken
+    if _is_broken(item):
+        return 0
     chars = item.get('characteristic') or []
     bonuses = item.get('bonus') or []
     try:
@@ -301,15 +309,46 @@ def resolve_preset_to_loadout(
     return target, warnings
 
 
+def loadout_final_inventory_size(
+    state: GameState,
+    diff: list[tuple[str, Optional[dict], Optional[dict]]],
+) -> int:
+    """Сколько предметов окажется в инвентаре ПОСЛЕ переодевания по `diff`
+    (результат `preview_loadout_diff`).
+
+    Снятые предметы приходят в инвентарь, надеваемые — уходят из него. Обмен
+    «снял один — надел другой» инвентарь не увеличивает. Надеваемый предмет
+    считается, только если он достижим: лежит в инвентаре или сейчас надет в
+    одном из меняющихся слотов (кольцо переезжает с пальца на палец). Потерянный
+    предмет (продан) из инвентаря не уйдёт — его не вычитаем.
+
+    Единый расчёт для `apply_loadout` и предпросмотра в web (`/v2/equipment`).
+    """
+    reachable = {id(item) for item in state.inventory}
+    reachable.update(id(old) for _, old, _ in diff if old is not None)
+    size = len(state.inventory)
+    for _, old_item, new_item in diff:
+        if old_item is not None:
+            size += 1
+        if new_item is not None and id(new_item) in reachable:
+            size -= 1
+    return size
+
+
 def apply_loadout(
     state: GameState,
     target: dict[str, Optional[dict]],
 ) -> tuple[bool, list[str]]:
     """Атомарно применить target loadout. Two-phase: unwear changed → wear target.
 
-    Capacity check ПЕРЕД началом: на промежуточной фазе все unwear'нутые
-    items временно в инвентаре. Если peak_size > backpack_capacity → reject
-    без мутаций (returns False + warning).
+    Capacity check ПЕРЕД началом — по ИТОГУ (с 0.2.7u): сколько предметов
+    будет в инвентаре после переодевания (`loadout_final_inventory_size`).
+    Раньше проверялся промежуточный момент (все снятые уже в инвентаре, новые
+    ещё не надеты) — из-за этого при почти полном инвентаре отклонялся обычный
+    обмен, после которого предметов столько же, сколько было. На промежуточной
+    фазе инвентарь может временно превысить вместимость — это внутри одной
+    функции, наружу не видно. Если итог > backpack_capacity → reject без
+    мутаций (returns False + warning).
 
     Lost item handling (4.63 design Q3 — skip + warning): если target_item
     указан, но к моменту wear не найден в state.inventory (продали /
@@ -327,15 +366,14 @@ def apply_loadout(
     if not diff:
         return False, ['Текущая экипировка уже оптимальна — изменения не нужны.']
 
-    # Capacity check: peak inventory size = current + (items_to_unequip).
-    # items_to_unequip = changes где есть currently_equipped item.
-    items_to_unequip = sum(1 for _, old, _ in diff if old is not None)
-    peak_inventory_size = len(state.inventory) + items_to_unequip
+    # Capacity check по итогу: снятые минус надетые. ВАЖНО: вместимость берём
+    # ДО переодевания — рюкзак (слот back) в target не участвует.
+    final_inventory_size = loadout_final_inventory_size(state, diff)
     cap = backpack_capacity(state)
-    if peak_inventory_size > cap:
+    if final_inventory_size > cap:
         return False, [
-            f'Невозможно применить: при переодевании инвентарь временно '
-            f'переполнится ({peak_inventory_size}/{cap}). Освободи место.'
+            f'Невозможно применить: после переодевания инвентарь '
+            f'переполнится ({final_inventory_size}/{cap}). Освободи место.'
         ]
 
     warnings: list[str] = []
@@ -343,9 +381,15 @@ def apply_loadout(
     # Phase 1: unwear все changed слоты (текущие items уйдут в inventory).
     for slot, old_item, _new_item in diff:
         if old_item is not None:
-            _unequip(state, slot)
-            # _unequip может вернуть None если inventory_full на момент вызова,
-            # но мы уже проверили peak_size — этот случай исключён.
+            # Не через `_unequip`: тот отказывает при полном инвентаре, а здесь
+            # временное превышение допустимо (итог проверен выше).
+            setattr(state.equipment, slot, None)
+            state.inventory.append(old_item)
+            from history import log_event
+            log_event('item_unequipped',
+                      slot=slot,
+                      item_type=(old_item.get('item_type') or [None])[0],
+                      grade=(old_item.get('grade') or [None])[0])
 
     # Phase 2: wear target items (находим в inventory по identity).
     for slot, _old_item, new_item in diff:
