@@ -273,4 +273,89 @@
     }
     document.addEventListener("DOMContentLoaded", syncAmounts);
     window.addEventListener("pageshow", syncAmounts);
+
+    /* Экран «Инвентарь»: фильтр по типу и сортировка — без запроса к серверу.
+       Строки [data-inv-item] несут data-inv-idx (место в инвентаре; больше —
+       новее), -type, -type-rank, -grade-rank (0 — S+), -bonus, -quality. Фильтр прячет
+       строки, сортировка переставляет их узлы — индексы в формах не меняются. В браузере запоминается только сортировка.
+       Сервер отдаёт «новые сверху» — без JS экран показывает то же самое. */
+    var INV_SORTS = {
+        "new": function (a, b) { return b.idx - a.idx; },
+        "grade": function (a, b) { return a.grade - b.grade || a.type - b.type || b.bonus - a.bonus || b.idx - a.idx; },
+        "type": function (a, b) { return a.type - b.type || a.grade - b.grade || b.bonus - a.bonus || b.idx - a.idx; },
+        /* Хуже сверху: то, что пора чинить или продавать, видно сразу. */
+        "quality": function (a, b) { return a.quality - b.quality || a.grade - b.grade || b.idx - a.idx; }
+    };
+    /* Фильтр типа и «Дубли» — только на время визита: запомненный фильтр скрыл
+       бы свежую находку (остался «Кольца», нашли шлем). Сортировка запоминается. */
+    var invFilter = "all";
+    var invDupsOnly = false;
+    /* Сортировка живёт в переменной, а в хранилище только дублируется: если
+       браузер хранилище блокирует, чипы всё равно работают (до ухода со страницы). */
+    var invSort = remembered("inv-sort") || "new";
+    function applyInventory() {
+        var list = document.querySelector("[data-inv-list]");
+        /* Списка нет (инвентарь пуст или другой экран) — отбор сбрасываем, чтобы
+           он не применился молча, когда предметы появятся снова. */
+        if (!list) { invFilter = "all"; invDupsOnly = false; return; }
+        var filter = invFilter;
+        var sort = invSort;
+        /* Сравниваем в цикле, а не селектором: ключ типа приходит из данных. */
+        var known = false;
+        document.querySelectorAll("[data-inv-filter]").forEach(function (btn) {
+            if (btn.getAttribute("data-inv-filter") === filter) known = true;
+        });
+        /* Типа больше нет (продали последний) — забываем его совсем: иначе
+           фильтр молча вернулся бы, когда такой предмет появится снова. */
+        if (!known) invFilter = filter = "all";
+        if (!INV_SORTS[sort]) sort = "new";
+        document.querySelectorAll("[data-inv-filter]").forEach(function (btn) {
+            var on = btn.getAttribute("data-inv-filter") === filter;
+            btn.classList.toggle("is-on", on);
+            btn.setAttribute("aria-pressed", on ? "true" : "false");
+        });
+        document.querySelectorAll("[data-inv-sort]").forEach(function (btn) {
+            var on = btn.getAttribute("data-inv-sort") === sort;
+            btn.classList.toggle("is-on", on);
+            btn.setAttribute("aria-pressed", on ? "true" : "false");
+        });
+        /* «Дубли» — только на время визита (не запоминается): иначе в следующий
+           раз список молча открылся бы неполным. */
+        var dupsBtn = document.querySelector("[data-inv-dups]");
+        if (!dupsBtn) invDupsOnly = false;
+        if (dupsBtn) {
+            dupsBtn.classList.toggle("is-on", invDupsOnly);
+            dupsBtn.setAttribute("aria-pressed", invDupsOnly ? "true" : "false");
+        }
+        var rows = [];
+        list.querySelectorAll("[data-inv-item]").forEach(function (el) {
+            var hide = (filter !== "all" && el.getAttribute("data-inv-type") !== filter)
+                || (invDupsOnly && !el.hasAttribute("data-inv-dup"));
+            el.hidden = hide;
+            if (hide) el.open = false;
+            rows.push({
+                el: el,
+                idx: parseInt(el.getAttribute("data-inv-idx"), 10) || 0,
+                type: parseInt(el.getAttribute("data-inv-type-rank"), 10) || 0,
+                grade: parseInt(el.getAttribute("data-inv-grade-rank"), 10) || 0,
+                bonus: parseInt(el.getAttribute("data-inv-bonus"), 10) || 0,
+                quality: parseFloat(el.getAttribute("data-inv-quality")) || 0
+            });
+        });
+        /* Переставляем сами узлы (не CSS order): порядок для клавиатуры и
+           VoiceOver совпадает с видимым. Раскрытая строка остаётся раскрытой. */
+        rows.sort(INV_SORTS[sort]).forEach(function (row) { list.appendChild(row.el); });
+        var none = document.querySelector("[data-inv-none]");
+        if (none) none.hidden = rows.some(function (row) { return !row.el.hidden; });
+    }
+    document.body.addEventListener("click", function (e) {
+        var btn = e.target.closest && e.target.closest("[data-inv-filter], [data-inv-sort], [data-inv-dups]");
+        if (!btn) return;
+        if (btn.hasAttribute("data-inv-dups")) invDupsOnly = !invDupsOnly;
+        else if (btn.hasAttribute("data-inv-filter")) invFilter = btn.getAttribute("data-inv-filter");
+        else { invSort = btn.getAttribute("data-inv-sort"); remember("inv-sort", invSort); }
+        applyInventory();
+    });
+    document.addEventListener("DOMContentLoaded", applyInventory);
+    document.body.addEventListener("htmx:afterSwap", applyInventory);
 })();

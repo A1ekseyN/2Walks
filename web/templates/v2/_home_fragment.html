@@ -112,6 +112,10 @@
                         <span class="stat-val">{{ state.money|v2money }} $</span>
                     </div>
                 </div>
+                {# Серия — только когда она есть (от 1 дня). Сегодняшний день входит
+                   в счёт сразу, как пройдено 10 000 шагов, — блок появляется в тот
+                   же момент. Без серии деньги занимают всю строку. #}
+                {% if streak_view.days >= 1 %}
                 <div class="stat-half">
                     <div class="stat-ico">{{ ui.icon(v2.icons.streak, '🔥') }}</div>
                     <div class="stat-half-body">
@@ -119,6 +123,7 @@
                         <span class="stat-val">{{ streak_view.days }} дн.</span>
                     </div>
                 </div>
+                {% endif %}
             </div>
 
             {% if low_quality_warning.broken or low_quality_warning.low %}

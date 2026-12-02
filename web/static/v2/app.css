@@ -680,7 +680,8 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 .bank-actions { display: flex; gap: 8px; }
 .bank-act { flex: 1 1 0; min-width: 0; padding: 0 10px; }
 .bank-act.is-on { background: var(--blue); color: #fff; box-shadow: 0 3px 0 #1262b8; }
-.bank-act:disabled { background: #e8e1d0; color: #a39c8a; box-shadow: none; opacity: 1; }
+/* .btn.… — чтобы перебить общий .btn:disabled (opacity 0.6), объявленный ниже. */
+.btn.bank-act:disabled { background: #e8e1d0; color: #a39c8a; box-shadow: none; opacity: 1; }
 
 /* Поле суммы + быстрые суммы + кнопка. Общий элемент: data-amount-* в app.js. */
 .amount-form { margin: 0; display: grid; gap: 8px; }
@@ -721,6 +722,103 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 .amount-all { display: none; }
 .amount-form.is-all .amount-all { display: inline-flex; }
 .amount-form.is-all .amount-main { display: none; }
+
+/* ====================== Экран «Инвентарь» ====================== */
+.inv-head { display: grid; gap: 10px; }
+.inv-head > * { margin: 0; }
+.inv-cap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; font-weight: 800; }
+.inv-cap b { font-weight: 900; font-variant-numeric: tabular-nums; }
+.inv-cap > span:first-child { flex: 1 1 auto; }
+.inv-cap .inv-dups { flex: 0 0 auto; min-height: 32px; padding: 0 12px; font-size: 14px; white-space: nowrap; }
+/* Верхняя строка предмета: название, справа цена продажи — в строке бонуса
+   и качества для неё нет места. */
+.item-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
+.item-top .vac-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item-price { flex: 0 0 auto; font-size: clamp(13px, 3.8vw, 15px); font-weight: 900; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.item-dup, .item-craft { padding: 8px 10px; border-radius: 12px; font-size: 14px; font-weight: 700; }
+.item-dup { background: #fdecc0; color: #7a4a00; }
+.item-craft { background: #e5f0ff; color: #12448a; }
+.inv-full { padding: 3px 10px; border-radius: 999px; background: var(--gold); color: var(--navy); font-size: 13px; font-weight: 900; }
+/* Сортировка — одной строкой: четыре чипа делят ширину (подпись «Сортировка»
+   убрана — с ней четыре не помещались; название — в aria-label группы). */
+.inv-sort { display: flex; flex-wrap: nowrap; gap: 4px; }
+.inv-sort .chip-btn { flex: 1 1 auto; min-width: 0; min-height: 36px; padding: 0 clamp(4px, 1.6vw, 10px); font-size: clamp(12.5px, 3.6vw, 14px); white-space: nowrap; }
+/* Чипы типов — всегда одной строкой: делят ширину поровну, шрифт подстраивается
+   под телефон; если типов больше, чем влезает, строка прокручивается вбок. */
+.inv-chips {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+}
+.inv-chips::-webkit-scrollbar { display: none; }
+.inv-chips .chip-btn {
+    flex: 1 0 auto;
+    min-height: 36px;
+    padding: 0 clamp(2px, 1.2vw, 5px);
+    font-size: clamp(12px, 3.5vw, 14px);
+    white-space: nowrap;
+}
+.items { display: grid; gap: 10px; margin-top: 12px; }
+.item { overflow: hidden; }
+.item[hidden] { display: none; }
+.item > summary { display: flex; align-items: center; gap: 12px; padding: 8px 14px 8px 8px; cursor: pointer; list-style: none; }
+.item > summary::-webkit-details-marker { display: none; }
+.item[open] > summary { background: #fffaf0; }
+.item-art { flex-basis: 48px; height: 48px; font-size: 26px; background: linear-gradient(160deg, #cdd6ea, #eef2fb); }
+/* Бонус — колонка фиксированной ширины (по самому длинному, «+5 Energy Max»),
+   чтобы «качество» во всех строках начиналось с одного места. Одной строкой:
+   шрифт подстраивается под узкий телефон. */
+.item-facts { flex-wrap: nowrap; gap: 8px; font-size: clamp(11.5px, 3.3vw, 13px); }
+.item-bonus { flex: 0 0 7.8em; color: var(--ink); font-weight: 900; }
+/* Узкий телефон: «качество 100.00» иначе упирается в плашку грейда. */
+@media (max-width: 360px) {
+    .item > summary { gap: 8px; padding-right: 10px; }
+    .item-facts { gap: 6px; }
+}
+.item-broken > summary { opacity: 0.75; }
+.item-broken-mark { color: var(--danger); font-weight: 900; }
+.item-open { display: grid; gap: 8px; }
+.item-open > * { margin: 0; }
+.item-compare { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: 14px; font-weight: 700; color: var(--muted); }
+.item-compare-slot { color: var(--ink); font-weight: 800; }
+.cmp { font-weight: 900; white-space: nowrap; }
+.cmp-up { color: #1c7a1c; }
+.cmp-down { color: var(--danger); }
+.cmp-same { color: var(--muted); }
+/* «Надеть» (у кольца — два пальца) в ряд, «Продать» — отдельной строкой:
+   три кнопки с ценой в один ряд на телефоне не помещаются. */
+.item-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.item-actions form { flex: 1 1 0; min-width: 0; margin: 0; }
+.item-actions .item-sell { flex: 1 0 100%; }
+.item-actions .btn { padding: 0 8px; white-space: nowrap; }
+.inv-empty-link { margin-top: 10px; }
+
+/* Качество предмета — три зоны, как в Кузнице: от 50 / 20–50 / ниже 20.
+   Оттенки тёмные: чистый жёлтый на светлой карточке не читается. */
+.q { font-weight: 900; font-variant-numeric: tabular-nums; }
+.q-high { color: #1c7a1c; }
+.q-mid { color: #a86400; }
+.q-low { color: var(--danger); }
+
+/* Грейд предмета — цветная плашка (общая для Инвентаря, Экипировки, Кузницы). */
+.grade {
+    flex: 0 0 auto;
+    min-width: 34px;
+    padding: 4px 9px;
+    border-radius: 10px;
+    background: #d9d4c6;
+    color: #4a4638;
+    font-size: 14px;
+    font-weight: 900;
+    text-align: center;
+}
+.grade-b { background: #c9ecc4; color: #1c6b1c; }
+.grade-a { background: #cfe3ff; color: #12448a; }
+.grade-s { background: #e4d3fb; color: #5a2a9c; }
+.grade-sp { background: linear-gradient(160deg, #ffd95a, #f5a800); color: #5b3a00; box-shadow: 0 2px 0 #c98a00; }
 
 /* ====================== Экран «Приключение» ====================== */
 .vac-art-walk { background: linear-gradient(160deg, #6ec6f3, #a7e19a); }

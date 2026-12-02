@@ -1,0 +1,122 @@
+{# Экран «Инвентарь» нового интерфейса (/v2/inventory). Рендерится в
+   #status-bar: при загрузке страницы и как ответ на действие, пришедшее с этого
+   экрана (заголовок X-2Walks-UI: v2:inventory). Данные — `v2.inventory`
+   (_build_v2_inventory_view) поверх того же `inventory_view`, что у секции
+   «Инвентарь» старого интерфейса.
+
+   Действия — те же endpoint'ы: POST /web/equipment/wear, POST /web/inventory/sell.
+   В формах — индекс предмета в state.inventory (`inventory_index` / `index`).
+
+   Фильтр по типу и сортировку применяет app.js по data-атрибутам строк
+   (data-inv-*): сервер всегда отдаёт «новые сверху», порядок на экране
+   меняется перестановкой строк, без запроса и без смены индексов. #}
+{% import "v2/_macros.html" as ui with context %}
+
+{{ ui.screen_header(v2.title) }}
+
+{% include "v2/_notices.html" %}
+
+{% set inv = v2.inventory %}
+
+<section class="card panel inv-head">
+    <div class="inv-cap">
+        <span><span aria-hidden="true">🎒</span> Занято <b>{{ inv.count }}</b> из <b>{{ inv.capacity }}</b></span>
+        {% if inv.full %}<span class="inv-full">полон</span>{% endif %}
+        {# «Дубли» — переключатель: оставляет в списке предметы, у которых есть
+           замена не хуже (кандидаты на продажу). Сочетается с типом и сортировкой. #}
+        {% if inv.duplicates %}
+        <button type="button" class="chip-btn inv-dups" data-inv-dups aria-pressed="false">Дубли {{ inv.duplicates }}</button>
+        {% endif %}
+    </div>
+    <progress class="bar {% if inv.full %}bar-yellow{% else %}bar-blue{% endif %}" value="{{ '%.2f' % inv.used_pct }}" max="100" aria-label="Заполнение инвентаря"></progress>
+    {% if inv.rows %}
+    {% if inv.filters|length > 1 %}
+    <div class="inv-chips" role="group" aria-label="Тип предметов">
+        <button type="button" class="chip-btn is-on" data-inv-filter="all" aria-pressed="true" aria-label="Все: {{ inv.count }}">Все</button>
+        {% for f in inv.filters %}
+        <button type="button" class="chip-btn" data-inv-filter="{{ f.key }}" aria-pressed="false"
+                aria-label="{{ f.label }}: {{ f.count }}"><span aria-hidden="true">{{ f.emoji }}</span>{% if f.text %} {{ f.text }}{% endif %} {{ f.count }}</button>
+        {% endfor %}
+    </div>
+    {% endif %}
+    {% if inv.count > 1 %}
+    <div class="inv-sort" role="group" aria-label="Сортировка">
+        {% for srt in inv.sorts %}
+        <button type="button" class="chip-btn{% if loop.first %} is-on{% endif %}" data-inv-sort="{{ srt.key }}"
+                aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ srt.label }}</button>
+        {% endfor %}
+    </div>
+    {% endif %}
+    {% endif %}
+</section>
+
+{% if inv.rows %}
+<section class="items" data-inv-list>
+    {% for it in inv.rows %}
+    <details class="card item{% if it.broken %} item-broken{% endif %}" name="inv-item"
+             data-inv-item data-inv-idx="{{ it.index }}" data-inv-type="{{ it.type }}"
+             data-inv-type-rank="{{ it.type_rank }}" data-inv-grade-rank="{{ it.grade_rank }}"
+             data-inv-bonus="{{ it.bonus_value }}" data-inv-quality="{{ it.quality_value }}"
+             {% if it.duplicate %}data-inv-dup{% endif %}>
+        <summary>
+            <span class="vac-art item-art"><span aria-hidden="true">{{ it.emoji }}</span></span>
+            <span class="vac-body">
+                <span class="item-top">
+                    <span class="vac-title">{{ it.name }}</span>
+                    {# Цена продажи (с «Торговцем») — та же, что на кнопке «Продать». #}
+                    <span class="item-price">{{ it.sell_price|v2money }} $</span>
+                </span>
+                <span class="vac-rates item-facts">
+                    <span class="item-bonus">{{ it.bonus_label }}</span>
+                    {% if it.broken %}<span class="item-broken-mark">🔨 сломан</span>
+                    {% elif it.quality %}<span>качество <b class="q {{ it.quality_class }}">{{ it.quality }}</b></span>{% endif %}
+                </span>
+            </span>
+            {% if it.grade %}<span class="grade {{ it.grade_class }}">{{ it.grade }}</span>{% endif %}
+        </summary>
+        <div class="vac-open item-open">
+            {% if it.broken %}
+            <p class="hint hint-warn">Сломанный предмет не даёт бонуса. Починить можно в Кузнице.</p>
+            {% endif %}
+            {% if it.duplicate %}
+            <p class="item-dup"><b>Дубль.</b> Есть не хуже: {{ it.duplicate }}.{% if it.broken %} Он не понадобится и после ремонта.{% endif %}</p>
+            {% elif it.craft_pair %}
+            <p class="item-craft"><b>Пара для крафта:</b> два таких предмета в Кузнице дают один грейдом выше.</p>
+            {% endif %}
+            {% for c in it.compare %}
+            <p class="item-compare">
+                <span class="item-compare-slot">{{ c.slot }}:</span>
+                {% if c.worn %}<span>{{ c.worn }}</span>{% else %}<span>пусто</span>{% endif %}
+                {% if c.verdict == 'up' %}<b class="cmp cmp-up">▲ этот лучше</b>
+                {% elif c.verdict == 'down' %}<b class="cmp cmp-down">▼ этот хуже</b>
+                {% elif c.verdict == 'same' %}<b class="cmp cmp-same">= так же</b>{% endif %}
+            </p>
+            {% endfor %}
+            <div class="item-actions">
+                {% for w in it.wear %}
+                <form hx-post="/web/equipment/wear" hx-target="#status-bar" hx-swap="innerHTML">
+                    <input type="hidden" name="inventory_index" value="{{ it.index }}">
+                    <input type="hidden" name="slot_attr" value="{{ w.slot }}">
+                    <button type="submit" class="btn btn-wide">{{ w.label }}</button>
+                </form>
+                {% endfor %}
+                <form hx-post="/web/inventory/sell" hx-target="#status-bar" hx-swap="innerHTML" class="item-sell"
+                      hx-confirm="Продать «{{ it.title }}» за {{ it.sell_price|v2money }} $?">
+                    <input type="hidden" name="index" value="{{ it.index }}">
+                    <button type="submit" class="btn btn-ghost btn-wide">Продать · {{ it.sell_price|v2money }} $</button>
+                </form>
+            </div>
+        </div>
+    </details>
+    {% endfor %}
+</section>
+{# Показывает app.js, когда отбор (тип + «Дубли») не оставил ни одной строки. #}
+<p class="hint hint-center" data-inv-none hidden>Под этот отбор предметов нет.</p>
+{% else %}
+<section class="card panel">
+    <p class="hint">Инвентарь пуст. Предметы находят в приключениях.</p>
+    <a href="/v2/adventure" class="btn btn-wide inv-empty-link">В Приключение</a>
+</section>
+{% endif %}
+
+{% include "v2/_tabbar.html" %}

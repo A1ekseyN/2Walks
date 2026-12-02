@@ -12,6 +12,7 @@ Auto-fixture ``patch_sheets_load`` мокает ``GameStateRepo.load`` для в
 
 import re
 import time
+from pathlib import Path
 from datetime import datetime, timedelta
 
 import pytest
@@ -6670,7 +6671,7 @@ def test_v2_home_renders_main_screen():
         response = client.get("/v2")
     assert response.status_code == 200
     body = response.text
-    for label in ("Шаги", "Энергия", "Деньги", "Уровень", "Серия",
+    for label in ("Шаги", "Энергия", "Деньги", "Уровень",
                   "Работа", "Приключение", "Спортзал", "Банк", "Кузница",
                   "Экипировка", "Главная", "Персонаж", "Инвентарь", "Достижения"):
         assert label in body
@@ -6794,7 +6795,8 @@ def test_v2_tile_and_tab_links_point_to_existing_old_sections():
     targets = set(re.findall(r'class="(?:tile|tab)[^"]*" href="/#([a-z-]+)"', new))
     # «Работа», «Приключение», «Спортзал», «Банк» уже имеют экраны в новом
     # интерфейсе — их плитки туда и ведут.
-    assert targets == {"forge", "equipment", "bonuses", "inventory", "triumphs"}
+    assert targets == {"forge", "equipment", "bonuses", "triumphs"}
+    assert 'class="tab" href="/v2/inventory"' in new
     assert 'class="tile tile-bank" href="/v2/bank"' in new
     assert 'class="tile tile-gym" href="/v2/gym"' in new
     assert 'class="tile tile-work" href="/v2/work"' in new
@@ -6887,7 +6889,7 @@ def test_v2_pending_drop_banner():
     assert 'id="pending-drop"' in body
     assert "💰 Продать находку (120.00 $)" in body
     assert 'hx-post="/web/drop/sell_new"' in body
-    assert 'href="/#inventory"' in body
+    assert 'href="/v2/inventory"' in body
 
 
 def test_v2_session_event_banner_with_drop_actions():
@@ -6913,6 +6915,12 @@ def test_v2_session_event_banner_with_drop_actions():
     assert body.count('hx-post="/web/notifications/dismiss"') == 2
     assert 'hx-post="/web/notifications/dismiss_all"' in body
     assert 'hx-post="/web/equipment/wear"' in body
+    assert 'href="/v2/inventory" class="btn btn-ghost">🎒 В инвентарь' in body
+    with TestClient(app) as client:
+        inv = client.get("/status", headers={"X-2Walks-UI": "v2:inventory"}).text
+    # На самом экране инвентаря ссылка на него не нужна, кнопки находки — на месте.
+    assert 'В инвентарь' not in inv and 'Приключение пройдено' in inv
+    assert 'hx-post="/web/notifications/dismiss"' in inv
     assert 'name="inventory_index" value="0"' in body
     assert 'hx-post="/web/inventory/sell"' in body
 
@@ -8198,3 +8206,652 @@ def test_v2_tile_money_drops_cents_on_large_sums():
     assert _v2_tile_money(9999.99) == '9 999.99 $'
     assert _v2_tile_money(12540.25) == '12 540 $'
     assert _v2_tile_money(1254000.0) == '1.25M $'
+
+
+# ----- 4.69.2.5: экран «Инвентарь» нового интерфейса -----
+
+_V2_INV = {"X-2Walks-UI": "v2:inventory"}
+
+
+def _inv_item(item_type='ring', grade='c-grade', characteristic='luck', bonus=1,
+              quality=80.0, price=100):
+    return {'item_name': [item_type], 'item_type': [item_type], 'grade': [grade],
+            'characteristic': [characteristic], 'bonus': [bonus],
+            'quality': [quality], 'price': [price]}
+
+
+def _state_for_inventory(items=None):
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    state.inventory = items if items is not None else [
+        _inv_item('ring', 'c-grade', 'luck', 1, price=100),
+        _inv_item('shoes', 's-grade', 'stamina', 4, quality=55.5, price=400),
+        _inv_item('ring', 'a-grade', 'energy_max', 3, price=300),
+    ]
+    return state
+
+
+def _inv_view(state):
+    from web.main import _build_inventory_view, _build_v2_inventory_view
+    from bonus import backpack_capacity
+    return _build_v2_inventory_view(state, {
+        "inventory_view": _build_inventory_view(state),
+        "inventory_capacity": backpack_capacity(state)})
+
+
+def test_v2_inventory_screen_renders_items_newest_first():
+    _setup_state(_state_for_inventory())
+    with TestClient(app) as client:
+        response = client.get("/v2/inventory")
+    assert response.status_code == 200
+    body = response.text
+    assert '<h1 class="screen-title">Инвентарь</h1>' in body
+    assert '"X-2Walks-UI": "v2:inventory"' in body.split("<body", 1)[1].split(">", 1)[0]
+    assert 'Занято <b>3</b> из <b>10</b>' in body
+    assert body.count('data-inv-item') == 3
+    # Сервер отдаёт «новые сверху»: индексы 2, 1, 0.
+    assert re.findall(r'data-inv-idx="(\d+)"', body) == ['2', '1', '0']
+    assert '<span class="vac-title">Кольцо</span>' in body and '<span class="vac-title">Обувь</span>' in body
+    assert '<span class="item-bonus">+3 Energy Max</span>' in body
+    assert '<span class="item-bonus">+4 Stamina</span>' in body
+    assert '<span>качество <b class="q q-high">55.50</b></span>' in body
+    assert '<span class="grade grade-s">S</span>' in body and '<span class="grade grade-a">A</span>' in body
+    assert 'class="tiles"' not in body and 'id="stats"' not in body
+
+
+def test_v2_inventory_tab_is_active_and_links_to_screen():
+    _setup_state(_state_for_inventory())
+    with TestClient(app) as client:
+        inv = client.get("/v2/inventory").text
+        home = client.get("/v2").text
+        bank = client.get("/v2/bank").text
+    assert 'class="tab is-active" href="/v2/inventory" aria-current="page"' in inv
+    assert inv.count('aria-current="page"') == 1
+    assert 'class="tab" href="/v2/inventory"' in home and 'class="tab is-active" href="/v2"' in home
+    assert 'class="tab is-active" href="/v2"' in bank          # локация — подсвечена «Главная»
+
+
+def test_v2_inventory_filters_and_sorts_markup():
+    _setup_state(_state_for_inventory())
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_INV).text
+    assert 'data-inv-filter="all" aria-pressed="true" aria-label="Все: 3">Все<' in body
+    assert re.search(r'data-inv-filter="ring" aria-pressed="false"\s+aria-label="Кольца: 2"', body)
+    assert re.search(r'data-inv-filter="shoes" aria-pressed="false"\s+aria-label="Обувь: 1"', body)
+    assert 'data-inv-filter="helmet"' not in body               # пустые типы не показываются
+    assert re.findall(r'data-inv-sort="(\w+)"', body) == ['new', 'grade', 'type', 'quality']
+    assert 'data-inv-quality="55.5"' in body and 'data-inv-quality="80.0"' in body
+    ring_a = body.split('data-inv-idx="2"', 1)[1].split('>', 1)[0]
+    assert 'data-inv-type="ring"' in ring_a and 'data-inv-type-rank="3"' in ring_a
+    assert 'data-inv-grade-rank="2"' in ring_a and 'data-inv-bonus="3"' in ring_a
+
+
+def test_v2_inventory_single_type_has_no_filter_chips():
+    _setup_state(_state_for_inventory([_inv_item(), _inv_item(bonus=2)]))
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_INV).text
+    assert 'data-inv-filter' not in body and 'data-inv-sort="grade"' in body
+    _setup_state(_state_for_inventory([_inv_item()]))
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_INV).text
+    assert 'data-inv-sort' not in body
+
+
+def test_v2_inventory_ring_has_two_fingers_and_sell_with_confirm():
+    state = _state_for_inventory()
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_INV).text
+    ring = body.split('data-inv-idx="2"', 1)[1].split('</details>', 1)[0]
+    assert ring.count('hx-post="/web/equipment/wear"') == 2
+    assert 'name="slot_attr" value="finger_01"' in ring and 'name="slot_attr" value="finger_02"' in ring
+    assert '>На палец 1<' in ring and '>На палец 2<' in ring
+    assert ring.count('name="inventory_index" value="2"') == 2
+    assert 'hx-confirm="Продать «Кольцо A · +3 Energy Max» за 300.00 $?"' in ring
+    assert 'name="index" value="2"' in ring and '>Продать · 300.00 $<' in ring
+    shoes = body.split('data-inv-idx="1"', 1)[1].split('</details>', 1)[0]
+    assert shoes.count('hx-post="/web/equipment/wear"') == 1 and '>Надеть<' in shoes
+    # Подтверждение — только у продажи.
+    assert body.count('hx-confirm=') == 3
+
+
+def test_v2_inventory_sell_price_includes_trader_skill():
+    state = _state_for_inventory([_inv_item(price=200)])
+    state.gym.trader = 10
+    assert _inv_view(state)["rows"][0]["sell_price"] == pytest.approx(220.0)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_INV).text
+    assert '>Продать · 220.00 $<' in body and 'за 220.00 $?"' in body
+
+
+@pytest.mark.parametrize("screen", ["work", "adventure", "gym", "bank"])
+def test_v2_location_screens_highlight_home_tab(screen):
+    _setup_state(_state_for_inventory())
+    with TestClient(app) as client:
+        body = client.get(f"/v2/{screen}").text
+    assert 'class="tab is-active" href="/v2" aria-current="page"' in body
+    assert body.count('aria-current="page"') == 1
+
+
+def test_v2_inventory_compare_with_worn_item():
+    state = _state_for_inventory([
+        _inv_item('shoes', 'a-grade', 'stamina', 3),
+        _inv_item('shoes', 'c-grade', 'stamina', 1),
+        _inv_item('shoes', 'b-grade', 'stamina', 2),
+        _inv_item('shoes', 'b-grade', 'luck', 5),
+    ])
+    state.equipment.foots = _inv_item('shoes', 'b-grade', 'stamina', 2)
+    by_index = {it["index"]: it for it in _inv_view(state)["rows"]}
+    assert [by_index[i]["compare"][0]["verdict"] for i in range(4)] == ['up', 'down', 'same', '']
+    assert by_index[0]["compare"][0] == {"slot": "Ступни", "worn": "B · +2 Stamina", "verdict": "up"}
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_INV).text
+    assert '▲ этот лучше' in body and '▼ этот хуже' in body and '= так же' in body
+    assert '<span class="item-compare-slot">Ступни:</span>' in body
+
+
+def test_v2_inventory_compare_empty_slot_and_two_fingers():
+    state = _state_for_inventory([_inv_item('ring', 'a-grade', 'luck', 3)])
+    state.equipment.finger_02 = _inv_item('ring', 'c-grade', 'luck', 1)
+    compare = _inv_view(state)["rows"][0]["compare"]
+    assert compare == [
+        {"slot": "Палец 1", "worn": "", "verdict": ""},
+        {"slot": "Палец 2", "worn": "C · +1 Luck", "verdict": "up"},
+    ]
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_INV).text
+    assert '<span>пусто</span>' in body
+
+
+def test_v2_inventory_broken_item_marked_and_counts_as_zero():
+    state = _state_for_inventory([_inv_item('shoes', 's-grade', 'stamina', 4, quality=0)])
+    state.equipment.foots = _inv_item('shoes', 'c-grade', 'stamina', 1)
+    item = _inv_view(state)["rows"][0]
+    assert item["broken"] and item["bonus_value"] == 0 and item["bonus_label"] == "+4 Stamina"
+    assert item["compare"][0]["verdict"] == "down"          # сломанный S хуже целого C
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_INV).text
+    assert 'item-broken' in body and '🔨 сломан' in body and 'Починить можно в Кузнице' in body
+    # Надетый сломанный предмет тоже считается за ноль.
+    state.inventory = [_inv_item('shoes', 'c-grade', 'stamina', 1)]
+    state.equipment.foots = _inv_item('shoes', 's-grade', 'stamina', 4, quality=0)
+    worn = _inv_view(state)["rows"][0]["compare"][0]
+    assert worn == {"slot": "Ступни", "worn": "S · +4 Stamina · сломан", "verdict": "up"}
+
+
+def test_v2_inventory_backpack_shows_slots():
+    # Слоты — по грейду (A = 6, C = 2), поле bonus у рюкзака не читается.
+    state = _state_for_inventory([_inv_item('backpack', 'a-grade', 'backpack_capacity', 1)])
+    state.equipment.back = _inv_item('backpack', 'c-grade', 'backpack_capacity', 9)
+    item = _inv_view(state)["rows"][0]
+    assert item["name"] == "Рюкзак" and item["bonus_label"] == "+6 слотов" and item["bonus_value"] == 6
+    assert item["compare"][0] == {"slot": "Спина", "worn": "C · +2 слотов", "verdict": "up"}
+    state.equipment.back = _inv_item('backpack', 's-grade', 'backpack_capacity', 8, quality=0)
+    worn = _inv_view(state)["rows"][0]["compare"][0]
+    assert worn == {"slot": "Спина", "worn": "S · +8 слотов · сломан", "verdict": "up"}   # сломанный = 0
+
+
+def test_v2_inventory_shop_consumable_with_empty_fields_renders():
+    """Расходник из магазина: grade/quality — пустые списки (TASKS 6.14)."""
+    food = {'item_name': ['cheeseburger'], 'item_type': ['food'], 'grade': [],
+            'characteristic': ['energy'], 'bonus': [5], 'quality': [], 'price': [10]}
+    state = _state_for_inventory([food])
+    item = _inv_view(state)["rows"][0]
+    assert item["wear"] == [] and item["compare"] == [] and item["emoji"] == "📦"
+    assert not item["broken"] and item["quality"] == ""
+    assert item["name"] == "Cheeseburger" and item["grade"] == "" and item["title"] == "Cheeseburger · +5 Energy"
+    drink = dict(food, item_name=['coffee'], item_type=['drink'], bonus=[25])
+    view = _inv_view(_state_for_inventory([food, drink]))
+    assert [(f["key"], f["text"]) for f in view["filters"]] == [("drink", "Drink"), ("food", "Food")]
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_INV).text
+    assert 'hx-post="/web/equipment/wear"' not in body and 'hx-post="/web/inventory/sell"' in body
+    assert 'class="grade' not in body and 'hx-confirm="Продать «Cheeseburger · +5 Energy» за' in body
+
+
+def test_v2_inventory_empty_state():
+    _setup_state(_state_for_inventory([]))
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_INV).text
+    assert 'Инвентарь пуст' in body and 'href="/v2/adventure"' in body
+    assert 'data-inv-list' not in body and 'Занято <b>0</b> из <b>10</b>' in body
+
+
+def test_v2_inventory_full_mark():
+    state = _state_for_inventory([_inv_item() for _ in range(10)])
+    view = _inv_view(state)
+    assert view["full"] and view["used_pct"] == 100.0
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_INV).text
+    assert '<span class="inv-full">полон</span>' in body
+
+
+def test_v2_inventory_sell_keeps_player_on_screen():
+    state = _state_for_inventory()
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/inventory/sell", data={"index": 1}, headers=_V2_INV).text
+    assert len(state.inventory) == 2 and state.money == pytest.approx(400.0)
+    assert 'data-inv-list' in body and body.count('data-inv-item') == 2
+    assert 'class="tiles"' not in body and 'id="inventory"' not in body
+    assert 'Обувь' not in body.split('data-inv-list', 1)[1]
+
+
+def test_v2_inventory_wear_moves_item_to_slot_and_swaps():
+    state = _state_for_inventory()
+    state.equipment.finger_01 = _inv_item('ring', 'c-grade', 'luck', 2)
+    worn_before = state.equipment.finger_01
+    target = state.inventory[2]
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/equipment/wear",
+                           data={"inventory_index": 2, "slot_attr": "finger_01"}, headers=_V2_INV).text
+    assert state.equipment.finger_01 is target
+    assert any(it is worn_before for it in state.inventory) and len(state.inventory) == 3
+    assert body.count('data-inv-item') == 3 and 'note-error' not in body
+
+
+def test_v2_inventory_error_is_visible_on_screen():
+    _setup_state(_state_for_inventory())
+    with TestClient(app) as client:
+        body = client.post("/web/inventory/sell", data={"index": 99}, headers=_V2_INV).text
+    assert 'class="note note-error"' in body and 'data-inv-list' in body
+
+
+def test_v2_notices_link_to_inventory_screen_except_on_it():
+    state = _state_with_pending_and_full_inventory()
+    _setup_state(state)
+    with TestClient(app) as client:
+        home = client.get("/status", headers={"X-2Walks-UI": "v2"}).text
+        inv = client.get("/status", headers=_V2_INV).text
+    assert 'href="/v2/inventory" class="btn btn-ghost">🎒 Освободить место' in home
+    assert 'Найдена находка' in inv and 'Освободить место' not in inv
+    assert '/#inventory' not in home and '/#inventory' not in inv
+
+
+@pytest.mark.parametrize("quality, css", [
+    (100.0, "q-high"), (50.0, "q-high"), (49.9, "q-mid"), (20.0, "q-mid"),
+    (19.9, "q-low"), (0.1, "q-low"),
+])
+def test_v2_inventory_quality_colour_zones(quality, css):
+    """Пороги — как у Кузницы в CLI: от 50 зелёное, 20–50 жёлтое, ниже 20 красное."""
+    state = _state_for_inventory([_inv_item(quality=quality)])
+    assert _inv_view(state)["rows"][0]["quality_class"] == css
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_INV).text
+    assert f'<b class="q {css}">{quality:.2f}</b>' in body
+
+
+def test_v2_quality_class_without_quality():
+    from web.main import _v2_quality_class
+    assert _v2_quality_class({'quality': []}) == "" and _v2_quality_class({}) == ""
+
+
+def test_v2_inventory_quality_value_for_sorting():
+    """Сортировка «Качество» — на стороне браузера по data-inv-quality; предмет
+    без качества (расходник) получает значение выше любого настоящего."""
+    food = {'item_name': ['cheeseburger'], 'item_type': ['food'], 'grade': [],
+            'characteristic': ['energy'], 'bonus': [5], 'quality': [], 'price': [10]}
+    state = _state_for_inventory([_inv_item(quality=0), _inv_item(quality=100.0), food])
+    values = {row["index"]: row["quality_value"] for row in _inv_view(state)["rows"]}
+    assert values == {0: 0.0, 1: 100.0, 2: 999.0}
+
+
+def test_v2_inventory_quality_sort_exists_in_js():
+    from pathlib import Path
+    js = (Path(__file__).resolve().parent.parent / "web" / "static" / "v2" / "app.js").read_text(encoding="utf-8")
+    assert '"quality": function (a, b) { return a.quality - b.quality' in js
+
+
+# ----- «Дубли» на экране «Инвентарь» -----
+
+def _dups(state):
+    from web.main import _v2_inventory_duplicates
+    return _v2_inventory_duplicates(state)
+
+
+def test_v2_duplicates_worse_item_when_better_is_worn():
+    state = _state_for_inventory([
+        _inv_item('helmet', 'a-grade', 'stamina', 3),      # 0: хуже надетого — дубль
+        _inv_item('helmet', 'a-grade', 'luck', 3),         # 1: другая характеристика — не дубль
+        _inv_item('helmet', 's+grade', 'stamina', 5),      # 2: лучше надетого — не дубль
+    ])
+    state.equipment.head = _inv_item('helmet', 's-grade', 'stamina', 4)
+    duplicates, craft = _dups(state)
+    # Лучший из всех — предмет 2 в инвентаре; он и назван причиной.
+    assert duplicates == {0: "в инвентаре S+ · +5 Stamina"} and craft == set()
+
+
+def test_v2_duplicates_reason_names_worn_item():
+    state = _state_for_inventory([_inv_item('helmet', 'a-grade', 'stamina', 3)])
+    state.equipment.head = _inv_item('helmet', 's-grade', 'stamina', 4)
+    assert _dups(state)[0] == {0: "надет S · +4 Stamina"}
+
+
+def test_v2_duplicates_ring_needs_two_better():
+    state = _state_for_inventory([_inv_item('ring', 'b-grade', 'luck', 2)])
+    state.equipment.finger_01 = _inv_item('ring', 's-grade', 'luck', 4)
+    assert _dups(state)[0] == {}                           # пальцев два: +2 встанет на второй
+    state.inventory.append(_inv_item('ring', 'c-grade', 'luck', 1))
+    assert _dups(state)[0] == {1: "надет S · +4 Luck; в инвентаре B · +2 Luck"}
+    state.equipment.finger_02 = _inv_item('ring', 'a-grade', 'luck', 3)
+    duplicates, _ = _dups(state)
+    assert set(duplicates) == {0, 1}
+    assert duplicates[0] == "надет S · +4 Luck; надет A · +3 Luck"
+
+
+def test_v2_duplicates_third_ring_is_duplicate():
+    state = _state_for_inventory([
+        _inv_item('ring', 'c-grade', 'luck', 1),
+        _inv_item('ring', 'b-grade', 'luck', 2),
+        _inv_item('ring', 'a-grade', 'luck', 3),
+    ])
+    assert set(_dups(state)[0]) == {0}                     # два лучших остаются под два пальца
+
+
+def test_v2_duplicates_craft_pair_is_not_duplicate():
+    """Решение владельца: пара для крафта — не лишний предмет."""
+    state = _state_for_inventory([
+        _inv_item('helmet', 'c-grade', 'stamina', 1),      # 0 ┐ пара C → B
+        _inv_item('helmet', 'c-grade', 'stamina', 1),      # 1 ┘
+        _inv_item('helmet', 'b-grade', 'stamina', 2),      # 2: одиночный, хуже надетого — дубль
+    ])
+    state.equipment.head = _inv_item('helmet', 's-grade', 'stamina', 4)
+    duplicates, craft = _dups(state)
+    assert set(duplicates) == {2} and craft == {0, 1}
+
+
+def test_v2_duplicates_craft_pair_with_worn_item():
+    state = _state_for_inventory([_inv_item('helmet', 'a-grade', 'stamina', 3)])
+    state.equipment.head = _inv_item('helmet', 'a-grade', 'stamina', 3)
+    duplicates, craft = _dups(state)
+    assert duplicates == {} and craft == {0}               # такой же надет — пара A → S
+
+
+def test_v2_duplicates_s_plus_twins_are_duplicates():
+    """S+ крафтить некуда — второй такой же действительно лишний."""
+    state = _state_for_inventory([_inv_item('helmet', 's+grade', 'stamina', 5, quality=40.0)])
+    state.equipment.head = _inv_item('helmet', 's+grade', 'stamina', 5, quality=90.0)
+    duplicates, craft = _dups(state)
+    assert set(duplicates) == {0} and craft == set()
+
+
+def test_v2_duplicates_equal_items_keep_better_quality():
+    state = _state_for_inventory([
+        _inv_item('helmet', 's+grade', 'stamina', 5, quality=30.0),
+        _inv_item('helmet', 's+grade', 'stamina', 5, quality=80.0),
+    ])
+    assert set(_dups(state)[0]) == {0}                     # остаётся более качественный
+
+
+def test_v2_duplicates_broken_counts_as_zero():
+    # Сломанный S не дубль из-за целого C: после ремонта он лучше.
+    state = _state_for_inventory([
+        _inv_item('helmet', 's-grade', 'stamina', 4, quality=0),
+        _inv_item('helmet', 'c-grade', 'stamina', 1),
+    ])
+    assert _dups(state)[0] == {}
+    # Дубль — только если не нужен и после ремонта: есть целый не хуже номинала.
+    state.equipment.head = _inv_item('helmet', 's+grade', 'stamina', 5)
+    duplicates, _ = _dups(state)
+    assert set(duplicates) == {0, 1} and duplicates[0] == "надет S+ · +5 Stamina"
+    # Сломанный надетый не делает дублем целый предмет в инвентаре.
+    state = _state_for_inventory([_inv_item('helmet', 'c-grade', 'stamina', 1)])
+    state.equipment.head = _inv_item('helmet', 's-grade', 'stamina', 4, quality=0)
+    assert _dups(state)[0] == {}
+
+
+def test_v2_duplicates_ignore_consumables_and_single_items():
+    food = {'item_name': ['cheeseburger'], 'item_type': ['food'], 'grade': [],
+            'characteristic': ['energy'], 'bonus': [5], 'quality': [], 'price': [10]}
+    state = _state_for_inventory([food, dict(food), _inv_item('helmet', 'a-grade', 'stamina', 3)])
+    assert _dups(state) == ({}, set())
+
+
+def test_v2_duplicates_backpack_by_slots():
+    state = _state_for_inventory([_inv_item('backpack', 'c-grade', 'backpack_capacity', 2)])
+    state.equipment.back = _inv_item('backpack', 'a-grade', 'backpack_capacity', 6)
+    assert _dups(state)[0] == {0: "надет A · +6 слотов"}
+
+
+def test_v2_inventory_duplicates_button_and_marks():
+    state = _state_for_inventory([
+        _inv_item('helmet', 'a-grade', 'stamina', 3),
+        _inv_item('shoes', 'c-grade', 'luck', 1),
+        _inv_item('shoes', 'c-grade', 'luck', 1),
+    ])
+    state.equipment.head = _inv_item('helmet', 's-grade', 'stamina', 4)
+    view = _inv_view(state)
+    assert view["duplicates"] == 1
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_INV).text
+    assert 'data-inv-dups aria-pressed="false">Дубли 1<' in body
+    assert body.count('data-inv-dup>') == 1
+    helmet = body.split('data-inv-idx="0"', 1)[1].split('</details>', 1)[0]
+    assert 'data-inv-dup>' in helmet.split('<summary>', 1)[0]
+    assert '<b>Дубль.</b> Есть не хуже: надет S · +4 Stamina.' in helmet
+    shoes = body.split('data-inv-idx="2"', 1)[1].split('</details>', 1)[0]
+    assert 'Пара для крафта' in shoes and 'data-inv-dup' not in shoes.split('<summary>', 1)[0]
+    assert 'data-inv-none hidden' in body
+
+
+def test_v2_inventory_without_duplicates_has_no_button():
+    _setup_state(_state_for_inventory())
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_INV).text
+    assert 'data-inv-dups' not in body and 'data-inv-dup>' not in body
+
+
+def test_v2_inventory_rows_show_sell_price():
+    """Цена продажи (с «Торговцем») — в верхней строке каждого предмета, при
+    любой сортировке и в «Дублях»."""
+    state = _state_for_inventory([
+        _inv_item('helmet', 'a-grade', 'stamina', 3, price=300),
+        _inv_item('shoes', 'c-grade', 'luck', 1, price=120),
+    ])
+    state.equipment.head = _inv_item('helmet', 's-grade', 'stamina', 4)
+    state.gym.trader = 10
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_INV).text
+    helmet = body.split('data-inv-idx="0"', 1)[1].split('</summary>', 1)[0]
+    assert '<span class="item-price">330.00 $</span>' in helmet
+    assert '<span class="grade grade-a">A</span>' in helmet
+    assert body.count('class="item-price"') == 2
+    css = (Path(__file__).resolve().parent.parent / "web" / "static" / "v2" / "app.css").read_text(encoding="utf-8")
+    rule = css.split('.item-price {', 1)[1].split('}', 1)[0]
+    assert 'display: none' not in rule
+
+
+def test_v2_home_streak_hidden_until_first_day():
+    """Серия 0 — блока нет; пройдено 10 000 шагов сегодня — появляется «1 дн.»."""
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    state.steps.daily_bonus = 0
+    state.steps.today = 9999
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    assert 'Серия' not in body and 'дн.</span>' not in body
+    assert '<span class="stat-cap">Деньги</span>' in body
+    state.steps.today = 10000
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    assert '<span class="stat-cap">Серия</span>' in body and '<span class="stat-val">1 дн.</span>' in body
+
+
+# ----- ревью 02.12.2026: «Дубли» и Банк, недостающие случаи -----
+
+def test_v2_duplicates_craft_pair_takes_one_slot_not_two():
+    """Надето кольцо A, второе такое же в инвентаре (пара для крафта) и кольцо B.
+    После крафта пары останется ОДНО кольцо S — B нужен на второй палец."""
+    state = _state_for_inventory([
+        _inv_item('ring', 'a-grade', 'stamina', 3),        # 0: пара с надетым
+        _inv_item('ring', 'b-grade', 'stamina', 2),        # 1: НЕ дубль
+    ])
+    state.equipment.finger_01 = _inv_item('ring', 'a-grade', 'stamina', 3)
+    duplicates, craft = _dups(state)
+    assert duplicates == {} and craft == {0}
+    # Третье кольцо хуже обоих — уже лишнее: пара (один слот) + B (второй).
+    state.inventory.append(_inv_item('ring', 'c-grade', 'stamina', 1))
+    duplicates, _ = _dups(state)
+    assert duplicates == {2: "надет A · +3 Stamina; в инвентаре B · +2 Stamina"}
+
+
+def test_v2_duplicates_three_identical_take_two_slots():
+    """Три одинаковых: пара даст один предмет, третий остаётся — два слота."""
+    state = _state_for_inventory([
+        _inv_item('ring', 'a-grade', 'stamina', 3),
+        _inv_item('ring', 'a-grade', 'stamina', 3),
+        _inv_item('ring', 'a-grade', 'stamina', 3),
+        _inv_item('ring', 'c-grade', 'stamina', 1),
+    ])
+    duplicates, craft = _dups(state)
+    assert craft == {0, 1, 2} and set(duplicates) == {3}
+
+
+def test_v2_duplicates_single_slot_pair_still_makes_worse_item_duplicate():
+    state = _state_for_inventory([
+        _inv_item('helmet', 'a-grade', 'stamina', 3),
+        _inv_item('helmet', 'a-grade', 'stamina', 3),
+        _inv_item('helmet', 'c-grade', 'stamina', 1),
+    ])
+    duplicates, craft = _dups(state)
+    assert craft == {0, 1} and set(duplicates) == {2}
+
+
+def test_v2_duplicates_worn_wins_tie_even_with_lower_quality():
+    # Закрепляет текущее правило; известный недостаток — TASKS 6.38 («надетый
+    # выигрывает ничью при любом качестве»). При смене правила тест менять.
+    state = _state_for_inventory([_inv_item('helmet', 's+grade', 'stamina', 5, quality=90.0)])
+    state.equipment.head = _inv_item('helmet', 's+grade', 'stamina', 5, quality=40.0)
+    assert set(_dups(state)[0]) == {0}
+
+
+def test_v2_duplicates_equal_items_keep_earlier_one():
+    state = _state_for_inventory([
+        _inv_item('helmet', 's+grade', 'stamina', 5, quality=70.0),
+        _inv_item('helmet', 's+grade', 'stamina', 5, quality=70.0),
+    ])
+    assert set(_dups(state)[0]) == {1}
+
+
+def test_v2_inventory_broken_duplicate_mentions_repair():
+    state = _state_for_inventory([_inv_item('helmet', 's-grade', 'stamina', 4, quality=0)])
+    state.equipment.head = _inv_item('helmet', 's+grade', 'stamina', 5)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_INV).text
+    assert 'Он не понадобится и после ремонта.' in body
+
+
+def test_v2_inventory_quality_two_decimals_rounding():
+    state = _state_for_inventory([_inv_item(quality=61.037)])
+    assert _inv_view(state)["rows"][0]["quality"] == "61.04"
+
+
+def test_v2_bank_sub_cent_remainder_can_be_taken():
+    state = _state_for_bank(money=0.004)
+    op = _bank_ops(_bank_view(state)["deposit"])["in"]
+    assert op["usable"] and op["max"] == 0 and op["all_action"] == "/web/bank/deposit_all"
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_BANK).text
+    assert 'Внести всё · 0.004 $' in body and 'data-bank-pane="in" hidden>' in body
+    # «Пыль» от дробной арифметики операцией не считается.
+    dust = _bank_ops(_bank_view(_state_for_bank(money=5e-17))["deposit"])["in"]
+    assert not dust["usable"] and not dust["all_action"]
+
+
+def test_v2_bank_no_empty_sub_line_for_tiny_deposit():
+    state = _state_for_bank(money=0.0, banking=1)
+    state.bank.deposit_amount = 10.0                    # 1% годовых → 0.0003 $ в день
+    state.bank.deposit_last_interest_ts = time.time()
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_BANK).text
+    deposit = body.split('id="bank-deposit"', 1)[1].split('id="bank-loan"', 1)[0]
+    assert 'class="bank-sub"' not in deposit and '<div class="bank-sum">10.00 $</div>' in deposit
+
+
+@pytest.mark.parametrize("amount, text", [
+    (9999.994, '9 999.99 $'), (10000.0, '10 000 $'), (999999.4, '999 999 $'), (1000000.0, '1.00M $'),
+])
+def test_v2_tile_money_boundaries(amount, text):
+    from web.main import _v2_tile_money
+    assert _v2_tile_money(amount) == text
+
+
+def test_v2_duplicates_two_broken_items_ranked_by_nominal():
+    """Два сломанных разного грейда: дублем не становится ни один (целой замены нет)."""
+    state = _state_for_inventory([
+        _inv_item('helmet', 's-grade', 'stamina', 4, quality=0),
+        _inv_item('helmet', 'c-grade', 'stamina', 1, quality=0),
+    ])
+    assert _dups(state)[0] == {}
+
+
+def test_v2_inventory_filter_is_not_persisted_in_js():
+    js = (Path(__file__).resolve().parent.parent / "web" / "static" / "v2" / "app.js").read_text(encoding="utf-8")
+    assert 'remember("inv-filter"' not in js and 'remembered("inv-filter"' not in js
+    assert 'remember("inv-sort"' in js
+
+
+def test_v2_duplicates_two_identical_worn_rings_are_not_a_craft_pair():
+    """Оба одинаковых кольца надеты — это экипировка, а не заготовка: оба пальца
+    заняты, кольцо хуже в инвентаре — дубль."""
+    state = _state_for_inventory([_inv_item('ring', 'c-grade', 'luck', 1)])
+    state.equipment.finger_01 = _inv_item('ring', 'a-grade', 'luck', 3)
+    state.equipment.finger_02 = _inv_item('ring', 'a-grade', 'luck', 3)
+    duplicates, craft = _dups(state)
+    assert duplicates == {0: "надет A · +3 Luck; надет A · +3 Luck"} and craft == set()
+
+
+def test_v2_duplicates_craft_pair_with_broken_member():
+    """Пара из целого и сломанного: слот закрывает целый, со своим бонусом."""
+    state = _state_for_inventory([
+        _inv_item('helmet', 'a-grade', 'stamina', 3, quality=0),   # 0: сломан, пара с 1
+        _inv_item('helmet', 'a-grade', 'stamina', 3),              # 1
+        _inv_item('helmet', 'b-grade', 'stamina', 2),              # 2: хуже целого A — дубль
+    ])
+    duplicates, craft = _dups(state)
+    assert craft == {0, 1} and duplicates == {2: "в инвентаре A · +3 Stamina"}
+
+
+def test_v2_duplicates_backpack_broken_judged_by_grade_slots():
+    # Сломанный надетый A (как замена = 0) не делает дублем целый C.
+    state = _state_for_inventory([_inv_item('backpack', 'c-grade', 'backpack_capacity', 2)])
+    state.equipment.back = _inv_item('backpack', 'a-grade', 'backpack_capacity', 6, quality=0)
+    assert _dups(state)[0] == {}
+    # Сломанный A в инвентаре не дубль из-за целого C (номинал 6 > 2), но дубль при целом S.
+    state = _state_for_inventory([_inv_item('backpack', 'a-grade', 'backpack_capacity', 6, quality=0)])
+    state.equipment.back = _inv_item('backpack', 'c-grade', 'backpack_capacity', 2)
+    assert _dups(state)[0] == {}
+    state.equipment.back = _inv_item('backpack', 's-grade', 'backpack_capacity', 8)
+    assert _dups(state)[0] == {0: "надет S · +8 слотов"}
+
+
+def test_v2_duplicates_broken_worn_ring_does_not_fill_a_finger():
+    state = _state_for_inventory([_inv_item('ring', 'c-grade', 'luck', 1)])
+    state.equipment.finger_01 = _inv_item('ring', 's-grade', 'luck', 4)
+    state.equipment.finger_02 = _inv_item('ring', 'a-grade', 'luck', 3, quality=0)
+    assert _dups(state)[0] == {}          # целых не хуже — одно, пальцев два
+
+
+def test_v2_home_streak_shown_for_stored_streak_before_todays_steps():
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    state.steps.daily_bonus = 3
+    state.steps.today = 100
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    assert '<span class="stat-cap">Серия</span>' in body and '<span class="stat-val">3 дн.</span>' in body

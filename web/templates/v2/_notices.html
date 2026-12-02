@@ -61,6 +61,7 @@
                     <input type="hidden" name="index" value="{{ ev.drop_actions.index }}">
                     <button type="submit" class="btn btn-ghost">💰 Продать</button>
                 </form>
+                                {% if v2.screen != 'inventory' %}<a href="/v2/inventory" class="btn btn-ghost">🎒 В инвентарь</a>{% endif %}
             </div>
             {% endif %}
             {% else %}
@@ -96,7 +97,8 @@
                   hx-confirm="Продать находку за {{ pending_drop_view.item.sell_price|v2money }} $?">
                 <button type="submit" class="btn">💰 Продать находку ({{ pending_drop_view.item.sell_price|v2money }} $)</button>
             </form>
-            <a href="/#inventory" class="btn btn-ghost">🎒 Освободить место</a>
+            {# На самом экране инвентаря ссылка на него не нужна. #}
+            {% if v2.screen != 'inventory' %}<a href="/v2/inventory" class="btn btn-ghost">🎒 Освободить место</a>{% endif %}
         </div>
     </div>
 </section>

@@ -1360,6 +1360,7 @@ _V2_SCREENS: dict[str, dict[str, str]] = {
     "adventure": {"fragment": "v2/_adventure_fragment.html", "title": "Приключение"},
     "gym": {"fragment": "v2/_gym_fragment.html", "title": "Спортзал"},
     "bank": {"fragment": "v2/_bank_fragment.html", "title": "Банк"},
+    "inventory": {"fragment": "v2/_inventory_fragment.html", "title": "Инвентарь"},
 }
 # Сколько секунд после успешной синхронизации переход между экранами
 # обходится без нового похода в Sheets.
@@ -1691,8 +1692,9 @@ def _v2_bank_op(key: str, tab: str, verb: str, action: str, maximum: float, *,
     from math import floor
 
     limit = max(0, floor(maximum))
-    # Меньше полцента не предлагаем: на кнопке было бы «всё · 0.00 $».
-    has_all = bool(all_action) and all_amount >= 0.005
+    # Остаток меньше цента забрать можно (иначе он застрянет на депозите), но
+    # не «пыль» от дробной арифметики: она показывалась бы как «всё · 0.000 $».
+    has_all = bool(all_action) and all_amount >= 0.0005
     chips = []
     for label, share in _V2_BANK_SHARES:
         amount = floor(limit * share)
@@ -1785,6 +1787,291 @@ def _build_v2_bank_view(state, context: dict) -> dict:
     }
 
 
+# Экран «Инвентарь»: тип предмета → название в единственном числе (строка).
+# Значки и порядок типов — из `_ITEM_TYPE_GROUP_LABELS`.
+_V2_ITEM_TYPE_NAMES: dict[str, str] = {
+    "helmet": "Шлем", "necklace": "Ожерелье", "t-shirt": "Футболка",
+    "ring": "Кольцо", "shoes": "Обувь", "backpack": "Рюкзак",
+}
+# Характеристика предмета → подпись (английские — как навыки в Спортзале).
+_V2_CHARACTERISTIC_NAMES: dict[str, str] = {
+    "stamina": "Stamina", "energy_max": "Energy Max",
+    "speed_skill": "Speed", "luck": "Luck",
+}
+# Грейд → css-класс плашки (цвет) — общий для Инвентаря, Экипировки, Кузницы.
+_V2_GRADE_CLASSES: dict[str, str] = {
+    "c-grade": "grade-c", "b-grade": "grade-b", "a-grade": "grade-a",
+    "s-grade": "grade-s", "s+grade": "grade-sp",
+}
+# Сортировки экрана: применяет app.js (без запроса к серверу), сервер отдаёт
+# предметы в порядке «новые сверху».
+_V2_INVENTORY_SORTS: tuple[tuple[str, str], ...] = (
+    ("new", "Новые"), ("grade", "Грейд"), ("type", "Тип"), ("quality", "Качество"),
+)
+
+
+def _v2_item_bonus(item: dict) -> tuple[str, str, int]:
+    """Что даёт предмет: (ключ характеристики, подпись «+4 Energy Max», число).
+
+    Число — действующий бонус: у сломанного предмета 0 (бонуса он не даёт),
+    у рюкзака — слоты инвентаря по грейду."""
+    from equipment_bonus import _is_broken
+
+    slots = _backpack_slots_for(item)
+    if slots is not None:
+        # Подпись — номинал по грейду (как «+4 Stamina» у сломанного кольца),
+        # число для сравнения — действующее: у сломанного рюкзака 0.
+        from bonus import BACKPACK_GRADE_SLOTS
+        nominal = BACKPACK_GRADE_SLOTS.get((item.get("grade") or [None])[0], 0)
+        return "backpack_capacity", f"+{nominal} слотов", slots
+    key = str((item.get("characteristic") or ["?"])[0])
+    raw = (item.get("bonus") or [0])[0]
+    try:
+        bonus = int(raw)
+    except (TypeError, ValueError):
+        bonus = 0
+    name = _V2_CHARACTERISTIC_NAMES.get(key, key.replace("_", " ").title())
+    return key, f"+{bonus} {name}", 0 if _is_broken(item) else bonus
+
+
+def _v2_quality_class(item: dict) -> str:
+    """Цвет качества — те же три зоны, что у Кузницы в CLI (`forge._c_quality`):
+    от 50 зелёное, 20–50 жёлтое, ниже 20 красное («пора чинить» — тот же порог,
+    что у предупреждения на главном). Нет качества — без цвета."""
+    quality = (item.get("quality") or [None])[0]
+    try:
+        value = float(quality)
+    except (TypeError, ValueError):
+        return ""
+    if value < 20:
+        return "q-low"
+    return "q-mid" if value < 50 else "q-high"
+
+
+def _v2_quality_value(item: dict) -> float:
+    """Качество числом для сортировки; у предмета без качества (расходник) —
+    выше любого настоящего, чтобы он оказался в конце списка «хуже сверху»."""
+    quality = (item.get("quality") or [None])[0]
+    try:
+        return float(quality)
+    except (TypeError, ValueError):
+        return 999.0
+
+
+def _v2_quality_label(item: dict) -> str:
+    quality = (item.get("quality") or [None])[0]
+    if quality is None:
+        return ""
+    try:
+        # Два знака (решение владельца): износ идёт сотыми долями процента.
+        return f"{float(quality):.2f}"
+    except (TypeError, ValueError):
+        return str(quality)
+
+
+def _v2_inventory_duplicates(state) -> tuple[dict[int, str], set[int]]:
+    """Кандидаты на продажу («Дубли») и пары для крафта среди предметов инвентаря.
+
+    Возвращает `({индекс: причина}, {индексы пар для крафта})`.
+
+    Дубль — предмет, у которого уже есть замена не хуже: тот же тип и та же
+    характеристика, действующий бонус замены (сломанная = 0, рюкзак = слоты) не
+    меньше НОМИНАЛА этого предмета. Номинал, а не действующий бонус — чтобы
+    сломанный предмет высокого грейда не предлагался к продаже из-за целого
+    низкого: дублем он станет, только если не нужен и после ремонта.
+    Сравниваются надетые и лежащие в инвентаре; другая характеристика — это
+    предмет под другой набор, не дубль. Слотов под кольцо два, поэтому кольцо —
+    дубль, только если не хуже него есть ДВА других.
+
+    Среди равных «оставляем» надетый, затем более качественный, затем лежащий
+    раньше — иначе два одинаковых предмета пометили бы друг друга.
+
+    Пара для крафта — НЕ дубль (решение владельца): два предмета с одинаковыми
+    тип / характеристика / грейд в Кузнице дают один грейдом выше (кроме S+ —
+    выше некуда). Правило то же, что у `forge.find_craftable_groups`, но поля
+    читаются с защитой от пустых списков (расходники из магазина).
+    """
+    from forge import GRADE_NEXT
+
+    def first(item: dict, field: str):
+        return (item.get(field) or [None])[0]
+
+    # Все предметы игрока: (индекс в инвентаре или None для надетого, предмет).
+    owned: list[tuple[Optional[int], dict]] = []
+    for slot in _EQUIPMENT_SLOT_LABELS:
+        worn = getattr(state.equipment, slot, None)
+        if worn:
+            owned.append((None, worn))
+    owned.extend(enumerate(state.inventory))
+
+    # Пара считается, только если хотя бы один из одинаковых лежит в инвентаре:
+    # два одинаковых НАДЕТЫХ кольца — это просто экипировка, а не заготовка.
+    craft_counts: dict[tuple, int] = {}
+    craft_in_inventory: set[tuple] = set()
+    for index, item in owned:
+        key = (first(item, "item_type"), first(item, "characteristic"), first(item, "grade"))
+        if None not in key and GRADE_NEXT.get(key[2]):
+            craft_counts[key] = craft_counts.get(key, 0) + 1
+            if index is not None:
+                craft_in_inventory.add(key)
+
+    # Группы «одно и то же назначение»: тип + характеристика.
+    groups: dict[tuple, list[dict]] = {}
+    for index, item in owned:
+        item_type = first(item, "item_type")
+        if item_type not in _EQUIPMENT_ITEM_TYPES:
+            continue
+        char_key, label, value = _v2_item_bonus(item)
+        craft_key = (item_type, first(item, "characteristic"), first(item, "grade"))
+        if item_type == "backpack":
+            from bonus import BACKPACK_GRADE_SLOTS
+            nominal = BACKPACK_GRADE_SLOTS.get(first(item, "grade"), 0)
+        else:
+            try:
+                nominal = int(first(item, "bonus") or 0)
+            except (TypeError, ValueError):
+                nominal = 0
+        groups.setdefault((item_type, char_key), []).append({
+            "index": index, "value": value, "nominal": max(nominal, value),
+            "quality": _v2_quality_value(item),
+            "label": (f"{grade_short(first(item, 'grade'))} · {label}"
+                      + (" · сломан" if value < nominal else "")),
+            "craft": craft_counts.get(craft_key, 0) >= 2 and craft_key in craft_in_inventory,
+            "craft_key": craft_key,
+        })
+
+    duplicates: dict[int, str] = {}
+    craft_pairs: set[int] = set()
+    for (item_type, _), members in groups.items():
+        slots = len(_ITEM_TYPE_TO_SLOTS.get(item_type, [])) or 1
+        # Лучшие первыми; при равенстве — надетый, качественнее, раньше в инвентаре.
+        members.sort(key=lambda m: (-m["value"], m["index"] is not None,
+                                    -m["quality"], m["index"] or 0))
+        # Сколько слотов уже «закрыто» предметами не хуже текущего. Пара для
+        # крафта закрывает ОДИН слот, а не два: после крафта из двух предметов
+        # останется один (иначе при надетом кольце A и втором таком же в
+        # инвентаре кольцо B считалось бы дублем, а после крафта пары второй
+        # палец остался бы пустым). Из трёх одинаковых — два слота.
+        keepers: list[dict] = []
+        craft_seen: dict[tuple, int] = {}
+        for member in members:
+            index = member["index"]
+            if member["craft"]:
+                if index is not None:
+                    craft_pairs.add(index)
+                seen = craft_seen.get(member["craft_key"], 0)
+                craft_seen[member["craft_key"]] = seen + 1
+                if seen % 2 == 0:
+                    keepers.append(member)
+                continue
+            not_worse = [k for k in keepers if k["value"] >= member["nominal"]]
+            if index is not None and len(not_worse) >= slots:
+                duplicates[index] = "; ".join(
+                    f'{"надет" if b["index"] is None else "в инвентаре"} {b["label"]}'
+                    for b in not_worse[:slots])
+                continue
+            keepers.append(member)
+    return duplicates, craft_pairs
+
+
+def _build_v2_inventory_view(state, context: dict) -> dict:
+    """Экран «Инвентарь»: предметы строками, новые сверху.
+
+    Берёт готовые строки `inventory_view` (тот же билдер, что у старого
+    интерфейса: индекс в `state.inventory`, цена продажи с «Торговцем», слоты)
+    и добавляет отображение: значок и название типа, цвет грейда, пометку
+    «сломан» и сравнение с тем, что сейчас надето в подходящем слоте. Фильтр и
+    сортировку применяет `app.js` по data-атрибутам строк — индексы предметов
+    при этом не меняются.
+    """
+    from equipment_bonus import _is_broken
+
+    type_meta = {key: (rank, emoji, label)
+                 for rank, (key, emoji, label) in enumerate(_ITEM_TYPE_GROUP_LABELS)}
+    duplicates, craft_pairs = _v2_inventory_duplicates(state)
+    items = []
+    for row in sorted(context["inventory_view"]["items"],
+                      key=lambda r: r["orig_index"], reverse=True):
+        index = row["orig_index"]
+        if not 0 <= index < len(state.inventory):
+            continue
+        item = state.inventory[index]
+        item_type = row["item_type"]
+        rank, emoji, _ = type_meta.get(item_type, (99, "📦", ""))
+        char_key, bonus_label, bonus_value = _v2_item_bonus(item)
+        # Тип вне таблицы (расходник из магазина) — показываем имя самого предмета.
+        name = _V2_ITEM_TYPE_NAMES.get(item_type) or str(
+            (item.get("item_name") or [item_type])[0]).replace("_", " ").capitalize()
+        # Сравнение с надетым — по строке на каждый подходящий слот (у кольца два).
+        compare = []
+        wear = []
+        for slot in row["eligible_slots"]:
+            slot_label = _EQUIPMENT_SLOT_LABELS.get(slot, slot)
+            worn = getattr(state.equipment, slot, None)
+            entry = {"slot": slot_label, "worn": "", "verdict": ""}
+            if worn:
+                worn_key, worn_label, worn_value = _v2_item_bonus(worn)
+                entry["worn"] = f"{grade_short((worn.get('grade') or [None])[0])} · {worn_label}"
+                if _is_broken(worn):
+                    entry["worn"] += " · сломан"
+                if worn_key == char_key:
+                    entry["verdict"] = ("up" if bonus_value > worn_value
+                                        else "down" if bonus_value < worn_value else "same")
+            compare.append(entry)
+            wear.append({"slot": slot,
+                         "label": "Надеть" if len(row["eligible_slots"]) == 1
+                         else f"На {slot_label.lower()}"})
+        grade = row["grade"]
+        items.append({
+            "index": index,
+            "type": item_type,
+            "type_rank": rank,
+            "emoji": emoji,
+            "name": name,
+            # У расходников грейда нет — плашку не рисуем.
+            "grade": grade_short(grade) if grade in _V2_GRADE_CLASSES else "",
+            "grade_class": _V2_GRADE_CLASSES.get(grade, ""),
+            "grade_rank": _GRADE_ORDER.get(grade, 99),
+            "bonus_label": bonus_label,
+            "bonus_value": bonus_value,
+            "quality": _v2_quality_label(item),
+            "quality_class": _v2_quality_class(item),
+            "quality_value": _v2_quality_value(item),
+            "broken": _is_broken(item),
+            # «Дубли»: причина («надет S · +5 Stamina») или пусто; пара для
+            # крафта дублем не считается и помечается отдельно.
+            "duplicate": duplicates.get(index, ""),
+            "craft_pair": index in craft_pairs,
+            "sell_price": row["sell_price"],
+            "wear": wear,
+            "compare": compare,
+            "title": (f"{name} {grade_short(grade)} · {bonus_label}"
+                      if grade in _V2_GRADE_CLASSES else f"{name} · {bonus_label}"),
+        })
+    counts: dict[str, int] = {}
+    for entry in items:
+        counts[entry["type"]] = counts.get(entry["type"], 0) + 1
+    filters = [{"key": key, "emoji": emoji, "label": label, "count": counts[key]}
+               for key, emoji, label in _ITEM_TYPE_GROUP_LABELS if key in counts]
+    known = {key for key, _, _ in _ITEM_TYPE_GROUP_LABELS}
+    for key in sorted(k for k in counts if k not in known):
+        # У неизвестных типов значок один на всех — различаем подписью.
+        filters.append({"key": key, "emoji": "📦", "label": key, "count": counts[key],
+                        "text": str(key).replace("_", " ").capitalize()})
+    capacity = int(context["inventory_capacity"])
+    return {
+        # Не «items»: в Jinja `inv.items` — это метод словаря.
+        "rows": items,
+        "count": len(items),
+        "capacity": capacity,
+        "used_pct": _v2_pct(len(items), capacity),
+        "full": len(items) >= capacity,
+        "duplicates": len(duplicates),
+        "filters": filters,
+        "sorts": [{"key": key, "label": label} for key, label in _V2_INVENTORY_SORTS],
+    }
+
+
 def _v2_tile_money(amount: float) -> str:
     """Сумма для значка на плитке (ширина ≈ 100 px): `512.25 $`, от 10 000 —
     без копеек (`12 540 $`), от миллиона — `1.25M $`."""
@@ -1796,7 +2083,8 @@ def _v2_tile_money(amount: float) -> str:
 
 
 def _build_v2_view(state, context: dict, screen: str) -> dict:
-    """Данные нового интерфейса поверх обычного dashboard-контекста.
+    """Данные нового интерфейса поверх обычного dashboard-контекста (каждому
+    экрану из `_V2_SCREENS` — свой ключ: work / adventure / gym / bank / inventory).
 
     Только display: ничего не мутирует и не считает игровую логику заново —
     берёт готовые значения из `context`. Общая часть (вкладки, сессии, значки)
@@ -1837,14 +2125,17 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
         tile("forge", "Кузница", "🔨", forge_badge),
         tile("equipment", "Экипировка", "🧥", worn),
     ]
-    # Экраны локаций открываются «из» главного — подсвечена вкладка «Главная».
-    tabs = [
-        {"key": "home", "label": "Главная", "emoji": "🏠", "href": "/v2", "active": True},
-        {"key": "character", "label": "Персонаж", "emoji": "👤", "href": "/#bonuses", "active": False},
-        {"key": "inventory", "label": "Инвентарь", "emoji": "🎒", "href": "/#inventory", "active": False},
-        {"key": "triumphs", "label": "Достижения", "emoji": "🏆", "href": "/#triumphs", "active": False},
+    # Экраны локаций открываются «из» главного — подсвечена вкладка «Главная»;
+    # у экрана-вкладки («Инвентарь») подсвечена своя.
+    tabs: list[dict] = [
+        {"key": "home", "label": "Главная", "emoji": "🏠", "href": "/v2"},
+        {"key": "character", "label": "Персонаж", "emoji": "👤", "href": "/#bonuses"},
+        {"key": "inventory", "label": "Инвентарь", "emoji": "🎒", "href": link("inventory")},
+        {"key": "triumphs", "label": "Достижения", "emoji": "🏆", "href": "/#triumphs"},
     ]
+    active_tab = screen if screen in {tab["key"] for tab in tabs} else "home"
     for tab in tabs:
+        tab["active"] = tab["key"] == active_tab
         tab["img"] = _v2_asset(f'tab-{tab["key"]}')
     sessions = _build_v2_sessions(state, context)
     view = {
@@ -1877,6 +2168,8 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
         view["gym_session"] = next((s for s in sessions if s["kind"] == "training"), None)
     elif screen == "bank":
         view["bank"] = _build_v2_bank_view(state, context)
+    elif screen == "inventory":
+        view["inventory"] = _build_v2_inventory_view(state, context)
     return view
 
 
