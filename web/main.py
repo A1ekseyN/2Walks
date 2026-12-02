@@ -1359,6 +1359,7 @@ _V2_SCREENS: dict[str, dict[str, str]] = {
     "work": {"fragment": "v2/_work_fragment.html", "title": "Работа"},
     "adventure": {"fragment": "v2/_adventure_fragment.html", "title": "Приключение"},
     "gym": {"fragment": "v2/_gym_fragment.html", "title": "Спортзал"},
+    "bank": {"fragment": "v2/_bank_fragment.html", "title": "Банк"},
 }
 # Сколько секунд после успешной синхронизации переход между экранами
 # обходится без нового похода в Sheets.
@@ -1380,9 +1381,12 @@ def _v2_screen(request: Request) -> Optional[str]:
     return None
 
 
-def _v2_money(amount: float) -> str:
-    """Деньги в новом интерфейсе: `1 770.90` (разряды через пробел, как шаги)."""
-    return format_money(amount).replace(",", " ")
+def _v2_money(amount: float, decimals: int = 2) -> str:
+    """Деньги в новом интерфейсе: `1 770.90` (разряды через пробел, как шаги).
+
+    `decimals` — знаков после точки; 3 — для мелких сумм вроде процентов за
+    день (`0.098`), где два знака округляют слишком грубо."""
+    return format_money(amount, decimals).replace(",", " ")
 
 
 templates.env.filters["v2money"] = _v2_money
@@ -1670,6 +1674,127 @@ def _build_v2_gym_view(state, context: dict) -> dict:
     return {"active": training, "groups": groups}
 
 
+# Быстрые суммы в формах Банка: доля от доступного максимума.
+_V2_BANK_SHARES: tuple[tuple[str, float], ...] = (("25%", 0.25), ("50%", 0.5))
+
+
+def _v2_bank_op(key: str, tab: str, verb: str, action: str, maximum: float, *,
+                empty: str, all_action: str = "", all_amount: float = 0.0,
+                confirm: str = "") -> dict:
+    """Одна операция Банка для формы: поле суммы, быстрые суммы, кнопка.
+
+    `maximum` — сколько можно указать в поле (целые $, как принимает сервер).
+    `all_action` — адрес операции «всё до копейки» (`*_all`); она доступна при
+    `all_amount > 0`, даже если целого доллара нет (в кошельке 0.40 $).
+    `empty` — причина, по которой операция сейчас невозможна (подсказка серой кнопки).
+    """
+    from math import floor
+
+    limit = max(0, floor(maximum))
+    # Меньше полцента не предлагаем: на кнопке было бы «всё · 0.00 $».
+    has_all = bool(all_action) and all_amount >= 0.005
+    chips = []
+    for label, share in _V2_BANK_SHARES:
+        amount = floor(limit * share)
+        if amount >= 1:
+            chips.append({"label": label, "amount": amount, "all": False})
+    if limit >= 1:
+        chips.append({"label": "Всё", "amount": limit, "all": has_all})
+    return {
+        "key": key, "tab": tab, "verb": verb, "action": action,
+        "max": limit, "chips": chips,
+        # Есть что отправить: целая сумма в поле или хотя бы «всё» из копеек.
+        "usable": limit >= 1 or has_all,
+        "all_action": all_action if has_all else "",
+        "all_amount": all_amount if has_all else 0.0,
+        "empty": empty, "confirm": confirm,
+    }
+
+
+def _build_v2_bank_view(state, context: dict) -> dict:
+    """Экран «Банк»: две карточки (депозит, кредит), в каждой — две операции.
+
+    Суммы, ставки и «можно ли» — из готового `bank_view` (тот же билдер, что у
+    старого интерфейса) и чистых функций `bank.py`; здесь только раскладка для
+    формы и «сколько в день» (годовая ставка / 365 — для наглядности, это не
+    отдельная механика: проценты по-прежнему начисляются непрерывно).
+    """
+    from math import ceil, floor
+    from bank import can_open_deposit
+
+    bv = context["bank_view"]
+    money = max(0.0, float(state.money))
+    deposit = float(bv["deposit_accrued_preview"])
+    loan = float(bv["loan_accrued_preview"])
+    limit = int(bv["max_loan_amount"])
+    # Свободный лимит — от долга с копейками: при долге 100.50 $ и лимите 1500
+    # взять можно 1399, а не 1400 (сервер сверяет сумму с лимитом точно).
+    loan_room = max(0, floor(limit - loan)) if limit > 0 else 0
+
+    deposit_open = can_open_deposit(state)
+    deposit_ops = []
+    if deposit_open:
+        deposit_ops.append(_v2_bank_op(
+            "in", "Внести", "Внести", "/web/bank/deposit", money,
+            all_action="/web/bank/deposit_all", all_amount=money,
+            empty="В кошельке нет денег."))
+        deposit_ops.append(_v2_bank_op(
+            "out", "Снять", "Снять", "/web/bank/withdraw", deposit if bv["can_withdraw"] else 0,
+            all_action="/web/bank/withdraw_all" if bv["can_withdraw"] else "",
+            all_amount=deposit, empty="На депозите пусто."))
+
+    rate_loan = float(bv["rate_loan_pct"])
+    loan_ops = []
+    if limit > 0:
+        loan_ops.append(_v2_bank_op(
+            "take", "Взять", "Взять", "/web/bank/take_loan",
+            loan_room if bv["can_take_loan"] else 0,
+            empty="Кредитный лимит исчерпан.",
+            confirm=(f"Взять кредит под {rate_loan:.1f}% годовых? "
+                     "Проценты начисляются каждую секунду.")))
+    if limit > 0 or loan > 0:
+        can_close = bv["can_repay_loan"] and money >= loan
+        loan_ops.append(_v2_bank_op(
+            "repay", "Погасить", "Погасить", "/web/bank/repay_loan",
+            min(floor(money), ceil(loan)) if bv["can_repay_loan"] else 0,
+            all_action="/web/bank/repay_all" if can_close else "",
+            all_amount=loan,
+            empty="Долга нет." if loan <= 0 else "В кошельке нет денег на погашение."))
+
+    rate_deposit = float(bv["rate_deposit_pct"])
+    return {
+        "locked": bool(bv["locked_reason"]),
+        "deposit": {
+            "amount": deposit,
+            "rate_pct": rate_deposit,
+            "per_day": deposit * rate_deposit / 100.0 / 365.0,
+            "earned": float(state.bank.total_interest_earned),
+            "open": deposit_open,
+            "ops": deposit_ops,
+        },
+        "loan": {
+            "amount": loan,
+            "rate_pct": rate_loan,
+            "per_day": loan * rate_loan / 100.0 / 365.0,
+            "limit": limit,
+            "room": loan_room,
+            "used_pct": _v2_pct(min(loan, limit), limit) if limit > 0 else 0.0,
+            "open": limit > 0,
+            "ops": loan_ops,
+        },
+    }
+
+
+def _v2_tile_money(amount: float) -> str:
+    """Сумма для значка на плитке (ширина ≈ 100 px): `512.25 $`, от 10 000 —
+    без копеек (`12 540 $`), от миллиона — `1.25M $`."""
+    if amount >= 1_000_000:
+        return f"{amount / 1_000_000:.2f}M $"
+    if amount >= 10_000:
+        return f"{_v2_money(amount, 0)} $"
+    return f"{_v2_money(amount)} $"
+
+
 def _build_v2_view(state, context: dict, screen: str) -> dict:
     """Данные нового интерфейса поверх обычного dashboard-контекста.
 
@@ -1682,8 +1807,9 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
     def link(key: str) -> str:
         return f"/v2/{key}" if key in _V2_SCREENS else f"/#{key}"
 
-    def tile(key: str, label: str, emoji: str, badge: str = "") -> dict:
-        return {"key": key, "label": label, "emoji": emoji, "badge": badge,
+    def tile(key: str, label: str, emoji: str, badge: str = "", debt: str = "") -> dict:
+        # `debt` — второй значок, красный, в нижнем углу (долг по кредиту).
+        return {"key": key, "label": label, "emoji": emoji, "badge": badge, "debt": debt,
                 "href": link(key), "img": _v2_asset(f"tile-{key}")}
 
     running = "идёт"
@@ -1692,12 +1818,22 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
         forge_badge = "🔒"
     else:
         forge_badge = running if state.forge.active else ""
+    # Банк: сверху — сколько на депозите, снизу красным — долг; суммы меньше
+    # цента не показываем («0.00 $» ничего не сообщает).
+    bank_view = context["bank_view"]
+    bank_deposit = float(bank_view.get("deposit_accrued_preview") or 0.0)
+    bank_loan = float(bank_view.get("loan_accrued_preview") or 0.0)
+    if bank_deposit >= 0.005:
+        bank_badge = _v2_tile_money(bank_deposit)
+    else:
+        bank_badge = "🔒" if bank_view.get("locked_reason") else ""
+    bank_debt = f"−{_v2_tile_money(bank_loan)}" if bank_loan >= 0.005 else ""
     worn = f'{context["equipment_worn"]}/{context["equipment_total_slots"]}'
     tiles = [
         tile("work", "Работа", "💼", running if state.work.active else ""),
         tile("adventure", "Приключение", "🏞", running if state.adventure.active else ""),
         tile("gym", "Спортзал", "🏋", running if state.training.active else ""),
-        tile("bank", "Банк", "🏦", "🔒" if context["bank_view"].get("locked_reason") else ""),
+        tile("bank", "Банк", "🏦", bank_badge, bank_debt),
         tile("forge", "Кузница", "🔨", forge_badge),
         tile("equipment", "Экипировка", "🧥", worn),
     ]
@@ -1739,6 +1875,8 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
     elif screen == "gym":
         view["gym"] = _build_v2_gym_view(state, context)
         view["gym_session"] = next((s for s in sessions if s["kind"] == "training"), None)
+    elif screen == "bank":
+        view["bank"] = _build_v2_bank_view(state, context)
     return view
 
 

@@ -178,4 +178,99 @@
     }
     document.addEventListener("DOMContentLoaded", restoreRemembered);
     document.body.addEventListener("htmx:afterSwap", restoreRemembered);
+
+    /* Ссылка, которая заранее выбирает запоминаемый блок на другом экране:
+       <a data-remember-set="ключ" data-remember-value="значение"> (из Банка —
+       в Спортзал с раскрытой группой «Банк»). */
+    document.body.addEventListener("click", function (e) {
+        var link = e.target.closest && e.target.closest("[data-remember-set]");
+        if (link) remember(link.dataset.rememberSet, link.dataset.rememberValue);
+    });
+
+    /* Экран «Банк»: формы операций свёрнуты; кнопка [data-bank-tab] раскрывает
+       свою панель [data-bank-pane], повторное нажатие сворачивает. Раскрыта одна
+       форма на весь экран. Что раскрыто, помним до ухода со страницы: после
+       ответа сервера экран перерисовывается свёрнутым, а второе снятие подряд
+       не должно требовать лишнего нажатия. Если операция стала невозможной
+       (кнопка серая, панели нет) — остаётся свёрнуто. */
+    var bankOpen = null; /* {card: id карточки, op: ключ операции} */
+    function renderBankPanes() {
+        document.querySelectorAll("[data-bank-ops]").forEach(function (box) {
+            var card = box.closest("[id]");
+            var cardId = card ? card.id : "";
+            box.querySelectorAll("[data-bank-tab]").forEach(function (btn) {
+                var op = btn.getAttribute("data-bank-tab");
+                var pane = box.querySelector('[data-bank-pane="' + op + '"]');
+                var on = !!(bankOpen && bankOpen.card === cardId && bankOpen.op === op && pane && !btn.disabled);
+                btn.classList.toggle("is-on", on);
+                btn.setAttribute("aria-expanded", on ? "true" : "false");
+                if (pane) pane.hidden = !on;
+            });
+        });
+    }
+    document.body.addEventListener("click", function (e) {
+        var btn = e.target.closest && e.target.closest("[data-bank-tab]");
+        if (!btn || btn.disabled) return;
+        var card = btn.closest("[id]");
+        var next = { card: card ? card.id : "", op: btn.getAttribute("data-bank-tab") };
+        bankOpen = (bankOpen && bankOpen.card === next.card && bankOpen.op === next.op) ? null : next;
+        renderBankPanes();
+    });
+    document.addEventListener("DOMContentLoaded", renderBankPanes);
+    document.body.addEventListener("htmx:afterSwap", renderBankPanes);
+
+    /* Поле суммы с быстрыми суммами: <form data-amount-form data-amount-verb>,
+       <input data-amount-input>, кнопки <button data-amount-chip data-amount>,
+       подпись основной кнопки [data-amount-label]. Быстрая сумма только
+       подставляет число. Кнопка с data-amount-all («Всё») ещё и включает режим
+       .is-all: вместо основной кнопки показывается «… всё · сумма» — она уходит
+       на отдельный адрес и забирает копейки. Правка поля руками режим снимает. */
+    function groupDigits(n) {
+        return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+    }
+    function renderAmount(form, chip) {
+        var input = form.querySelector("[data-amount-input]");
+        var label = form.querySelector("[data-amount-label]");
+        var value = input ? parseInt(input.value, 10) : NaN;
+        var verb = form.getAttribute("data-amount-verb") || "";
+        if (label) label.textContent = value > 0 ? verb + " " + groupDigits(value) + " $" : verb;
+        form.classList.toggle("is-all", !!(chip && chip.hasAttribute("data-amount-all")));
+        form.querySelectorAll("[data-amount-chip]").forEach(function (other) {
+            other.classList.toggle("is-on", other === chip);
+        });
+    }
+    document.body.addEventListener("click", function (e) {
+        var chip = e.target.closest && e.target.closest("[data-amount-chip]");
+        if (!chip) return;
+        var form = chip.closest("[data-amount-form]");
+        var input = form && form.querySelector("[data-amount-input]");
+        if (!input) return;
+        input.value = chip.getAttribute("data-amount");
+        renderAmount(form, chip);
+    });
+    document.body.addEventListener("input", function (e) {
+        if (!e.target.matches || !e.target.matches("[data-amount-input]")) return;
+        var form = e.target.closest("[data-amount-form]");
+        if (form) renderAmount(form, null);
+    });
+    /* Enter в поле при включённом «всё»: отправляем ту операцию, что написана
+       на видимой кнопке, а не обычную с целой суммой (скрытая основная кнопка
+       остаётся кнопкой формы по умолчанию). */
+    document.addEventListener("submit", function (e) {
+        var form = e.target;
+        if (!form.matches || !form.matches("[data-amount-form].is-all")) return;
+        var all = form.querySelector(".amount-all");
+        if (!all) return;
+        e.preventDefault();
+        e.stopPropagation();
+        all.click();
+    }, true);
+    /* Браузер может вернуть введённую сумму («Назад») — подпись кнопки сверяем. */
+    function syncAmounts() {
+        document.querySelectorAll("[data-amount-form]").forEach(function (form) {
+            if (!form.classList.contains("is-all")) renderAmount(form, null);
+        });
+    }
+    document.addEventListener("DOMContentLoaded", syncAmounts);
+    window.addEventListener("pageshow", syncAmounts);
 })();

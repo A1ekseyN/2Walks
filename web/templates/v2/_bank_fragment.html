@@ -1,0 +1,134 @@
+{# Экран «Банк» нового интерфейса (/v2/bank). Рендерится в #status-bar: при
+   загрузке страницы и как ответ на действие, пришедшее с этого экрана
+   (заголовок X-2Walks-UI: v2:bank). Данные — `v2.bank` (_build_v2_bank_view)
+   поверх того же `bank_view`, что у секции «Банк» старого интерфейса.
+
+   Действия — те же endpoint'ы: POST /web/bank/{deposit, deposit_all, withdraw,
+   withdraw_all, take_loan, repay_loan, repay_all}.
+
+   В карточке — кнопки операций; форма (поле суммы и кнопка) раскрывается по
+   нажатию и по умолчанию свёрнута.
+   Быстрые суммы подставляют число в поле, ничего не отправляя. «Всё» там, где
+   есть операция «до копейки», меняет кнопку на «… всё · сумма» — она уходит
+   на *_all (поле принимает только целые $). Подтверждение — только у кредита. #}
+{% import "v2/_macros.html" as ui with context %}
+
+{# Форма одной операции. op — из _v2_bank_op. #}
+{% macro amount_form(op) -%}
+{% if op.max >= 1 %}
+<form hx-post="{{ op.action }}" hx-target="#status-bar" hx-swap="innerHTML"
+      {% if op.confirm %}hx-confirm="{{ op.confirm }}"{% endif %}
+      class="amount-form" data-amount-form data-amount-verb="{{ op.verb }}">
+    <div class="amount-row">
+        <input type="number" name="amount" inputmode="numeric" min="1" max="{{ op.max }}" step="1"
+               placeholder="Сумма, до {{ ui.num(op.max) }} $" required autocomplete="off"
+               aria-label="Сумма" data-amount-input>
+        <span class="amount-unit" aria-hidden="true">$</span>
+    </div>
+    <div class="chips amount-chips">
+        {% for c in op.chips %}
+        <button type="button" class="chip-btn" data-amount-chip data-amount="{{ c.amount }}"
+                {% if c.all %}data-amount-all{% endif %}>{{ c.label }}</button>
+        {% endfor %}
+    </div>
+    <button type="submit" class="btn btn-wide amount-main" data-amount-label>{{ op.verb }}</button>
+    {% if op.all_action %}
+    {# Показывается вместо основной кнопки после нажатия «Всё» (класс .is-all). #}
+    <button type="button" class="btn btn-wide amount-all" hx-post="{{ op.all_action }}">
+        {{ op.verb }} всё · {{ op.all_amount|v2money }} $
+    </button>
+    {% endif %}
+</form>
+{% elif op.all_action %}
+{# Целого доллара нет, но копейки есть — только «всё». #}
+<form hx-post="{{ op.all_action }}" hx-target="#status-bar" hx-swap="innerHTML" class="amount-form">
+    <button type="submit" class="btn btn-wide">{{ op.verb }} всё · {{ op.all_amount|v2money }} $</button>
+</form>
+{% endif %}
+{%- endmacro %}
+
+{# Кнопки операций + свёрнутые формы. Экран чаще открывают посмотреть, чем
+   что-то сделать, поэтому формы скрыты: кнопка раскрывает свою, повторное
+   нажатие сворачивает (app.js, data-bank-tab / data-bank-pane). Операция,
+   которая сейчас невозможна, — серая кнопка с причиной в подсказке. #}
+{% macro ops_block(ops) -%}
+<div class="bank-ops" data-bank-ops>
+    <div class="bank-actions">
+        {% for op in ops %}
+        <button type="button" class="btn btn-ghost bank-act" data-bank-tab="{{ op.key }}" aria-expanded="false"
+                {% if not op.usable %}disabled title="{{ op.empty }}"{% endif %}>{{ op.tab }}</button>
+        {% endfor %}
+    </div>
+    {% for op in ops if op.usable %}
+    <div class="bank-pane" data-bank-pane="{{ op.key }}" hidden>
+        {{ amount_form(op) }}
+    </div>
+    {% endfor %}
+</div>
+{%- endmacro %}
+
+{{ ui.screen_header(v2.title) }}
+
+{% include "v2/_notices.html" %}
+
+{% set b = v2.bank %}
+{% set d = b.deposit %}
+{% set l = b.loan %}
+
+{# ---------- Депозит ---------- #}
+<section class="card panel bank-card{% if not d.open %} bank-locked{% endif %}" id="bank-deposit">
+    <div class="bank-head">
+        <h2 class="panel-title"><span aria-hidden="true">💰</span> Депозит</h2>
+        {% if d.open %}<span class="bank-rate">{{ '%.1f' % d.rate_pct }}% годовых</span>
+        {% else %}<span class="bank-rate bank-rate-off"><span aria-hidden="true">🔒</span> закрыт</span>{% endif %}
+    </div>
+    {% if d.open or d.amount > 0 %}
+    <div class="bank-sum">{{ d.amount|v2money }} $</div>
+    <p class="bank-sub">
+        {# Три знака: при небольшом депозите это доли цента (0.098 $).
+           Совсем нулевое не показываем. #}
+        {% if d.per_day >= 0.0005 %}<span class="bank-plus">≈ +{{ d.per_day|v2money(3) }} $ в день</span>{% endif %}
+        {% if d.earned >= 0.01 %}<span>заработано за всё время: +{{ d.earned|v2money }} $</span>{% endif %}
+        {% if d.amount <= 0 and d.earned < 0.01 %}<span>Внеси деньги — проценты начисляются каждую секунду.</span>{% endif %}
+    </p>
+    {% endif %}
+    {% if d.open %}
+    {{ ops_block(d.ops) }}
+    {% else %}
+    <p class="hint">Прокачай навык <b>Banking Interest Rate</b> — он открывает депозит и задаёт ставку: +1% годовых за уровень.</p>
+    <a href="/v2/gym" class="btn btn-ghost btn-wide bank-gym" data-remember-set="gym-group" data-remember-value="bank">В Спортзал</a>
+    {% endif %}
+</section>
+
+{# ---------- Кредит ---------- #}
+<section class="card panel bank-card{% if not l.open %} bank-locked{% endif %}" id="bank-loan">
+    <div class="bank-head">
+        <h2 class="panel-title"><span aria-hidden="true">💸</span> Кредит</h2>
+        {% if l.open or l.amount > 0 %}<span class="bank-rate bank-rate-loan">{{ '%.1f' % l.rate_pct }}% годовых</span>
+        {% else %}<span class="bank-rate bank-rate-off"><span aria-hidden="true">🔒</span> закрыт</span>{% endif %}
+    </div>
+    {% if l.open or l.amount > 0 %}
+    <div class="bank-sum{% if l.amount > 0 %} bank-debt{% endif %}">{{ l.amount|v2money }} $</div>
+    {% if l.per_day >= 0.0005 %}
+    <p class="bank-sub"><span class="bank-minus">≈ −{{ l.per_day|v2money(3) }} $ в день</span></p>
+    {% endif %}
+    {% endif %}
+    {% if l.open %}
+    <div class="bank-limit">
+        <div class="bank-limit-text">
+            <span>Лимит {{ ui.num(l.limit) }} $</span>
+            <span>доступно {{ ui.num(l.room) }} $</span>
+        </div>
+        <progress class="bar bar-yellow" value="{{ '%.2f' % l.used_pct }}" max="100" aria-label="Занято лимита"></progress>
+    </div>
+    {% endif %}
+    {% if l.ops %}
+    {{ ops_block(l.ops) }}
+    {% endif %}
+    {% if not l.open %}
+    <p class="hint">Прокачай навык <b>Loan Capacity</b> — каждый уровень даёт 100 $ кредитного лимита. <b>Loan Interest Reduction</b> снижает ставку.</p>
+    <a href="/v2/gym" class="btn btn-ghost btn-wide bank-gym" data-remember-set="gym-group" data-remember-value="bank">В Спортзал</a>
+    {% endif %}
+</section>
+
+{% include "v2/_tabbar.html" %}

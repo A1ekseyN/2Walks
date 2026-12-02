@@ -146,6 +146,7 @@
             <span class="tile-art">
                 {% if t.img %}<img src="{{ t.img }}" alt="">{% else %}<span aria-hidden="true">{{ t.emoji }}</span>{% endif %}
                 {% if t.badge %}<span class="tile-badge">{{ t.badge }}</span>{% endif %}
+                {% if t.debt %}<span class="tile-badge tile-badge-debt">{{ t.debt }}</span>{% endif %}
             </span>
             <span class="tile-label">{{ t.label }}</span>
         </a>

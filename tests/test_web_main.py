@@ -10,6 +10,8 @@ Auto-fixture ``patch_sheets_load`` мокает ``GameStateRepo.load`` для в
 не ходил в реальный Sheets.
 """
 
+import re
+import time
 from datetime import datetime, timedelta
 
 import pytest
@@ -6790,9 +6792,10 @@ def test_v2_tile_and_tab_links_point_to_existing_old_sections():
         new = client.get("/v2").text
         old = client.get("/").text
     targets = set(re.findall(r'class="(?:tile|tab)[^"]*" href="/#([a-z-]+)"', new))
-    # «Работа», «Приключение», «Спортзал» уже имеют экраны в новом интерфейсе —
-    # их плитки туда и ведут.
-    assert targets == {"bank", "forge", "equipment", "bonuses", "inventory", "triumphs"}
+    # «Работа», «Приключение», «Спортзал», «Банк» уже имеют экраны в новом
+    # интерфейсе — их плитки туда и ведут.
+    assert targets == {"forge", "equipment", "bonuses", "inventory", "triumphs"}
+    assert 'class="tile tile-bank" href="/v2/bank"' in new
     assert 'class="tile tile-gym" href="/v2/gym"' in new
     assert 'class="tile tile-work" href="/v2/work"' in new
     assert 'class="tile tile-adventure" href="/v2/adventure"' in new
@@ -7869,3 +7872,329 @@ def test_v2_gym_finish_button_for_expired_timer():
     assert 'hx-get="/status"' in btn and 'hx-disabled-elt="this"' in btn
     js = (__import__("pathlib").Path(__file__).parent.parent / "web/static/v2/app.js").read_text(encoding="utf-8")
     assert "function syncClaims()" in js and "claimOffset" in js
+
+
+# ----- 4.69.2.4: экран «Банк» нового интерфейса -----
+
+_V2_BANK = {"X-2Walks-UI": "v2:bank"}
+
+
+def _bank_view(state):
+    """`v2.bank` так, как его получает шаблон."""
+    from web.main import _build_bank_view, _build_v2_bank_view
+    return _build_v2_bank_view(state, {"bank_view": _build_bank_view(state)})
+
+
+def _bank_ops(card):
+    return {op["key"]: op for op in card["ops"]}
+
+
+def test_v2_bank_screen_renders_both_cards():
+    _setup_state(_state_for_bank(money=1000.0, banking=12, loan_capacity=15, loan_reduction=15))
+    with TestClient(app) as client:
+        response = client.get("/v2/bank")
+    assert response.status_code == 200
+    body = response.text
+    assert '<h1 class="screen-title">Банк</h1>' in body
+    assert '"X-2Walks-UI": "v2:bank"' in body.split("<body", 1)[1].split(">", 1)[0]
+    assert 'id="bank-deposit"' in body and 'id="bank-loan"' in body
+    assert '<span class="bank-rate">12.0% годовых</span>' in body
+    assert '<span class="bank-rate bank-rate-loan">85.0% годовых</span>' in body
+    assert '<span>Лимит 1 500 $</span>' in body and '<span>доступно 1 500 $</span>' in body
+    for action in ('deposit', 'deposit_all', 'take_loan'):
+        assert f'hx-post="/web/bank/{action}"' in body
+    # Пустой депозит и нет долга: снимать и гасить нечего — подсказки вместо форм.
+    assert 'На депозите пусто.' in body and 'Долга нет.' in body
+    assert 'hx-post="/web/bank/withdraw"' not in body and 'hx-post="/web/bank/repay_loan"' not in body
+    assert 'class="tiles"' not in body and 'id="stats"' not in body
+
+
+def test_v2_home_tile_leads_to_bank_screen():
+    _setup_state(_state_for_bank())
+    with TestClient(app) as client:
+        body = client.get("/v2").text
+    assert 'href="/v2/bank"' in body and 'href="/#bank"' not in body
+
+
+def test_v2_bank_confirm_only_on_take_loan():
+    state = _state_for_bank(money=500.0, loan_reduction=20)
+    state.bank.deposit_amount = 300.0
+    state.bank.deposit_last_interest_ts = time.time()
+    state.bank.loan_amount = 200.0
+    state.bank.loan_last_interest_ts = time.time()
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_BANK).text
+    assert body.count('hx-confirm=') == 1
+    form = body.split('hx-post="/web/bank/take_loan"', 1)[1].split('>', 1)[0]
+    assert 'hx-confirm="Взять кредит под 80.0% годовых? Проценты начисляются каждую секунду."' in form
+    for action in ('deposit', 'deposit_all', 'withdraw', 'withdraw_all', 'take_loan',
+                   'repay_loan', 'repay_all'):
+        assert body.count(f'hx-post="/web/bank/{action}"') == 1, action
+
+
+def test_v2_bank_quick_amounts_and_all():
+    state = _state_for_bank(money=1000.75)
+    view = _bank_view(state)
+    op = _bank_ops(view["deposit"])["in"]
+    assert op["max"] == 1000
+    assert op["chips"] == [
+        {"label": "25%", "amount": 250, "all": False},
+        {"label": "50%", "amount": 500, "all": False},
+        {"label": "Всё", "amount": 1000, "all": True},
+    ]
+    # «Всё» уходит на отдельный адрес и забирает копейки.
+    assert op["all_action"] == "/web/bank/deposit_all" and op["all_amount"] == 1000.75
+
+
+def test_v2_bank_small_amounts_drop_duplicate_chips():
+    view = _bank_view(_state_for_bank(money=1.0))
+    op = _bank_ops(view["deposit"])["in"]
+    assert [c["label"] for c in op["chips"]] == ["Всё"]
+    view = _bank_view(_state_for_bank(money=3.0))
+    assert [(c["label"], c["amount"]) for c in _bank_ops(view["deposit"])["in"]["chips"]] == [
+        ("50%", 1), ("Всё", 3)]
+
+
+def test_v2_bank_cents_only_offers_just_all_button():
+    state = _state_for_bank(money=0.4)
+    _setup_state(state)
+    op = _bank_ops(_bank_view(state)["deposit"])["in"]
+    assert op["max"] == 0 and op["chips"] == [] and op["all_action"] == "/web/bank/deposit_all"
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_BANK).text
+    pane = body.split('data-bank-pane="in"', 1)[1].split('id="bank-loan"', 1)[0]
+    assert 'Внести всё · 0.40 $' in pane and 'data-amount-input' not in pane
+    assert op["usable"]
+
+
+def test_v2_bank_empty_wallet_shows_hint():
+    op = _bank_ops(_bank_view(_state_for_bank(money=0.0))["deposit"])["in"]
+    assert op["max"] == 0 and not op["all_action"] and op["empty"] == "В кошельке нет денег."
+
+
+def test_v2_bank_loan_room_counts_cents_of_debt():
+    """Долг 100.50 при лимите 1000: взять можно 899 — 900 сервер отклонит."""
+    from web.main import _validate_and_apply_bank_op
+    state = _state_for_bank(money=0.0)
+    state.bank.loan_amount = 100.5
+    state.bank.loan_last_interest_ts = time.time()
+    view = _bank_view(state)
+    assert view["loan"]["room"] == 899
+    assert _bank_ops(view["loan"])["take"]["max"] == 899
+    _setup_state(state)
+    assert 'Не удалось взять кредит' in _validate_and_apply_bank_op(state, 'take_loan', 900)
+    assert _validate_and_apply_bank_op(state, 'take_loan', 899) is None
+
+
+def test_v2_bank_repay_all_only_when_wallet_covers_debt():
+    state = _state_for_bank(money=50.0)
+    state.bank.loan_amount = 200.0
+    state.bank.loan_last_interest_ts = time.time()
+    view = _bank_view(state)
+    op = _bank_ops(view["loan"])["repay"]
+    assert op["max"] == 50 and not op["all_action"]
+    assert op["chips"][-1] == {"label": "Всё", "amount": 50, "all": False}
+    state.money = 500.0
+    state.bank.loan_amount = 200.5
+    op = _bank_ops(_bank_view(state)["loan"])["repay"]
+    assert op["max"] == 201                            # ceil(долг): такая сумма закрывает кредит
+    assert op["all_action"] == "/web/bank/repay_all"
+    assert op["all_amount"] == pytest.approx(200.5, abs=0.01)
+
+
+def test_v2_bank_per_day_and_used_limit():
+    state = _state_for_bank(banking=10, loan_capacity=10, loan_reduction=0)
+    state.bank.deposit_amount = 3650.0
+    state.bank.deposit_last_interest_ts = time.time()
+    state.bank.loan_amount = 365.0
+    state.bank.loan_last_interest_ts = time.time()
+    state.bank.total_interest_earned = 12.34
+    view = _bank_view(state)
+    assert view["deposit"]["per_day"] == pytest.approx(1.0, abs=0.001)   # 3650 × 10% / 365
+    assert view["loan"]["per_day"] == pytest.approx(1.0, abs=0.001)      # 365 × 100% / 365
+    assert view["loan"]["used_pct"] == pytest.approx(36.5, abs=0.01)
+    assert view["deposit"]["earned"] == 12.34
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_BANK).text
+    assert '≈ +1.000 $ в день' in body and '≈ −1.000 $ в день' in body
+    assert 'заработано за всё время: +12.34 $' in body
+    assert 'class="bank-sum bank-debt"' in body
+
+
+def test_v2_bank_locked_without_skills_links_to_gym_group():
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    _setup_state(state)
+    view = _bank_view(state)
+    assert view["locked"] and not view["deposit"]["ops"] and not view["loan"]["ops"]
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_BANK).text
+    assert body.count('data-remember-set="gym-group" data-remember-value="bank"') == 2
+    assert 'Banking Interest Rate' in body and 'Loan Capacity' in body
+    assert 'hx-post="/web/bank/' not in body
+    assert body.count('bank-locked') == 2
+
+
+def test_v2_bank_gym_link_targets_existing_group():
+    from web.main import _V2_GYM_GROUPS
+    assert "bank" in [key for key, _, _, _ in _V2_GYM_GROUPS]
+
+
+def test_v2_bank_debt_without_capacity_can_still_be_repaid():
+    state = _state_for_bank(money=500.0, loan_capacity=0)
+    state.bank.loan_amount = 100.0
+    state.bank.loan_last_interest_ts = time.time()
+    view = _bank_view(state)
+    assert [op["key"] for op in view["loan"]["ops"]] == ["repay"]
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_BANK).text
+    assert 'hx-post="/web/bank/repay_loan"' in body and 'hx-post="/web/bank/take_loan"' not in body
+    assert body.split('id="bank-loan"', 1)[1].count('data-bank-tab=') == 1   # одна кнопка
+
+
+def test_v2_bank_deposit_keeps_player_on_bank_screen():
+    state = _state_for_bank(money=1000.0)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/bank/deposit", data={"amount": 400}, headers=_V2_BANK).text
+    assert state.money == pytest.approx(600.0) and state.bank.deposit_amount == pytest.approx(400.0, abs=0.01)
+    assert 'id="bank-deposit"' in body and '<div class="bank-sum">400.00 $</div>' in body
+    assert 'class="tiles"' not in body and 'id="bank"' not in body
+    # Теперь есть что снимать: форма «Снять» на месте.
+    assert 'hx-post="/web/bank/withdraw"' in body and 'hx-post="/web/bank/withdraw_all"' in body
+
+
+def test_v2_bank_error_is_visible_on_screen():
+    state = _state_for_bank(money=10.0)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/bank/deposit", data={"amount": 400}, headers=_V2_BANK).text
+    assert 'class="note note-error"' in body and 'Недостаточно денег' in body
+    assert state.money == 10.0 and 'id="bank-deposit"' in body
+
+
+def test_v2_bank_forms_collapsed_until_asked():
+    """Экран открывают чаще посмотреть: все формы свёрнуты, кнопки не нажаты."""
+    state = _state_for_bank(money=500.0)
+    state.bank.deposit_amount = 300.0
+    state.bank.deposit_last_interest_ts = time.time()
+    state.bank.loan_amount = 100.0
+    state.bank.loan_last_interest_ts = time.time()
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_BANK).text
+    assert body.count('data-bank-pane=') == 4
+    for key in ("in", "out", "take", "repay"):
+        assert f'data-bank-pane="{key}" hidden>' in body
+        assert re.search(rf'data-bank-tab="{key}" aria-expanded="false"\s*>', body)
+    assert 'is-on' not in body and 'disabled' not in body
+
+
+def test_v2_bank_impossible_operation_is_disabled_button_without_form():
+    state = _state_for_bank(money=0.0)
+    state.bank.deposit_amount = 300.0
+    state.bank.deposit_last_interest_ts = time.time()
+    view = _bank_view(state)
+    usable = {op["key"]: op["usable"] for card in ("deposit", "loan") for op in view[card]["ops"]}
+    assert usable == {"in": False, "out": True, "take": True, "repay": False}
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_BANK).text
+    assert re.search(r'data-bank-tab="in" aria-expanded="false"\s+disabled title="В кошельке нет денег."', body)
+    assert re.search(r'data-bank-tab="repay" aria-expanded="false"\s+disabled title="Долга нет."', body)
+    assert 'data-bank-pane="in"' not in body and 'data-bank-pane="repay"' not in body
+    assert 'data-bank-pane="out" hidden>' in body and 'data-bank-pane="take" hidden>' in body
+
+
+def test_v2_bank_amount_form_markup():
+    """Разметка, на которой держится JS поля суммы и путь «всё до копейки»."""
+    _setup_state(_state_for_bank(money=1000.75))
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_BANK).text
+    pane = body.split('data-bank-pane="in"', 1)[1].split('data-bank-pane="out"', 1)[0]
+    assert 'data-amount-form data-amount-verb="Внести"' in pane
+    assert 'max="1000"' in pane and 'data-amount-input' in pane
+    for amount in (250, 500):
+        assert re.search(rf'<button type="button" class="chip-btn" data-amount-chip data-amount="{amount}"\s*>', pane)
+    assert re.search(r'data-amount-chip data-amount="1000"\s+data-amount-all>Всё<', pane)
+    assert 'class="btn btn-wide amount-main" data-amount-label>Внести<' in pane
+    all_btn = pane.split('amount-all"', 1)[1]
+    assert all_btn.startswith(' hx-post="/web/bank/deposit_all"') and 'Внести всё · 1 000.75 $' in all_btn
+    assert '<button type="button" class="btn btn-wide amount-all"' in pane
+
+
+def test_v2_bank_withdraw_operation():
+    state = _state_for_bank(money=0.0)
+    state.bank.deposit_amount = 300.6
+    state.bank.deposit_last_interest_ts = None
+    op = _bank_ops(_bank_view(state)["deposit"])["out"]
+    assert op["max"] == 300 and op["action"] == "/web/bank/withdraw"
+    assert op["all_action"] == "/web/bank/withdraw_all" and op["all_amount"] == 300.6
+    state.bank.deposit_amount = 0.5
+    op = _bank_ops(_bank_view(state)["deposit"])["out"]
+    assert op["max"] == 0 and op["chips"] == [] and op["all_action"] == "/web/bank/withdraw_all"
+
+
+def test_v2_money_filter_decimals():
+    from web.main import _v2_money
+    assert _v2_money(1770.9) == '1 770.90'
+    assert _v2_money(0.09824, 3) == '0.098' and _v2_money(1234.5, 3) == '1 234.500'
+
+
+def test_v2_bank_exhausted_limit_and_tiny_per_day():
+    state = _state_for_bank(money=0.0, banking=1, loan_capacity=1)
+    state.bank.deposit_amount = 100.0                   # 1% годовых → 0.0027 $ в день
+    state.bank.deposit_last_interest_ts = time.time()
+    state.bank.loan_amount = 150.0                      # долг выше лимита 100
+    state.bank.loan_last_interest_ts = time.time()
+    view = _bank_view(state)
+    assert view["loan"]["room"] == 0 and view["loan"]["used_pct"] == 100.0
+    assert _bank_ops(view["loan"])["take"]["max"] == 0
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_BANK).text
+    assert 'Кредитный лимит исчерпан.' in body
+    assert 'В кошельке нет денег на погашение.' in body
+    assert '≈ +0.003 $ в день' in body and '≈ −0.411 $ в день' in body
+
+
+def test_v2_home_bank_tile_shows_deposit_and_debt():
+    state = _state_for_bank(money=100.0)
+    state.bank.deposit_amount = 512.25
+    state.bank.deposit_last_interest_ts = None
+    state.bank.loan_amount = 100.0
+    state.bank.loan_last_interest_ts = None
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/v2").text
+    tile = body.split('class="tile tile-bank"', 1)[1].split('</a>', 1)[0]
+    assert '<span class="tile-badge">512.25 $</span>' in tile
+    assert '<span class="tile-badge tile-badge-debt">−100.00 $</span>' in tile
+    # Долг есть только у Банка.
+    assert body.count('tile-badge-debt') == 1
+
+
+def test_v2_home_bank_tile_without_deposit_and_debt():
+    _setup_state(_state_for_bank())
+    with TestClient(app) as client:
+        body = client.get("/v2").text
+    tile = body.split('class="tile tile-bank"', 1)[1].split('</a>', 1)[0]
+    assert 'tile-badge' not in tile                      # банк открыт, но пуст
+    locked = GameState.default_new_game()
+    locked.date_last_enter = str(datetime.now().date())
+    _setup_state(locked)
+    with TestClient(app) as client:
+        body = client.get("/v2").text
+    tile = body.split('class="tile tile-bank"', 1)[1].split('</a>', 1)[0]
+    assert '<span class="tile-badge">🔒</span>' in tile and 'tile-badge-debt' not in tile
+
+
+def test_v2_tile_money_drops_cents_on_large_sums():
+    from web.main import _v2_tile_money
+    assert _v2_tile_money(512.25) == '512.25 $'
+    assert _v2_tile_money(9999.99) == '9 999.99 $'
+    assert _v2_tile_money(12540.25) == '12 540 $'
+    assert _v2_tile_money(1254000.0) == '1.25M $'

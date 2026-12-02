@@ -416,6 +416,15 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
     line-height: 1.4;
     box-shadow: 0 2px 0 rgba(0, 0, 0, 0.25);
 }
+/* Долг по кредиту — второй значок, красный, в нижнем углу. */
+.tile-badge-debt { top: auto; bottom: 6px; background: var(--danger); color: #fff; }
+/* Суммы на плитке Банка длиннее прочих значков: шрифт чуть мельче на узких
+   телефонах, цифры одной ширины. */
+.tile-bank .tile-badge {
+    padding: 2px 7px;
+    font-size: clamp(10px, 2.9vw, 12px);
+    font-variant-numeric: tabular-nums;
+}
 .tile-label {
     padding: 7px 4px 8px;
     text-align: center;
@@ -638,6 +647,80 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 /* Цена навыка — четыре числа: в строке навыка шрифт чуть мельче. */
 /* Двойной селектор — чтобы перебить .walk-rates, объявленный ниже. */
 .skill .skill-rates { flex: 0 0 100%; justify-content: space-between; gap: 6px; font-size: clamp(10.5px, 3.1vw, 13px); }
+
+/* ====================== Экран «Банк» ====================== */
+.bank-card { display: grid; gap: 10px; }
+.bank-card > * { margin: 0; }
+.bank-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.bank-head .panel-title { margin: 0; }
+.bank-rate {
+    flex: 0 0 auto;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: #d9f2d3;
+    color: #1c6b1c;
+    font-size: 13px;
+    font-weight: 900;
+    white-space: nowrap;
+}
+.bank-rate-loan { background: #fde0dc; color: #96261b; }
+.bank-rate-off { background: #e3ddcd; color: var(--muted); }
+.bank-sum { font-size: 30px; font-weight: 900; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.bank-debt { color: var(--danger); }
+.bank-sub { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 14px; font-weight: 700; color: var(--muted); }
+.bank-plus { color: #1c7a1c; }
+.bank-minus { color: var(--danger); }
+.bank-limit { display: grid; gap: 5px; }
+.bank-limit-text { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; font-weight: 800; color: var(--muted); font-variant-numeric: tabular-nums; }
+.bank-locked { background: #efe9da; }
+.bank-ops { display: grid; gap: 10px; padding-top: 10px; border-top: 2px solid var(--card-line); }
+.bank-pane[hidden] { display: none; }
+
+/* Кнопки операций: в ряд поровну; нажатая (её форма раскрыта) — синяя. */
+.bank-actions { display: flex; gap: 8px; }
+.bank-act { flex: 1 1 0; min-width: 0; padding: 0 10px; }
+.bank-act.is-on { background: var(--blue); color: #fff; box-shadow: 0 3px 0 #1262b8; }
+.bank-act:disabled { background: #e8e1d0; color: #a39c8a; box-shadow: none; opacity: 1; }
+
+/* Поле суммы + быстрые суммы + кнопка. Общий элемент: data-amount-* в app.js. */
+.amount-form { margin: 0; display: grid; gap: 8px; }
+.amount-row { position: relative; }
+.amount-row input {
+    width: 100%;
+    height: 48px;
+    padding: 0 34px 0 14px;
+    border: 2px solid var(--card-line);
+    border-radius: 14px;
+    background: #fff;
+    color: var(--ink);
+    font: inherit;
+    font-size: 18px; /* меньше 16px — iPhone зумит страницу при фокусе */
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    -moz-appearance: textfield;
+    appearance: textfield;
+}
+.amount-row input::-webkit-outer-spin-button,
+.amount-row input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.amount-row input::placeholder { font-size: 15px; font-weight: 700; color: #a39c8a; }
+.amount-row input:focus { outline: 3px solid rgba(30, 134, 240, 0.45); border-color: var(--blue); }
+.amount-unit { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); font-weight: 900; color: var(--muted); pointer-events: none; }
+.chip-btn {
+    flex: 1 1 0;
+    min-height: 40px;
+    border: 2px solid var(--card-line);
+    border-radius: 12px;
+    background: #fff;
+    color: var(--ink);
+    font: inherit;
+    font-weight: 900;
+    cursor: pointer;
+}
+.chip-btn:active { background: #eef4ff; }
+.chip-btn.is-on { background: var(--blue); border-color: #1262b8; color: #fff; }
+.amount-all { display: none; }
+.amount-form.is-all .amount-all { display: inline-flex; }
+.amount-form.is-all .amount-main { display: none; }
 
 /* ====================== Экран «Приключение» ====================== */
 .vac-art-walk { background: linear-gradient(160deg, #6ec6f3, #a7e19a); }
