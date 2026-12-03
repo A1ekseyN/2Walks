@@ -250,7 +250,8 @@ progress.bar-yellow { --bar: var(--yellow); }
 button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 
 /* ---------- Уведомления ---------- */
-.notes { margin: 0 0 var(--gap); display: grid; gap: 8px; }
+/* gap больше «подставки» плашки (5px), чтобы тень одной не ложилась на следующую. */
+.notes { margin: 0 0 var(--gap); display: grid; gap: 12px; }
 .note {
     --note: var(--blue);
     position: relative;
@@ -258,7 +259,9 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
     border-radius: 16px;
     border-left: 6px solid var(--note);
     background: #fff;
-    box-shadow: 0 6px 16px rgba(12, 40, 95, 0.2);
+    /* Как у карточек и плиток: плотная «подставка» снизу + мягкая тень. Одной
+       мягкой тени на синем фоне почти не видно. */
+    box-shadow: 0 5px 0 rgba(12, 40, 95, 0.22), 0 12px 24px rgba(12, 40, 95, 0.22);
 }
 .note > strong { display: block; font-weight: 800; }
 .note small { display: block; margin-top: 2px; color: var(--muted); font-size: 14px; }
@@ -833,6 +836,11 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 .eq-bonus b { color: var(--ink); font-weight: 900; font-variant-numeric: tabular-nums; }
 .eq-bonus-zero { opacity: 0.55; }
 .eq-tabs .chip-btn { font-size: clamp(13px, 3.8vw, 15px); }
+/* Вкладки экрана («Слоты / Подбор / Наборы», «Ремонт / Крафт»): без обводки,
+   с тенью-«подставкой»; выбранная — синяя со своей подставкой. */
+.eq-tabs { gap: 8px; padding-bottom: 3px; }
+.eq-tabs .chip-btn { border: 0; min-height: 40px; box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12); }
+.eq-tabs .chip-btn.is-on { box-shadow: 0 3px 0 #1262b8, 0 4px 10px rgba(18, 98, 184, 0.25); }
 [data-eq-pane][hidden] { display: none; }
 [data-eq-pane] > .panel:first-child { margin-top: 12px; }
 .eq-slot-label { font-size: 17px; font-weight: 900; line-height: 1.15; }
@@ -905,6 +913,55 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
     .eq-cand .btn, .eq-preset-actions .btn { padding: 0 8px; font-size: 13px; }
     .eq-save .btn { padding: 0 12px; }
 }
+
+/* ====================== Экран «Кузница» ====================== */
+[data-fg-pane][hidden] { display: none; }
+[data-fg-pane] > .panel:first-child { margin-top: 12px; }
+.fg-dot { display: inline-block; margin-left: 6px; vertical-align: middle; }
+/* Чипы сортировки и «Только надетые»: без обводки, с тенью — как вкладки. */
+.fg-tools .inv-sort { gap: 8px; padding-bottom: 3px; }
+.fg-tools .chip-btn { flex: 1 1 auto; border: 0; box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12); }
+.fg-tools .chip-btn.is-on { box-shadow: 0 3px 0 #1262b8, 0 4px 10px rgba(18, 98, 184, 0.25); }
+/* «Цена 1% ремонта»: тёмная подпись, под ней цена на бежевой плашке. */
+.fg-unit-price { display: grid; gap: 6px; }
+.fg-unit-price > * { margin: 0; }
+.fg-unit-label { font-size: 15px; font-weight: 900; color: var(--ink); }
+.fg-unit-price .fg-cost { justify-content: space-between; }
+/* Где предмет: «надет · Голова» / «инвентарь» — справа от названия. */
+.fg-where { flex: 0 0 auto; font-size: 12px; font-weight: 800; color: var(--muted); white-space: nowrap; }
+.fg-where-worn { color: #12448a; }
+.fg-repair, .fg-pick { margin: 0; display: grid; gap: 10px; }
+.fg-repair > *, .fg-pick > * { margin: 0; min-width: 0; }
+.fg-pct { display: flex; align-items: center; gap: 8px; }
+.fg-pct-label { flex: 1 1 auto; font-weight: 800; }
+.fg-step { flex: 0 0 46px; width: 46px; padding: 0; font-size: 22px; }
+.fg-pct-field { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; font-weight: 900; }
+.fg-pct-field input {
+    width: 64px; height: 46px; padding: 0 6px; text-align: center;
+    border: 2px solid var(--card-line); border-radius: 14px; background: #fff; color: var(--ink);
+    font: inherit; font-size: 18px; font-weight: 900; font-variant-numeric: tabular-nums; /* ≥16px — без зума на iPhone */
+    -moz-appearance: textfield; appearance: textfield;
+}
+.fg-pct-field input::-webkit-outer-spin-button,
+.fg-pct-field input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.fg-pct-field input:focus { outline: 3px solid rgba(30, 134, 240, 0.45); border-color: var(--blue); }
+.fg-result { font-size: 14px; font-weight: 700; color: var(--muted); }
+.fg-result b { color: var(--ink); font-weight: 900; font-variant-numeric: tabular-nums; }
+/* Цена: четыре числа одной строкой, при больших — перенос. */
+/* Тень-«подставка» в тон плашки — как у плашек грейда и кнопок. */
+.fg-cost { gap: 4px 12px; padding: 9px 10px; border-radius: 12px; background: #efe7d3; box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12); font-size: clamp(12px, 3.5vw, 14px); color: var(--ink); }
+.fg-cost b { font-weight: 900; }
+.fg-cost .rate-short, .fg-cost .rate-short b { color: var(--danger); }
+/* Рецепт: «[A] +3 ×2 → [S] +4». */
+.fg-recipe { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 13px; }
+.fg-recipe-out { font-size: 15px; }
+.fg-craft > summary .eq-better { flex: 0 0 10px; }
+/* Строка предмета в крафте: без обводки, с тенью-«подставкой» (как плашка цены). */
+.fg-cand { cursor: pointer; border: 0; padding: 8px 8px 8px 12px; box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12); }
+.fg-cand input { flex: 0 0 22px; width: 22px; height: 22px; margin: 0; accent-color: var(--blue); }
+.fg-cand input:disabled + .eq-cand-info { opacity: 0.45; }
+.fg-cand-where { font-weight: 900; }
+.fg-cand-price { margin-left: auto; font-weight: 900; font-variant-numeric: tabular-nums; }
 
 /* ====================== Экран «Приключение» ====================== */
 .vac-art-walk { background: linear-gradient(160deg, #6ec6f3, #a7e19a); }

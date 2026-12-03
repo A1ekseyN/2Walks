@@ -1,0 +1,269 @@
+{# Экран «Кузница» нового интерфейса (/v2/forge). Рендерится в #status-bar: при
+   загрузке страницы и как ответ на действие, пришедшее с этого экрана
+   (заголовок X-2Walks-UI: v2:forge). Данные — `v2.forge` (_build_v2_forge_view)
+   поверх того же `_build_forge_view`, что у секции «Кузница» старого интерфейса.
+
+   Действия — те же endpoint'ы:
+     POST /web/forge/repair (item_key, percent)
+     POST /web/forge/craft/preview, /web/forge/craft (item_a, item_b)
+   Предметы адресуются ключами `slot:<слот>` / `inv:<индекс>`.
+
+   Две вкладки, «Ремонт» и «Крафт» (app.js, data-fg-tab / data-fg-pane; сервер
+   называет вкладку сам, когда пришёл предпросмотр крафта — data-fg-force).
+   Обе операции — по таймеру и по одной за раз: пока идёт операция, списки
+   видны, кнопок запуска нет.
+
+   Ремонт: процент выбирает игрок (чинят понемногу — 1% стоит ~1000 шагов);
+   цену для выбранного процента app.js берёт из таблицы data-fg-costs
+   (посчитана сервером, без второй копии формул) и пишет её же в hx-confirm. #}
+{% import "v2/_macros.html" as ui with context %}
+
+{{ ui.screen_header(v2.title) }}
+
+{% include "v2/_notices.html" %}
+
+{% set fg = v2.forge %}
+
+{% if fg.locked %}
+<section class="card panel bank-card bank-locked">
+    <div class="bank-head">
+        <h2 class="panel-title"><span aria-hidden="true">🔨</span> Кузница</h2>
+        <span class="bank-rate bank-rate-off"><span aria-hidden="true">🔒</span> закрыта</span>
+    </div>
+    <p class="hint">Кузница чинит предметы и объединяет два одинаковых в один грейдом выше. Откроется, когда прокачаешь любой из навыков: <b>Forge Steps Saving</b>, <b>Forge Money Saving</b>, <b>Forge Repair Quality</b> или <b>Forge Speed</b>.</p>
+    <a href="/v2/gym" class="btn btn-ghost btn-wide bank-gym" data-remember-set="gym-group" data-remember-value="forge">В Спортзал</a>
+</section>
+{% else %}
+
+{# Идёт операция: карточка с таймером; когда таймер дошёл до нуля при открытом
+   экране — кнопка «Забрать» (общий механизм data-claim-*). #}
+{% if fg.active and v2.forge_session %}
+{% set s = v2.forge_session %}
+<section id="active-sessions" class="sessions">
+    {{ ui.session_card(s, fg.session_title or ("Идёт · " ~ s.subtitle)) }}
+    {% include "_session_modals.html" %}
+</section>
+<p class="hint hint-center gym-busy">Кузница занята. Новую операцию можно начать, когда закончится эта.</p>
+<button type="button" class="btn btn-wide gym-claim" hidden
+        hx-get="/status" hx-target="#status-bar" hx-swap="innerHTML" hx-disabled-elt="this"
+        data-claim-end-ts="{{ s.end_ts }}" data-claim-now-ts="{{ now_ts }}">Забрать из кузницы</button>
+{% endif %}
+
+<section class="card panel eq-head">
+    <div class="inv-sort eq-tabs" role="tablist" aria-label="Раздел" data-fg-tabs{% if fg.force_tab %} data-fg-force="{{ fg.force_tab }}"{% endif %}>
+        <button type="button" class="chip-btn is-on" role="tab" data-fg-tab="repair" aria-selected="true">Ремонт{% if fg.repair %} {{ fg.repair|length }}{% endif %}{% if fg.repair_ready %}<span class="gym-ready eq-better fg-dot" title="Можно начать"></span>{% endif %}</button>
+        <button type="button" class="chip-btn" role="tab" data-fg-tab="craft" aria-selected="false">Крафт{% if fg.craft %} {{ fg.craft|length }}{% endif %}{% if fg.craft_ready %}<span class="gym-ready eq-better fg-dot" title="Можно начать"></span>{% endif %}</button>
+    </div>
+</section>
+
+{# ---------- Ремонт ---------- #}
+<div data-fg-pane="repair">
+    {% if fg.repair %}
+    <section class="card panel inv-head fg-tools">
+        <div class="inv-sort" role="group" aria-label="Сортировка">
+            <button type="button" class="chip-btn is-on" data-fg-sort="quality" aria-pressed="true">Качество</button>
+            <button type="button" class="chip-btn" data-fg-sort="grade" aria-pressed="false">Грейд</button>
+            <button type="button" class="chip-btn" data-fg-worn aria-pressed="false">Только надетые</button>
+        </div>
+        {# Подпись и цена на бежевой плашке — той же, что у цены в форме ремонта
+           и в крафте: плашка с четырьмя значками везде означает стоимость. #}
+        <div class="fg-unit-price">
+            <span class="fg-unit-label">Цена 1% ремонта</span>
+            <p class="vac-rates fg-cost" aria-label="Цена 1% ремонта">
+                <span>🏃 <b>{{ ui.num(fg.costs[0][0]) }}</b></span>
+                <span>🔋 <b>{{ fg.costs[0][2] }}</b></span>
+                <span>💰 <b>{{ fg.costs[0][1]|v2money }}</b> $</span>
+                <span>🕑 <b>{{ fg.costs[0][3] }}</b></span>
+            </p>
+        </div>
+        {% if fg.steps_per_pct %}
+        <p class="hint">Надетый предмет теряет 1% качества примерно за {{ ui.num(fg.steps_per_pct|round|int) }} шагов, потраченных на работу, тренировки и приключения.</p>
+        {% endif %}
+    </section>
+    <section class="items" data-fg-list data-fg-costs='{{ fg.costs|tojson }}'
+             data-fg-mult="{{ fg.multiplier }}" data-fg-steps-per-pct="{{ fg.steps_per_pct }}">
+        {% for it in fg.repair %}
+        <details class="card item{% if it.broken %} item-broken{% endif %}" name="fg-item"
+                 data-fg-item data-fg-quality="{{ it.quality_raw }}" data-fg-grade-rank="{{ it.grade_rank }}"
+                 {% if it.worn %}data-fg-is-worn{% endif %}>
+            <summary>
+                <span class="vac-art item-art"><span aria-hidden="true">{{ it.emoji }}</span></span>
+                <span class="vac-body">
+                    <span class="item-top">
+                        <span class="vac-title">{{ it.name }}</span>
+                        <span class="fg-where{% if it.worn %} fg-where-worn{% endif %}">{% if it.worn %}надет · {{ it.where }}{% else %}{{ it.where }}{% endif %}</span>
+                    </span>
+                    <span class="vac-rates item-facts">
+                        <span class="item-bonus">{{ it.bonus_label }}</span>
+                        {% if it.broken %}<span class="item-broken-mark">🔨 сломан</span>
+                        {% else %}<span>качество <b class="q {{ it.quality_class }}">{{ it.quality }}</b></span>{% endif %}
+                    </span>
+                </span>
+                {% if it.grade %}<span class="grade {{ it.grade_class }}">{{ it.grade }}</span>{% endif %}
+            </summary>
+            <div class="vac-open item-open">
+                {% if it.duplicate %}
+                <p class="item-dup"><b>Дубль.</b> У тебя есть предмет не хуже — возможно, чинить его незачем.</p>
+                {% endif %}
+                {% if fg.active %}
+                <p class="hint">Починить можно будет, когда кузница освободится.</p>
+                {% elif it.max_pct >= 1 %}
+                <form hx-post="/web/forge/repair" hx-target="#status-bar" hx-swap="innerHTML"
+                      hx-confirm="Починить «{{ it.title }}» на {{ it.suggested }}%? Спишется: 🏃 {{ ui.num(fg.costs[it.suggested - 1][0]) }}, 🔋 {{ fg.costs[it.suggested - 1][2] }}, 💰 {{ fg.costs[it.suggested - 1][1]|v2money }} $. Займёт {{ fg.costs[it.suggested - 1][3] }}.{% if it.worn %} На это время предмет будет снят.{% endif %}"
+                      class="fg-repair" data-fg-form data-fg-title="{{ it.title }}" data-fg-q="{{ it.quality_raw }}"
+                      data-fg-max="{{ it.max_pct }}"{% if it.worn %} data-fg-worn-item{% endif %}>
+                    <input type="hidden" name="item_key" value="{{ it.key }}">
+                    <div class="fg-pct">
+                        <span class="fg-pct-label">Починить на</span>
+                        <button type="button" class="btn btn-ghost fg-step" data-fg-step="-1" aria-label="Меньше на 1%">−</button>
+                        <span class="fg-pct-field">
+                            <input type="number" name="percent" inputmode="numeric" min="1" max="{{ it.max_pct }}" step="1"
+                                   value="{{ it.suggested }}" required aria-label="Процент ремонта" data-fg-pct>
+                            <span aria-hidden="true">%</span>
+                        </span>
+                        <button type="button" class="btn btn-ghost fg-step" data-fg-step="1" aria-label="Больше на 1%">+</button>
+                    </div>
+                    <div class="chips amount-chips">
+                        {% for q in it.quick %}
+                        <button type="button" class="chip-btn" data-fg-set="{{ q }}">{{ q }}%</button>
+                        {% endfor %}
+                        <button type="button" class="chip-btn" data-fg-set="{{ it.max_pct }}">Макс {{ it.max_pct }}%</button>
+                    </div>
+                    {# Итог для выбранного процента: сервер ставит значения для
+                       предложенного, app.js пересчитывает при изменении. #}
+                    {% set c = fg.costs[it.suggested - 1] %}
+                    <p class="fg-result">Качество станет <b data-fg-out="quality">{{ '%.2f' % ([100, it.quality_raw + it.suggested * fg.multiplier]|min) }}</b><span data-fg-out="life">{% if it.worn and fg.steps_per_pct %} · хватит примерно на {{ ui.num(([100 - it.quality_raw, it.suggested * fg.multiplier]|min * fg.steps_per_pct)|round|int) }} шагов{% endif %}</span></p>
+                    <p class="vac-rates fg-cost" aria-label="Цена">
+                        <span>🏃 <b data-fg-out="steps">{{ ui.num(c[0]) }}</b></span>
+                        <span>🔋 <b data-fg-out="energy">{{ c[2] }}</b></span>
+                        <span>💰 <b data-fg-out="money">{{ c[1]|v2money }}</b> $</span>
+                        <span>🕑 <b data-fg-out="time">{{ c[3] }}</b></span>
+                    </p>
+                    <button type="submit" class="btn btn-wide" data-fg-submit>Починить на {{ it.suggested }}%</button>
+                </form>
+                {% else %}
+                <p class="hint hint-warn">Не хватает ресурсов даже на 1%.</p>
+                {% endif %}
+            </div>
+        </details>
+        {% endfor %}
+    </section>
+    <p class="hint hint-center" data-fg-none hidden>Надетых предметов, которым нужен ремонт, нет.</p>
+    {% else %}
+    <section class="card panel"><p class="hint">Чинить нечего: все предметы целые.</p></section>
+    {% endif %}
+</div>
+
+{# ---------- Крафт ---------- #}
+<div data-fg-pane="craft">
+    {% if fg.preview %}
+    {% set p = fg.preview %}
+    <section class="card panel eq-preview" id="fg-preview">
+        <h2 class="panel-title">Что получится</h2>
+        <p class="fg-recipe">
+            <span class="eq-unit"><span class="grade grade-mini {{ p.from_class }}">{{ p.from_grade }}</span><span class="eq-short">{{ p.name }} · {{ p.qual_a }}</span></span>
+            <span class="eq-arrow" aria-hidden="true">+</span>
+            <span class="eq-unit"><span class="grade grade-mini {{ p.from_class }}">{{ p.from_grade }}</span><span class="eq-short">{{ p.name }} · {{ p.qual_b }}</span></span>
+        </p>
+        <p class="fg-recipe fg-recipe-out">
+            <span class="eq-arrow" aria-hidden="true">→</span>
+            <span class="eq-unit"><span class="grade {{ p.to_class }}">{{ p.to_grade }}</span><span class="eq-short">{{ p.name }} · {{ p.result_label }}</span></span>
+        </p>
+        <p class="hint">Качество <b class="q {{ p.new_quality_class }}">{{ p.new_quality }}</b> — среднее из двух. Цена продажи {{ p.new_price|v2money }} $.</p>
+        <p class="vac-rates fg-cost" aria-label="Цена">
+            <span>🏃 <b>{{ ui.num(p.steps) }}</b></span>
+            <span>🔋 <b>{{ p.energy }}</b></span>
+            <span>💰 <b>{{ p.money|v2money }}</b> $</span>
+            <span>🕑 <b>{{ p.time }}</b></span>
+        </p>
+        {% if p.was_equipped %}
+        <p class="hint hint-warn">Надетых предметов в паре: {{ p.was_equipped }} — {% if p.was_equipped == 1 %}он будет снят{% else %}они будут сняты{% endif %}, слот останется пустым.</p>
+        {% endif %}
+        {% if fg.active %}
+        <p class="hint hint-warn">Кузница занята — начать можно после текущей операции.</p>
+        {% elif p.short %}
+        <p class="hint hint-warn">Не хватает ресурсов.</p>
+        {% elif p.no_room %}
+        <p class="hint hint-warn">Новый предмет некуда положить: инвентарь полон. <a href="/v2/inventory">Освободить место</a></p>
+        {% endif %}
+        <div class="item-actions">
+            {% if p.can_afford %}
+            <form hx-post="/web/forge/craft" hx-target="#status-bar" hx-swap="innerHTML"
+                  hx-confirm="Объединить два предмета «{{ p.name }} {{ p.from_grade }}» в один «{{ p.name }} {{ p.to_grade }}»? Оба исходных предмета исчезнут. Спишется: 🏃 {{ ui.num(p.steps) }}, 🔋 {{ p.energy }}, 💰 {{ p.money|v2money }} $. Займёт {{ p.time }}.">
+                <input type="hidden" name="item_a" value="{{ p.key_a }}">
+                <input type="hidden" name="item_b" value="{{ p.key_b }}">
+                <button type="submit" class="btn btn-wide">Скрафтить</button>
+            </form>
+            {% endif %}
+            <form>
+                <button type="button" class="btn btn-ghost btn-wide" hx-get="/status" hx-target="#status-bar" hx-swap="innerHTML">{% if p.can_afford %}Отмена{% else %}Закрыть{% endif %}</button>
+            </form>
+        </div>
+    </section>
+    {% endif %}
+
+    {% if fg.craft %}
+    <section class="items fg-crafts">
+        {% for g in fg.craft %}
+        <details class="card item fg-craft" name="fg-craft">
+            <summary>
+                <span class="vac-art item-art"><span aria-hidden="true">{{ g.emoji }}</span></span>
+                <span class="vac-body">
+                    <span class="item-top">
+                        <span class="vac-title">{{ g.name }}</span>
+                        <span class="fg-where">есть {{ g.count }}</span>
+                    </span>
+                    <span class="fg-recipe">
+                        <span class="eq-unit"><span class="grade grade-mini {{ g.from_class }}">{{ g.from_grade }}</span><span class="eq-short">{{ g.from_label }}</span></span>
+                        <span class="eq-arrow" aria-hidden="true">×2 →</span>
+                        <span class="eq-unit"><span class="grade grade-mini {{ g.to_class }}">{{ g.to_grade }}</span><span class="eq-short">{{ g.to_label }}</span></span>
+                    </span>
+                </span>
+                {% if g.startable %}<span class="gym-ready eq-better" title="Хватает ресурсов"></span>{% endif %}
+            </summary>
+            <div class="vac-open item-open">
+                <p class="vac-rates fg-cost" aria-label="Цена">
+                    <span{% if g.short.steps %} class="rate-short"{% endif %}>🏃 <b>{{ ui.num(g.steps) }}</b></span>
+                    <span{% if g.short.energy %} class="rate-short"{% endif %}>🔋 <b>{{ g.energy }}</b></span>
+                    <span{% if g.short.money %} class="rate-short"{% endif %}>💰 <b>{{ g.money|v2money }}</b> $</span>
+                    <span>🕑 <b>{{ g.time }}</b></span>
+                </p>
+                {# Игрок сам отмечает два предмета из всех подходящих (решение
+                   владельца). Отмечены заранее, только если их всего два. #}
+                <form hx-post="/web/forge/craft/preview" hx-target="#status-bar" hx-swap="innerHTML"
+                      class="fg-pick" data-fg-pick>
+                    <p class="eq-cand-title">{% if g.only_pair %}Пара:{% else %}Выбери два предмета:{% endif %}</p>
+                    <ul class="eq-cands">
+                        {% for c in g.candidates %}
+                        <li>
+                            <label class="eq-cand fg-cand">
+                                <input type="checkbox" value="{{ c.key }}" data-fg-check {% if g.only_pair %}checked{% endif %}>
+                                <span class="eq-cand-info">
+                                    <span class="fg-cand-where{% if c.worn %} fg-where-worn{% endif %}">{% if c.worn %}надет · {{ c.where }}{% else %}{{ c.where }}{% endif %}</span>
+                                    {% if c.broken %}<span class="item-broken-mark">сломан</span>
+                                    {% else %}<span>качество <b class="q {{ c.quality_class }}">{{ c.quality }}</b></span>{% endif %}
+                                    <span class="fg-cand-price">{{ c.sell_price|v2money }} $</span>
+                                </span>
+                            </label>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                    <input type="hidden" name="item_a" value="{% if g.only_pair %}{{ g.candidates[0].key }}{% endif %}" data-fg-a>
+                    <input type="hidden" name="item_b" value="{% if g.only_pair %}{{ g.candidates[1].key }}{% endif %}" data-fg-b>
+                    <p class="hint">Качество результата — среднее из двух выбранных.</p>
+                    <button type="submit" class="btn btn-wide" data-fg-pick-submit {% if not g.only_pair %}disabled{% endif %}>Показать результат</button>
+                </form>
+            </div>
+        </details>
+        {% endfor %}
+    </section>
+    {% else %}
+    <section class="card panel">
+        <p class="hint">Улучшать нечего. Для крафта нужны два одинаковых предмета: тот же тип, та же характеристика и тот же грейд. Из двух получается один грейдом выше.</p>
+    </section>
+    {% endif %}
+</div>
+
+{% endif %}
+
+{% include "v2/_tabbar.html" %}

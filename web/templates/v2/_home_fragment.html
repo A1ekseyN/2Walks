@@ -127,7 +127,7 @@
             </div>
 
             {% if low_quality_warning.broken or low_quality_warning.low %}
-            <a class="stats-warn" href="/#forge">
+            <a class="stats-warn" href="/v2/forge">
                 {% if low_quality_warning.broken %}<span class="err">🔨 Сломано: {{ low_quality_warning.broken|length }}</span>{% endif %}
                 {% if low_quality_warning.low %}<span>⚠ Требует ремонта: {{ low_quality_warning.low|length }}</span>{% endif %}
             </a>

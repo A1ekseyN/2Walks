@@ -359,32 +359,190 @@
     document.addEventListener("DOMContentLoaded", applyInventory);
     document.body.addEventListener("htmx:afterSwap", applyInventory);
 
-    /* Экран «Экипировка»: три вкладки (data-eq-tab → data-eq-pane). Выбор держим
-       до ухода со страницы — после действия экран перерисовывается, и игрок
-       должен остаться на той же вкладке. Сервер может назвать вкладку сам
-       (data-eq-force): предпросмотр подбора или набора живёт на своей вкладке.
-       Без JS видны все три блока подряд. */
-    var eqTab = "slots";
-    function renderEqTabs() {
-        var bar = document.querySelector("[data-eq-tabs]");
-        if (!bar) return;
-        var forced = bar.getAttribute("data-eq-force");
-        if (forced) { eqTab = forced; bar.removeAttribute("data-eq-force"); }
-        bar.querySelectorAll("[data-eq-tab]").forEach(function (btn) {
-            var on = btn.getAttribute("data-eq-tab") === eqTab;
-            btn.classList.toggle("is-on", on);
-            btn.setAttribute("aria-selected", on ? "true" : "false");
+    /* Вкладки экрана: кнопки [data-<p>-tab] → блоки [data-<p>-pane], контейнер
+       кнопок [data-<p>-tabs]. Выбор держим до ухода со страницы — после действия
+       экран перерисовывается, и игрок должен остаться на той же вкладке. Сервер
+       может назвать вкладку сам ([data-<p>-force]): предпросмотр живёт на своей
+       вкладке. Без JS видны все блоки подряд. Префиксы: eq — «Экипировка»,
+       fg — «Кузница». */
+    function makeTabs(prefix, initial) {
+        var current = initial;
+        function render() {
+            var bar = document.querySelector("[data-" + prefix + "-tabs]");
+            if (!bar) return;
+            var forced = bar.getAttribute("data-" + prefix + "-force");
+            if (forced) { current = forced; bar.removeAttribute("data-" + prefix + "-force"); }
+            bar.querySelectorAll("[data-" + prefix + "-tab]").forEach(function (btn) {
+                var on = btn.getAttribute("data-" + prefix + "-tab") === current;
+                btn.classList.toggle("is-on", on);
+                btn.setAttribute("aria-selected", on ? "true" : "false");
+            });
+            document.querySelectorAll("[data-" + prefix + "-pane]").forEach(function (pane) {
+                pane.hidden = pane.getAttribute("data-" + prefix + "-pane") !== current;
+            });
+        }
+        document.body.addEventListener("click", function (e) {
+            var btn = e.target.closest && e.target.closest("[data-" + prefix + "-tab]");
+            if (!btn) return;
+            current = btn.getAttribute("data-" + prefix + "-tab");
+            render();
         });
-        document.querySelectorAll("[data-eq-pane]").forEach(function (pane) {
-            pane.hidden = pane.getAttribute("data-eq-pane") !== eqTab;
+        document.addEventListener("DOMContentLoaded", render);
+        document.body.addEventListener("htmx:afterSwap", render);
+    }
+    makeTabs("eq", "slots");
+    /* Ссылка «В Кузницу» у пары для крафта ведёт сразу на вкладку «Крафт». */
+    makeTabs("fg", window.location.hash === "#craft" ? "craft" : "repair");
+
+    /* Экран «Кузница», ремонт. Процент выбирает игрок («−» / «+», быстрые
+       значения, поле). Цена для процента — из таблицы сервера
+       [data-fg-costs] = [[шаги, деньги, энергия, «время»], …] для 1…100%: формул
+       цены здесь нет, только подстановка. Итоговое качество = текущее +
+       процент × множитель навыка (не выше 100). Текст подтверждения (hx-confirm)
+       обновляется вместе с ценой — htmx читает его в момент отправки. */
+    function fgMoney(n) {
+        var parts = Number(n).toFixed(2).split(".");
+        return groupDigits(parts[0]) + "." + parts[1];
+    }
+    function renderRepair(form) {
+        var list = form.closest("[data-fg-list]");
+        var input = form.querySelector("[data-fg-pct]");
+        if (!list || !input) return;
+        var costs;
+        try { costs = JSON.parse(list.getAttribute("data-fg-costs")); } catch (err) { return; }
+        var max = parseInt(form.getAttribute("data-fg-max"), 10) || 1;
+        var pct = parseInt(input.value, 10);
+        if (Number.isNaN(pct)) return;                 /* поле очищают — не мешаем печатать */
+        pct = Math.max(1, Math.min(max, pct));
+        var cost = costs[pct - 1];
+        if (!cost) return;
+        var mult = parseFloat(list.getAttribute("data-fg-mult")) || 1;
+        var perPct = parseFloat(list.getAttribute("data-fg-steps-per-pct")) || 0;
+        var worn = form.hasAttribute("data-fg-worn-item");
+        var before = parseFloat(form.getAttribute("data-fg-q"));
+        var restored = Math.min(100 - before, pct * mult);   /* выше 100 качество не поднимается */
+        var quality = before + restored;
+        function out(name, text) {
+            var el = form.querySelector('[data-fg-out="' + name + '"]');
+            if (el) el.textContent = text;
+        }
+        out("steps", groupDigits(cost[0]));
+        out("money", fgMoney(cost[1]));
+        out("energy", String(cost[2]));
+        out("time", cost[3]);
+        out("quality", quality.toFixed(2));
+        out("life", worn && perPct ? " · хватит примерно на " + groupDigits(Math.round(restored * perPct)) + " шагов" : "");
+        var submit = form.querySelector("[data-fg-submit]");
+        if (submit) submit.textContent = "Починить на " + pct + "%";
+        form.setAttribute("hx-confirm",
+            "Починить «" + form.getAttribute("data-fg-title") + "» на " + pct + "%? Спишется: 🏃 " +
+            groupDigits(cost[0]) + ", 🔋 " + cost[2] + ", 💰 " + fgMoney(cost[1]) + " $. Займёт " + cost[3] + "." +
+            (worn ? " На это время предмет будет снят." : ""));
+        form.querySelectorAll("[data-fg-set]").forEach(function (chip) {
+            chip.classList.toggle("is-on", parseInt(chip.getAttribute("data-fg-set"), 10) === pct);
         });
     }
+    function setRepairPct(form, value) {
+        var input = form.querySelector("[data-fg-pct]");
+        var max = parseInt(form.getAttribute("data-fg-max"), 10) || 1;
+        if (!input) return;
+        input.value = String(Math.max(1, Math.min(max, value)));
+        renderRepair(form);
+    }
     document.body.addEventListener("click", function (e) {
-        var btn = e.target.closest && e.target.closest("[data-eq-tab]");
+        var btn = e.target.closest && e.target.closest("[data-fg-step], [data-fg-set]");
         if (!btn) return;
-        eqTab = btn.getAttribute("data-eq-tab");
-        renderEqTabs();
+        var form = btn.closest("[data-fg-form]");
+        var input = form && form.querySelector("[data-fg-pct]");
+        if (!input) return;
+        if (btn.hasAttribute("data-fg-set")) setRepairPct(form, parseInt(btn.getAttribute("data-fg-set"), 10));
+        else setRepairPct(form, (parseInt(input.value, 10) || 0) + parseInt(btn.getAttribute("data-fg-step"), 10));
     });
-    document.addEventListener("DOMContentLoaded", renderEqTabs);
-    document.body.addEventListener("htmx:afterSwap", renderEqTabs);
+    document.body.addEventListener("input", function (e) {
+        if (!e.target.matches || !e.target.matches("[data-fg-pct]")) return;
+        var form = e.target.closest("[data-fg-form]");
+        if (form) renderRepair(form);
+    });
+    /* Ушли из поля с числом вне диапазона — приводим к допустимому. */
+    document.body.addEventListener("change", function (e) {
+        if (!e.target.matches || !e.target.matches("[data-fg-pct]")) return;
+        var form = e.target.closest("[data-fg-form]");
+        if (form) setRepairPct(form, parseInt(e.target.value, 10) || 1);
+    });
+
+    /* При загрузке и после ответа сервера — подсветить быстрое значение,
+       совпадающее с предложенным процентом. */
+    function syncRepairs() { document.querySelectorAll("[data-fg-form]").forEach(renderRepair); }
+    document.addEventListener("DOMContentLoaded", syncRepairs);
+    document.body.addEventListener("htmx:afterSwap", syncRepairs);
+
+    /* Ремонт: сортировка («Качество» — изношенные сверху; «Грейд» — S+ сверху,
+       внутри грейда изношенные сверху) и отбор «Только надетые». Сортировка
+       запоминается в браузере, отбор — до ухода со страницы. */
+    var fgSort = remembered("forge-sort") === "grade" ? "grade" : "quality";
+    var fgWornOnly = false;
+    function applyForge() {
+        var list = document.querySelector("[data-fg-list]");
+        if (!list) { fgWornOnly = false; return; }
+        document.querySelectorAll("[data-fg-sort]").forEach(function (btn) {
+            var on = btn.getAttribute("data-fg-sort") === fgSort;
+            btn.classList.toggle("is-on", on);
+            btn.setAttribute("aria-pressed", on ? "true" : "false");
+        });
+        var wornBtn = document.querySelector("[data-fg-worn]");
+        if (wornBtn) {
+            wornBtn.classList.toggle("is-on", fgWornOnly);
+            wornBtn.setAttribute("aria-pressed", fgWornOnly ? "true" : "false");
+        }
+        var rows = [];
+        list.querySelectorAll("[data-fg-item]").forEach(function (el, position) {
+            var hide = fgWornOnly && !el.hasAttribute("data-fg-is-worn");
+            el.hidden = hide;
+            if (hide) el.open = false;
+            rows.push({
+                el: el, position: position,
+                quality: parseFloat(el.getAttribute("data-fg-quality")) || 0,
+                grade: parseInt(el.getAttribute("data-fg-grade-rank"), 10) || 0
+            });
+        });
+        rows.sort(function (a, b) {
+            if (fgSort === "grade") return a.grade - b.grade || a.quality - b.quality || a.position - b.position;
+            return a.quality - b.quality || a.grade - b.grade || a.position - b.position;
+        }).forEach(function (row) { list.appendChild(row.el); });
+        var none = document.querySelector("[data-fg-none]");
+        if (none) none.hidden = rows.some(function (row) { return !row.el.hidden; });
+    }
+    document.body.addEventListener("click", function (e) {
+        var btn = e.target.closest && e.target.closest("[data-fg-sort], [data-fg-worn]");
+        if (!btn) return;
+        if (btn.hasAttribute("data-fg-worn")) fgWornOnly = !fgWornOnly;
+        else { fgSort = btn.getAttribute("data-fg-sort"); remember("forge-sort", fgSort); }
+        applyForge();
+    });
+    document.addEventListener("DOMContentLoaded", applyForge);
+    document.body.addEventListener("htmx:afterSwap", applyForge);
+
+    /* Кузница, крафт: игрок отмечает ровно два предмета из группы. Выбранные
+       ключи кладём в скрытые item_a / item_b; «Показать результат» доступна
+       только при двух отметках, остальные галочки на это время недоступны. */
+    function renderPick(form) {
+        var boxes = Array.prototype.slice.call(form.querySelectorAll("[data-fg-check]"));
+        var picked = boxes.filter(function (box) { return box.checked; });
+        var full = picked.length >= 2;
+        boxes.forEach(function (box) { box.disabled = full && !box.checked; });
+        var a = form.querySelector("[data-fg-a]"), b = form.querySelector("[data-fg-b]");
+        if (a) a.value = picked[0] ? picked[0].value : "";
+        if (b) b.value = picked[1] ? picked[1].value : "";
+        var submit = form.querySelector("[data-fg-pick-submit]");
+        if (submit) submit.disabled = picked.length !== 2;
+    }
+    document.body.addEventListener("change", function (e) {
+        if (!e.target.matches || !e.target.matches("[data-fg-check]")) return;
+        var form = e.target.closest("[data-fg-pick]");
+        if (form) renderPick(form);
+    });
+    function syncPicks() { document.querySelectorAll("[data-fg-pick]").forEach(renderPick); }
+    document.addEventListener("DOMContentLoaded", syncPicks);
+    window.addEventListener("pageshow", syncPicks);
+    document.body.addEventListener("htmx:afterSwap", syncPicks);
 })();

@@ -1362,6 +1362,7 @@ _V2_SCREENS: dict[str, dict[str, str]] = {
     "bank": {"fragment": "v2/_bank_fragment.html", "title": "Банк"},
     "inventory": {"fragment": "v2/_inventory_fragment.html", "title": "Инвентарь"},
     "equipment": {"fragment": "v2/_equipment_fragment.html", "title": "Экипировка"},
+    "forge": {"fragment": "v2/_forge_fragment.html", "title": "Кузница"},
 }
 # Сколько секунд после успешной синхронизации переход между экранами
 # обходится без нового похода в Sheets.
@@ -2307,6 +2308,216 @@ def _build_v2_equipment_view(state, context: dict) -> dict:
     }
 
 
+# Экран «Кузница»: быстрые проценты ремонта. Ремонт дорогой (1% ≈ 1000 шагов),
+# чинят понемногу — поэтому шаги мелкие (решение владельца 03.12.2026).
+_V2_REPAIR_QUICK: tuple[int, ...] = (1, 5, 10)
+# Ниже этого качества — красная зона (тот же порог, что у цвета качества и
+# предупреждения на главном): форма предлагает починить до него.
+_V2_REPAIR_SAFE_QUALITY = 20
+_V2_REPAIR_DEFAULT_PCT = 5
+
+
+def _build_v2_forge_view(state, context: dict) -> dict:
+    """Экран «Кузница»: ремонт и крафт на двух вкладках.
+
+    Списки — из того же `_build_forge_view`, что у старого интерфейса (с
+    `include_lists_when_active`: при идущей операции списки видны, запуск —
+    нет). Здесь — отображение предметов строками, таблица цены ремонта по
+    процентам (её читает `app.js`, чтобы цена менялась вместе с процентом без
+    второй копии формул), предложенный процент и пометки «дубль».
+    """
+    import math
+
+    from bonus import forge_repair_multiplier
+    from forge import repair_cost_effective, repair_duration
+    from inventory import Wear_Equipped_Items
+
+    fv = _build_forge_view(state, include_lists_when_active=True)
+    preview = context.get("forge_craft_preview")
+    if fv["locked"]:
+        return {"locked": True, "active": False, "session_title": "", "repair": [], "craft": [], "preview": None,
+                "force_tab": "", "repair_ready": False, "craft_ready": False}
+
+    active = bool(fv["active"])
+    # Что сейчас в кузнице — своими словами (готовая подпись старого интерфейса
+    # английская: «Helmet s-grade»).
+    session_title = ""
+    if active:
+        payload = state.forge.payload or {}
+        if state.forge.op_type == "repair":
+            subject = _v2_item_row(payload.get("item") or {})
+            session_title = f"Ремонт · {subject['name']} {subject['grade']} · +{payload.get('percent', 0)}%"
+        else:
+            subject = _v2_item_row(payload.get("result") or {})
+            session_title = f"Крафт · {subject['name']} {subject['grade']} · {subject['bonus_label']}"
+    multiplier = forge_repair_multiplier(state)
+    duplicates, _ = _v2_inventory_duplicates(state)
+    wear = Wear_Equipped_Items(state)
+    # Сколько потраченных шагов «съедает» 1% качества надетого предмета.
+    steps_per_pct = (wear.max_durability / 100) / wear.neatness_factor if wear.neatness_factor > 0 else 0
+
+    # Цена ремонта на 1…100%: [шаги, деньги, энергия, длительность строкой].
+    costs = []
+    for pct in range(1, 101):
+        steps, money, energy = repair_cost_effective(pct, state)
+        costs.append([steps, round(float(money), 2), energy,
+                      format_minutes(max(1, repair_duration(pct, state) // 60))])
+
+    repair = []
+    for entry in fv["repair_items"]:
+        item = _resolve_forge_item(state, entry["key"])
+        if item is None:
+            continue
+        headroom = int(entry["headroom"])
+        if headroom < 1:
+            # Качество 99…100: чинить можно только целыми процентами, а до 100
+            # меньше одного — предмет почти целый, в список не попадает (иначе
+            # у него была бы подпись «не хватает ресурсов», хотя дело не в них).
+            continue
+        row = _v2_item_row(item)
+        worn = entry["key"].startswith("slot:")
+        slot = entry["key"][5:] if worn else ""
+        max_pct = int(entry["max_pct"])
+        quality = float(entry["quality_raw"])
+        # С чего начать поле: в красной зоне — дотянуть до безопасного порога,
+        # иначе небольшой шаг; не больше, чем хватает ресурсов и есть куда чинить.
+        if quality < _V2_REPAIR_SAFE_QUALITY:
+            # round — от дробной погрешности: 7.8 / 1.3 = 6.000000000000001 → 7.
+            suggested = math.ceil(round((_V2_REPAIR_SAFE_QUALITY - quality) / multiplier, 6))
+        else:
+            suggested = _V2_REPAIR_DEFAULT_PCT
+        suggested = max(1, min(suggested, max_pct)) if max_pct >= 1 else 0
+        # Значение, равное максимуму, уже есть на кнопке «Макс».
+        quick = [q for q in _V2_REPAIR_QUICK if q < max_pct]
+        inv_index = int(entry["key"][4:]) if entry["key"].startswith("inv:") else -1
+        item_type = (item.get("item_type") or [""])[0]
+        repair.append(dict(
+            row,
+            emoji=_V2_SLOT_EMOJI.get((_ITEM_TYPE_TO_SLOTS.get(item_type) or [""])[0], "📦"),
+            key=entry["key"],
+            worn=worn,
+            where=_EQUIPMENT_SLOT_LABELS.get(slot, slot) if worn else "инвентарь",
+            quality_raw=quality,
+            grade_rank=_GRADE_ORDER.get((item.get("grade") or [None])[0], 99),
+            headroom=headroom,
+            max_pct=max_pct,
+            suggested=suggested,
+            quick=quick,
+            can_repair=max_pct >= 1 and not active,
+            duplicate=inv_index in duplicates,
+        ))
+
+    craft = []
+    for group in fv["craft_groups"]:
+        if group["is_capped"] or len(group["candidates"]) < 2:
+            continue                      # S+ улучшать некуда — на экране не показываем
+        type_name = _V2_ITEM_TYPE_NAMES.get(group["item_type"], str(group["item_type"]).capitalize())
+        char_name = _V2_CHARACTERISTIC_NAMES.get(
+            group["characteristic"], str(group["characteristic"]).replace("_", " ").title())
+        candidates = []
+        for cand in group["candidates"]:
+            item = _resolve_forge_item(state, cand["key"])
+            crow = _v2_item_row(item) if item else None
+            candidates.append({
+                "key": cand["key"],
+                "where": cand["location_label"] if cand["is_equipped"] else "инвентарь",
+                "worn": bool(cand["is_equipped"]),
+                "quality": crow["quality"] if crow else "",
+                "quality_class": crow["quality_class"] if crow else "",
+                "broken": bool(crow and crow["broken"]),
+                "sell_price": cand["sell_price"],
+            })
+        only_pair = len(candidates) == 2
+        from_grade, to_grade = group["grade"], group["next_grade"]
+        is_backpack = group["item_type"] == "backpack"
+        if is_backpack:
+            from bonus import BACKPACK_GRADE_SLOTS
+            from_label = f"+{BACKPACK_GRADE_SLOTS.get(from_grade, 0)} слотов"
+            to_label = f"+{BACKPACK_GRADE_SLOTS.get(to_grade, 0)} слотов"
+        else:
+            source = _resolve_forge_item(state, group["candidates"][0]["key"]) or {}
+            from_label = f"+{(source.get('bonus') or [0])[0]} {char_name}"
+            to_label = f"+{group['target_bonus']} {char_name}"
+        craft.append({
+            "emoji": _V2_SLOT_EMOJI.get((_ITEM_TYPE_TO_SLOTS.get(group["item_type"]) or [""])[0], "📦"),
+            "name": type_name,
+            "char": char_name,
+            "count": len(candidates),
+            "from_grade": grade_short(from_grade),
+            "from_class": _V2_GRADE_CLASSES.get(from_grade, ""),
+            "to_grade": grade_short(to_grade),
+            "to_class": _V2_GRADE_CLASSES.get(to_grade, ""),
+            "from_label": from_label,
+            "to_label": to_label,
+            "steps": group["cost_steps"],
+            "money": group["cost_money"],
+            "energy": group["cost_energy"],
+            "time": format_minutes(max(1, int(group["duration_sec"]) // 60)),
+            "can_afford": bool(group["can_afford"]),
+            "short": {"steps": state.steps.can_use < group["cost_steps"],
+                      "money": state.money < group["cost_money"],
+                      "energy": state.energy < group["cost_energy"]},
+            "candidates": candidates,
+            "only_pair": only_pair,
+            "startable": bool(group["can_afford"]) and not active,
+        })
+
+    preview_view = None
+    if preview and "error" not in preview:
+        name = _V2_ITEM_TYPE_NAMES.get(preview["item_type"], str(preview["item_type"]).capitalize())
+        char = _V2_CHARACTERISTIC_NAMES.get(
+            preview["characteristic"], str(preview["characteristic"]).replace("_", " ").title())
+        if preview["item_type"] == "backpack":
+            from bonus import BACKPACK_GRADE_SLOTS
+            result_label = f"+{BACKPACK_GRADE_SLOTS.get(preview['to_grade'], 0)} слотов"
+        else:
+            result_label = f"+{preview['new_bonus']} {char}"
+        from bonus import backpack_capacity
+        from forge import craft_duration
+        # То же правило, что в `forge.craft_item`: два исходных предмета уходят
+        # (из инвентаря — те, что лежат в нём), один новый приходит в инвентарь.
+        # Оба надеты, а инвентарь полон — результат некуда положить.
+        sources_in_inventory = sum(1 for key in (preview["key_a"], preview["key_b"])
+                                   if str(key).startswith("inv:"))
+        no_room = len(state.inventory) - sources_in_inventory + 1 > backpack_capacity(state)
+        preview_view = {
+            "name": name,
+            "from_grade": grade_short(preview["from_grade"]),
+            "from_class": _V2_GRADE_CLASSES.get(preview["from_grade"], ""),
+            "to_grade": grade_short(preview["to_grade"]),
+            "to_class": _V2_GRADE_CLASSES.get(preview["to_grade"], ""),
+            "qual_a": f"{float(preview['qual_a']):.2f}",
+            "qual_b": f"{float(preview['qual_b']):.2f}",
+            "new_quality": f"{float(preview['new_quality']):.2f}",
+            "new_quality_class": _v2_quality_class({"quality": [preview["new_quality"]]}),
+            "result_label": result_label,
+            "new_price": preview["new_price"],
+            "steps": preview["cost_steps"], "money": preview["cost_money"], "energy": preview["cost_energy"],
+            "time": format_minutes(max(1, craft_duration(preview["from_grade"], state) // 60)),
+            "can_afford": bool(preview["can_afford"]) and not active and not no_room,
+            "short": not bool(preview["can_afford"]),
+            "no_room": no_room,
+            "was_equipped": int(preview["was_equipped"]),
+            "key_a": preview["key_a"], "key_b": preview["key_b"],
+        }
+
+    return {
+        "locked": False,
+        "active": active,
+        "session_title": session_title,
+        "repair": repair,
+        "craft": craft,
+        "preview": preview_view,
+        # Предпросмотр крафта живёт на вкладке «Крафт».
+        "force_tab": "craft" if preview_view else "",
+        "repair_ready": any(r["can_repair"] for r in repair),
+        "craft_ready": any(c["startable"] for c in craft),
+        "costs": costs,
+        "multiplier": multiplier,
+        "steps_per_pct": steps_per_pct,
+    }
+
+
 def _v2_tile_money(amount: float) -> str:
     """Сумма для значка на плитке (ширина ≈ 100 px): `512.25 $`, от 10 000 —
     без копеек (`12 540 $`), от миллиона — `1.25M $`."""
@@ -2407,6 +2618,9 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
         view["inventory"] = _build_v2_inventory_view(state, context)
     elif screen == "equipment":
         view["equipment"] = _build_v2_equipment_view(state, context)
+    elif screen == "forge":
+        view["forge"] = _build_v2_forge_view(state, context)
+        view["forge_session"] = next((s for s in sessions if s["kind"] == "forge"), None)
     return view
 
 
@@ -4625,8 +4839,12 @@ def _forge_item_key(state, item: dict, slot_attr: Optional[str]) -> Optional[str
     return None
 
 
-def _build_forge_view(state) -> dict:
+def _build_forge_view(state, include_lists_when_active: bool = False) -> dict:
     """Pre-compute UI данные для секции Кузницы.
+
+    `include_lists_when_active` — для экрана `/v2/forge`: при идущей операции
+    тоже отдать списки ремонта и крафта (планировать следующую), а не пустые,
+    как в старом интерфейсе. `active` / `active_session` при этом те же.
 
     locked=True (+ пустые списки) если ни один forge-навык не ≥1 —
     зеркало `locations.forge_location` gate. Иначе:
@@ -4661,20 +4879,24 @@ def _build_forge_view(state) -> dict:
                      f"{p.get('to_grade', '?')}")
             detail = (f"крафт → +{(res.get('bonus') or [0])[0]} "
                       f"{str((res.get('characteristic') or [''])[0]).title()}")
-        return {
-            'locked': False,
-            'active': True,
-            'active_session': {
-                'op_type': fs.op_type,
-                'label': label,
-                'detail': detail,
-                'end_ts': fs.end_ts,
-                'start_ts': fs.timestamp,
-            },
-            'repair_items': [], 'craft_groups': [],
-            'has_repair': False, 'has_craft': False,
-            'repair_cost_per_pct': None,
+        active_session = {
+            'op_type': fs.op_type,
+            'label': label,
+            'detail': detail,
+            'end_ts': fs.end_ts,
+            'start_ts': fs.timestamp,
         }
+        if not include_lists_when_active:
+            return {
+                'locked': False,
+                'active': True,
+                'active_session': active_session,
+                'repair_items': [], 'craft_groups': [],
+                'has_repair': False, 'has_craft': False,
+                'repair_cost_per_pct': None,
+            }
+    else:
+        active_session = None
 
     from forge import (
         _EQUIPMENT_SLOTS, max_repair_percent, repair_cost_effective,
@@ -4749,8 +4971,8 @@ def _build_forge_view(state) -> dict:
 
     return {
         'locked': False,
-        'active': False,
-        'active_session': None,
+        'active': bool(fs.active),
+        'active_session': active_session,
         'repair_items': repair_items,
         'has_repair': bool(repair_items),
         'repair_cost_per_pct': {'steps': eff_steps, 'money': eff_money, 'energy': eff_energy},

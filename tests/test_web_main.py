@@ -6795,7 +6795,8 @@ def test_v2_tile_and_tab_links_point_to_existing_old_sections():
     targets = set(re.findall(r'class="(?:tile|tab)[^"]*" href="/#([a-z-]+)"', new))
     # «Работа», «Приключение», «Спортзал», «Банк» уже имеют экраны в новом
     # интерфейсе — их плитки туда и ведут.
-    assert targets == {"forge", "bonuses", "triumphs"}
+    assert targets == {"bonuses", "triumphs"}
+    assert 'class="tile tile-forge" href="/v2/forge"' in new
     assert 'class="tile tile-equipment" href="/v2/equipment"' in new
     assert 'class="tab" href="/v2/inventory"' in new
     assert 'class="tile tile-bank" href="/v2/bank"' in new
@@ -6937,7 +6938,7 @@ def test_v2_low_quality_warning_and_title_badge():
     with TestClient(app) as client:
         body = client.get("/status", headers=_V2_HEADERS).text
     assert 'class="title-badge"' in body and 'Король' in body
-    assert 'class="stats-warn" href="/#forge"' in body
+    assert 'class="stats-warn" href="/v2/forge"' in body
     assert 'Сломано: 1' in body
     assert '<span class="tile-badge">1/8</span>' in body
 
@@ -8376,7 +8377,7 @@ def test_v2_inventory_broken_item_marked_and_counts_as_zero():
     _setup_state(state)
     with TestClient(app) as client:
         body = client.get("/status", headers=_V2_INV).text
-    assert 'item-broken' in body and '🔨 сломан' in body and 'Починить можно в Кузнице' in body
+    assert 'item-broken' in body and '🔨 сломан' in body and '<a href="/v2/forge">Починить в Кузнице</a>' in body
     # Надетый сломанный предмет тоже считается за ноль.
     state.inventory = [_inv_item('shoes', 'c-grade', 'stamina', 1)]
     state.equipment.foots = _inv_item('shoes', 's-grade', 'stamina', 4, quality=0)
@@ -8947,7 +8948,7 @@ def test_v2_equipment_worn_item_row_and_broken_mark():
         body = client.get("/status", headers=_V2_EQ).text
     assert '<span class="item-bonus">+4 Stamina</span>' in body
     assert 'качество <b class="q q-high">83.80</b>' in body
-    assert '🔨 сломан' in body and 'Починить можно в Кузнице' in body
+    assert '🔨 сломан' in body and '<a href="/v2/forge">Починить в Кузнице</a>' in body
 
 
 def test_v2_equipment_candidates_sorted_with_verdicts():
@@ -9306,3 +9307,464 @@ def test_v2_equipment_preview_shows_gains_and_losses():
     assert rows == [(' eq-total-main', 'Energy Max', '0', '7', 'cmp-up', '+7'),
                     ('', 'Stamina', '5', '0', 'cmp-down', '-5'),
                     ('', 'Luck', '4', '0', 'cmp-down', '-4')]
+
+
+# ----- 4.69.2.7: экран «Кузница» нового интерфейса -----
+
+_V2_FORGE = {"X-2Walks-UI": "v2:forge"}
+
+
+def _fg_view(state, preview=None):
+    from web.main import _build_v2_forge_view
+    return _build_v2_forge_view(state, {"forge_craft_preview": preview})
+
+
+def _state_for_v2_forge():
+    state = _forge_unlocked_state()
+    state.inventory += [
+        _forge_item('helmet', 'a-grade', quality=61.0, characteristic='stamina', bonus=3),      # inv:0
+        _forge_item('ring', 'b-grade', quality=45.5, characteristic='luck', bonus=2),           # inv:1 ┐ пара + третий
+        _forge_item('ring', 'b-grade', quality=80.0, characteristic='luck', bonus=2),           # inv:2 ┤
+        _forge_item('ring', 'b-grade', quality=12.0, characteristic='luck', bonus=2),           # inv:3 ┘
+    ]
+    state.equipment.head = _forge_item('helmet', 's-grade', quality=12.4, characteristic='stamina', bonus=4)
+    state.equipment.foots = _forge_item('shoes', 'c-grade', quality=100.0, characteristic='energy_max', bonus=1)
+    return state
+
+
+def test_v2_forge_screen_renders_tabs_and_lists():
+    _setup_state(_state_for_v2_forge())
+    with TestClient(app) as client:
+        response = client.get("/v2/forge")
+    assert response.status_code == 200
+    body = response.text
+    assert '<h1 class="screen-title">Кузница</h1>' in body
+    assert '"X-2Walks-UI": "v2:forge"' in body.split("<body", 1)[1].split(">", 1)[0]
+    assert re.findall(r'data-fg-tab="(\w+)"', body) == ['repair', 'craft']
+    assert re.findall(r'data-fg-pane="(\w+)"', body) == ['repair', 'craft']
+    assert 'data-fg-force' not in body
+    # Пять предметов с качеством ниже 100 (обувь 100 — не в списке), одна группа крафта.
+    assert body.count('data-fg-item') == 5 and body.count('class="card item fg-craft"') == 1
+    assert '>Ремонт 5<span class="gym-ready eq-better fg-dot"' in body     # точка: можно начать
+    assert '>Крафт 1<span class="gym-ready eq-better fg-dot"' in body
+    assert 'class="tiles"' not in body and 'id="stats"' not in body
+
+
+def test_v2_home_tile_leads_to_forge_screen():
+    _setup_state(_state_for_v2_forge())
+    with TestClient(app) as client:
+        body = client.get("/v2").text
+    assert 'class="tile tile-forge" href="/v2/forge"' in body
+
+
+def test_v2_forge_repair_rows_worst_first_with_worn_mark():
+    view = _fg_view(_state_for_v2_forge())
+    rows = view["repair"]
+    assert [r["key"] for r in rows] == ["inv:3", "slot:head", "inv:1", "inv:0", "inv:2"]
+    head = rows[1]
+    assert head["worn"] and head["where"] == "Голова" and head["name"] == "Шлем" and head["grade"] == "S"
+    assert rows[0]["where"] == "инвентарь" and not rows[0]["worn"]
+    assert [r["grade_rank"] for r in rows] == [3, 1, 3, 2, 3]
+
+
+def test_v2_forge_suggested_percent_reaches_safe_quality():
+    """Ниже 20 — предлагаем дотянуть до 20; иначе 5%; не больше доступного."""
+    rows = {r["key"]: r for r in _fg_view(_state_for_v2_forge())["repair"]}
+    assert rows["slot:head"]["suggested"] == 8          # 12.4 → 20.4
+    assert rows["inv:3"]["suggested"] == 8              # 12.0 → 20.0
+    assert rows["inv:0"]["suggested"] == 5 and rows["inv:2"]["suggested"] == 5
+    assert rows["inv:0"]["quick"] == [1, 5, 10]
+    # Навык качества ремонта: 1% чинит 1.3 — до 20 хватает 6%.
+    state = _state_for_v2_forge()
+    state.gym.forge_repair_quality = 30
+    assert {r["key"]: r for r in _fg_view(state)["repair"]}["slot:head"]["suggested"] == 6
+    # Почти целый предмет: чинить можно только на 2% — предложение не больше.
+    state.inventory[0]['quality'] = [98.0]
+    row = {r["key"]: r for r in _fg_view(state)["repair"]}["inv:0"]
+    assert row["max_pct"] == 2 and row["suggested"] == 2 and row["quick"] == [1]
+    # «+10» при максимуме 10 не дублирует кнопку «Макс».
+    state.inventory[0]['quality'] = [90.0]
+    assert {r["key"]: r for r in _fg_view(state)["repair"]}["inv:0"]["quick"] == [1, 5]
+
+
+def test_v2_forge_cost_table_matches_server_formulas():
+    from forge import repair_cost_effective, repair_duration
+    from functions_02 import format_minutes
+    state = _state_for_v2_forge()
+    state.gym.forge_steps_saving = 7
+    state.gym.forge_money_saving = 13
+    state.gym.forge_speed = 20
+    costs = _fg_view(state)["costs"]
+    assert len(costs) == 100
+    for pct in (1, 5, 37, 100):
+        steps, money, energy = repair_cost_effective(pct, state)
+        assert costs[pct - 1] == [steps, round(float(money), 2), energy,
+                                  format_minutes(repair_duration(pct, state) // 60)]
+
+
+def test_v2_forge_repair_form_markup_and_confirm():
+    state = _state_for_v2_forge()
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_FORGE).text
+    assert "data-fg-costs='[[" in body and 'data-fg-mult="1.0"' in body
+    head = body.split('name="item_key" value="slot:head"', 1)
+    form = head[0].rsplit('<form', 1)[1] + head[1].split('</form>', 1)[0]
+    assert 'hx-post="/web/forge/repair"' in form and 'data-fg-worn-item' in form
+    # В живом рендере энергия ограничена максимумом (50) → чинить можно на 5%,
+    # хотя до безопасных 20 нужно 8: предложение не превышает доступного.
+    assert 'name="percent"' in form and 'value="5"' in form and 'data-fg-pct' in form
+    assert 'max="5"' in form and 'data-fg-max="5"' in form
+    # Подтверждение с ценой для предложенного процента (решение владельца: ремонт спрашивает).
+    confirm = re.search(r'hx-confirm="([^"]*)"', form).group(1)
+    assert confirm.startswith('Починить «Шлем S · +4 Stamina» на 5%? Спишется: 🏃 4 950, 🔋 50, 💰 500.00 $.')
+    assert 'На это время предмет будет снят.' in confirm
+    assert re.findall(r'data-fg-set="(\d+)"', form) == ['1', '5'] and '>1%<' in form and 'data-fg-step="-1"' in form
+    assert '>Макс 5%<' in form and '>Починить на 5%<' in form
+    assert 'Качество станет <b data-fg-out="quality">17.40</b>' in form
+    assert 'хватит примерно на 500 000 шагов' in form            # 5% × 100 000 шагов
+    assert '<b data-fg-out="steps">4 950</b>' in form
+    # Предмет из инвентаря не изнашивается — «хватит на…» не пишем.
+    inv = body.split('name="item_key" value="inv:0"', 1)[1].split('</form>', 1)[0]
+    assert 'хватит примерно' not in inv and 'будет снят' not in body.split('value="inv:0"', 1)[0].rsplit('<form', 1)[1]
+
+
+def test_v2_forge_repair_starts_session_and_keeps_screen():
+    state = _state_for_v2_forge()
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/forge/repair", data={"item_key": "slot:head", "percent": "8"},
+                           headers=_V2_FORGE).text
+    assert state.forge.active and state.forge.op_type == 'repair' and state.equipment.head is None
+    assert 'data-fg-tabs' in body and 'class="tiles"' not in body and 'id="forge"' not in body
+    assert 'Кузница занята' in body and 'data-claim-end-ts=' in body and '>Забрать из кузницы<' in body
+    assert 'Ремонт · Шлем S · +8%' in body          # подпись операции по-русски, не «Helmet s-grade»
+    assert 'Helmet s-grade' not in body.split('id="active-sessions"', 1)[1].split('</button>', 1)[0]
+    # Списки остаются (планировать следующее), запуск — нет.
+    assert body.count('data-fg-item') == 4
+    assert 'hx-post="/web/forge/repair"' not in body and 'hx-post="/web/forge/craft/preview"' in body
+    assert 'Починить можно будет, когда кузница освободится.' in body
+    assert 'fg-dot' not in body
+
+
+def test_v2_forge_old_interface_still_hides_lists_when_active():
+    """`include_lists_when_active` — только для нового экрана."""
+    from forge import start_repair_session
+    from web.main import _build_forge_view
+    state = _state_for_v2_forge()
+    start_repair_session(state, state.inventory[0], 5)
+    assert _build_forge_view(state)["repair_items"] == [] and _build_forge_view(state)["active"]
+    full = _build_forge_view(state, include_lists_when_active=True)
+    assert full["active"] and full["active_session"] and len(full["repair_items"]) == 4
+
+
+def test_v2_forge_repair_without_resources_shows_hint():
+    state = _state_for_v2_forge()
+    state.money = 0.0
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_FORGE).text
+    assert 'Не хватает ресурсов даже на 1%.' in body and 'hx-post="/web/forge/repair"' not in body
+    assert not _fg_view(state)["repair_ready"]
+
+
+def test_v2_forge_duplicate_item_is_marked():
+    """Шлем A +3 при надетом S +4 — дубль: чинить его, возможно, незачем."""
+    rows = {r["key"]: r for r in _fg_view(_state_for_v2_forge())["repair"]}
+    assert rows["inv:0"]["duplicate"] and not rows["slot:head"]["duplicate"]
+    _setup_state(_state_for_v2_forge())
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_FORGE).text
+    assert body.count('<b>Дубль.</b> У тебя есть предмет не хуже') == 1
+
+
+def test_v2_forge_craft_group_lists_all_candidates_unchecked():
+    """Игрок сам выбирает два из всех подходящих (решение владельца)."""
+    view = _fg_view(_state_for_v2_forge())
+    assert len(view["craft"]) == 1
+    group = view["craft"][0]
+    assert (group["name"], group["char"], group["from_grade"], group["to_grade"]) == ("Кольцо", "Luck", "B", "A")
+    assert group["from_label"] == "+2 Luck" and group["to_label"] == "+3 Luck"
+    assert [c["key"] for c in group["candidates"]] == ["inv:1", "inv:2", "inv:3"] and not group["only_pair"]
+    _setup_state(_state_for_v2_forge())
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_FORGE).text
+    pane = body.split('data-fg-pane="craft"', 1)[1]
+    assert pane.count('data-fg-check') == 3 and 'data-fg-check checked' not in pane
+    assert 'name="item_a" value=""' in pane and 'name="item_b" value=""' in pane
+    assert 'data-fg-pick-submit disabled>Показать результат<' in pane
+    assert 'Выбери два предмета:' in pane and 'hx-confirm' not in pane
+
+
+def test_v2_forge_craft_exact_pair_is_prechecked():
+    state = _state_for_v2_forge()
+    del state.inventory[3]
+    group = _fg_view(state)["craft"][0]
+    assert group["only_pair"]
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_FORGE).text
+    pane = body.split('data-fg-pane="craft"', 1)[1]
+    assert pane.count('data-fg-check checked') == 2
+    assert 'name="item_a" value="inv:1"' in pane and 'name="item_b" value="inv:2"' in pane
+    assert 'data-fg-pick-submit >Показать результат<' in pane and 'Пара:' in pane
+
+
+def test_v2_forge_craft_preview_then_confirmed_craft():
+    state = _state_for_v2_forge()
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/forge/craft/preview", data={"item_a": "inv:1", "item_b": "inv:3"},
+                           headers=_V2_FORGE).text
+        assert 'data-fg-force="craft"' in body and 'id="fg-preview"' in body
+        preview = body.split('id="fg-preview"', 1)[1].split('</section>', 1)[0]
+        assert 'Кольцо · 45.50' in preview and 'Кольцо · 12.00' in preview and 'Кольцо · +3 Luck' in preview
+        assert 'Качество <b class="q q-mid">28.75</b> — среднее из двух.' in preview
+        assert 'hx-post="/web/forge/craft"' in preview
+        assert 'name="item_a" value="inv:1"' in preview and 'name="item_b" value="inv:3"' in preview
+        # Крафт подтверждается и предпросмотром, и окном (решение владельца).
+        confirm = re.search(r'hx-confirm="([^"]*)"', preview).group(1)
+        assert confirm.startswith('Объединить два предмета «Кольцо B» в один «Кольцо A»? Оба исходных предмета исчезнут.')
+        assert 'hx-get="/status"' in preview and '>Отмена<' in preview
+        assert not state.forge.active and len(state.inventory) == 4          # предпросмотр ничего не меняет
+        body = client.post("/web/forge/craft", data={"item_a": "inv:1", "item_b": "inv:3"},
+                           headers=_V2_FORGE).text
+    assert state.forge.active and state.forge.op_type == 'craft' and len(state.inventory) == 2
+    assert 'id="fg-preview"' not in body and 'Кузница занята' in body
+
+
+def test_v2_forge_craft_preview_warns_about_worn_item():
+    state = _state_for_v2_forge()
+    state.equipment.finger_01 = state.inventory.pop(1)                       # кольцо B надето
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/forge/craft/preview", data={"item_a": "slot:finger_01", "item_b": "inv:1"},
+                           headers=_V2_FORGE).text
+    preview = body.split('id="fg-preview"', 1)[1].split('</section>', 1)[0]
+    assert 'Надетых предметов в паре: 1 — он будет снят, слот останется пустым.' in preview
+    assert 'надет · Палец 1' in body
+
+
+def test_v2_forge_craft_error_is_visible_on_screen():
+    _setup_state(_state_for_v2_forge())
+    with TestClient(app) as client:
+        body = client.post("/web/forge/craft/preview", data={"item_a": "inv:1", "item_b": "inv:1"},
+                           headers=_V2_FORGE).text
+    assert 'class="note note-error"' in body and 'data-fg-tabs' in body and 'id="fg-preview"' not in body
+
+
+def test_v2_forge_s_plus_pair_is_not_offered():
+    state = _forge_unlocked_state()
+    state.inventory += [_forge_item('ring', 's+grade', quality=50.0, characteristic='luck', bonus=5),
+                        _forge_item('ring', 's+grade', quality=60.0, characteristic='luck', bonus=5)]
+    view = _fg_view(state)
+    assert view["craft"] == [] and not view["craft_ready"]
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_FORGE).text
+    assert 'Улучшать нечего.' in body
+
+
+def test_v2_forge_locked_links_to_gym_group():
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    assert _fg_view(state)["locked"]
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_FORGE).text
+    assert 'закрыта' in body and 'Forge Steps Saving' in body
+    assert 'data-remember-set="gym-group" data-remember-value="forge"' in body
+    assert 'data-fg-tabs' not in body and 'hx-post="/web/forge' not in body
+
+
+def test_v2_forge_gym_link_targets_existing_group():
+    from web.main import _V2_GYM_GROUPS
+    assert "forge" in [key for key, _, _, _ in _V2_GYM_GROUPS]
+
+
+def test_v2_inventory_links_to_forge():
+    state = _state_for_inventory([_inv_item('shoes', 'c-grade', 'luck', 1),
+                                  _inv_item('shoes', 'c-grade', 'luck', 1),
+                                  _inv_item('helmet', 'a-grade', 'stamina', 3, quality=0)])
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_INV).text
+    assert '<a href="/v2/forge#craft">В Кузницу</a>' in body
+    assert '<a href="/v2/forge">Починить в Кузнице</a>' in body
+
+
+# ----- ревью 03.12.2026: «Кузница», недостающие случаи -----
+
+def test_v2_forge_almost_intact_item_is_not_listed():
+    """Качество 99…100: меньше целого процента до 100 — чинить нечего, и дело не
+    в ресурсах. В список и счётчик вкладки такой предмет не попадает."""
+    state = _forge_unlocked_state()
+    state.equipment.head = _forge_item('helmet', 's-grade', quality=99.95, characteristic='stamina', bonus=4)
+    state.inventory.append(_forge_item('helmet', 'a-grade', quality=98.5, characteristic='stamina', bonus=3))
+    view = _fg_view(state)
+    assert [r["key"] for r in view["repair"]] == ["inv:0"] and view["repair"][0]["max_pct"] == 1
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_FORGE).text
+    assert body.count('data-fg-item') == 1 and 'Не хватает ресурсов' not in body
+
+
+def test_v2_forge_ready_dots_follow_resources():
+    state = _state_for_v2_forge()
+    view = _fg_view(state)
+    assert view["repair_ready"] and view["craft_ready"] and view["craft"][0]["startable"]
+    state.money = 0.0
+    view = _fg_view(state)
+    assert not view["repair_ready"] and not view["craft_ready"]
+    group = view["craft"][0]
+    assert not group["startable"] and group["short"] == {"steps": False, "money": True, "energy": False}
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_FORGE).text
+    assert 'fg-dot' not in body and 'eq-better' not in body
+    assert '<span class="rate-short">💰' in body
+
+
+def test_v2_forge_craft_session_title_and_no_start_forms():
+    state = _state_for_v2_forge()
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/forge/craft", data={"item_a": "inv:1", "item_b": "inv:2"},
+                           headers=_V2_FORGE).text
+    assert state.forge.active and state.forge.op_type == 'craft'
+    assert 'Крафт · Кольцо A · +3 Luck' in body and '>Забрать из кузницы<' in body
+    assert 'hx-post="/web/forge/repair"' not in body and 'hx-post="/web/forge/craft"' not in body
+
+
+def test_v2_forge_preview_when_it_cannot_be_started():
+    state = _state_for_v2_forge()
+    _setup_state(state)
+    with TestClient(app) as client:
+        state.money = 0.0
+        body = client.post("/web/forge/craft/preview", data={"item_a": "inv:1", "item_b": "inv:2"},
+                           headers=_V2_FORGE).text
+        preview = body.split('id="fg-preview"', 1)[1].split('</section>', 1)[0]
+        assert 'Не хватает ресурсов.' in preview and 'hx-post="/web/forge/craft"' not in preview
+        assert '>Закрыть<' in preview
+        # Кузница занята другой операцией — предпросмотр виден, запуска нет.
+        state.money = 1_000_000.0
+        client.post("/web/forge/repair", data={"item_key": "inv:0", "percent": "1"}, headers=_V2_FORGE)
+        body = client.post("/web/forge/craft/preview", data={"item_a": "inv:0", "item_b": "inv:1"},
+                           headers=_V2_FORGE).text
+    preview = body.split('id="fg-preview"', 1)[1].split('</section>', 1)[0]
+    assert 'Кузница занята — начать можно после текущей операции.' in preview
+    assert 'hx-post="/web/forge/craft"' not in preview
+
+
+def test_v2_forge_backpack_craft_group_shows_slots():
+    state = _forge_unlocked_state()
+    state.inventory += [_forge_item('backpack', 'c-grade', quality=50.0, characteristic='backpack_capacity', bonus=2),
+                        _forge_item('backpack', 'c-grade', quality=70.0, characteristic='backpack_capacity', bonus=2)]
+    group = _fg_view(state)["craft"][0]
+    assert (group["name"], group["from_label"], group["to_label"]) == ("Рюкзак", "+2 слотов", "+4 слотов")
+
+
+def test_v2_forge_repair_row_attributes_for_sorting():
+    _setup_state(_state_for_v2_forge())
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_FORGE).text
+    head = body.split('value="slot:head"', 1)[0].rsplit('<details', 1)[1].split('>', 1)[0]
+    assert 'data-fg-quality="12.4"' in head and 'data-fg-grade-rank="1"' in head and 'data-fg-is-worn' in head
+    inv = body.split('value="inv:0"', 1)[0].rsplit('<details', 1)[1].split('>', 1)[0]
+    assert 'data-fg-is-worn' not in inv and 'data-fg-grade-rank="2"' in inv
+
+
+def test_old_forge_section_renders_active_session_without_forms():
+    """Перестройка `_build_forge_view` не изменила старый интерфейс."""
+    from forge import start_repair_session
+    state = _state_for_v2_forge()
+    start_repair_session(state, state.inventory[0], 5)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status").text
+    section = body.split('<section id="forge">', 1)[1].split('</section>', 1)[0]
+    assert 'hx-post="/web/forge/repair"' not in section and 'hx-post="/web/forge/craft/preview"' not in section
+
+
+def test_v2_forge_preview_blocked_when_result_has_no_room():
+    """Оба исходных предмета надеты, инвентарь полон — новый некуда положить
+    (то же правило, что в `forge.craft_item`)."""
+    state = _forge_unlocked_state()
+    state.equipment.finger_01 = _forge_item('ring', 'a-grade', quality=50.0, characteristic='luck', bonus=3)
+    state.equipment.finger_02 = _forge_item('ring', 'a-grade', quality=60.0, characteristic='luck', bonus=3)
+    state.inventory += [_forge_item('helmet', 'c-grade', quality=100.0) for _ in range(10)]     # 10 из 10
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/forge/craft/preview",
+                           data={"item_a": "slot:finger_01", "item_b": "slot:finger_02"}, headers=_V2_FORGE).text
+    preview = body.split('id="fg-preview"', 1)[1].split('</section>', 1)[0]
+    assert 'Новый предмет некуда положить: инвентарь полон.' in preview
+    assert '<a href="/v2/inventory">Освободить место</a>' in preview
+    assert 'hx-post="/web/forge/craft"' not in preview and 'они будут сняты' in preview
+    # Один из двух лежит в инвентаре — место освобождается, крафт доступен.
+    state.inventory[0] = state.equipment.finger_02
+    state.equipment.finger_02 = None
+    with TestClient(app) as client:
+        body = client.post("/web/forge/craft/preview",
+                           data={"item_a": "slot:finger_01", "item_b": "inv:0"}, headers=_V2_FORGE).text
+    assert 'hx-post="/web/forge/craft"' in body.split('id="fg-preview"', 1)[1].split('</section>', 1)[0]
+
+
+def test_v2_forge_suggested_percent_has_no_float_overshoot():
+    state = _forge_unlocked_state(forge_repair_quality=30)
+    state.equipment.head = _forge_item('helmet', 's-grade', quality=12.2, characteristic='stamina', bonus=4)
+    assert _fg_view(state)["repair"][0]["suggested"] == 6           # 7.8 / 1.3 = ровно 6
+
+
+def test_v2_home_repair_warning_links_to_forge_screen():
+    state = _forge_unlocked_state()
+    state.equipment.head = _forge_item('helmet', 's-grade', quality=0, characteristic='stamina', bonus=4)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    assert 'Сломано' in body and 'href="/v2/forge"' in body and '/#forge' not in body
+
+
+def test_v2_notice_banners_have_card_like_shadow():
+    """Плашки уведомлений — с плотной «подставкой», как карточки: одной мягкой
+    тени на синем фоне почти не видно."""
+    css = (Path(__file__).resolve().parent.parent / "web" / "static" / "v2" / "app.css").read_text(encoding="utf-8")
+    note = css.split('\n.note {', 1)[1].split('}', 1)[0]
+    assert 'box-shadow: 0 5px 0 rgba(12, 40, 95, 0.22), 0 12px 24px rgba(12, 40, 95, 0.22)' in note
+
+
+def test_v2_forge_unit_price_label_and_cost_plate():
+    _setup_state(_state_for_v2_forge())
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_FORGE).text
+    block = body.split('class="fg-unit-price"', 1)[1].split('</div>', 1)[0]
+    assert '<span class="fg-unit-label">Цена 1% ремонта</span>' in block
+    assert 'class="vac-rates fg-cost"' in block
+    for piece in ('🏃 <b>990</b>', '🔋 <b>10</b>', '💰 <b>100.00</b> $', '🕑 <b>60 мин.</b>'):
+        assert piece in block
+
+
+def test_v2_forge_cost_plate_has_shadow():
+    css = (Path(__file__).resolve().parent.parent / "web" / "static" / "v2" / "app.css").read_text(encoding="utf-8")
+    rule = css.split('\n.fg-cost {', 1)[1].split('}', 1)[0]
+    assert 'box-shadow: 0 2px 0 #d3c8ab' in rule
+
+
+def test_v2_forge_craft_candidate_row_uses_shadow_instead_of_border():
+    css = (Path(__file__).resolve().parent.parent / "web" / "static" / "v2" / "app.css").read_text(encoding="utf-8")
+    rule = css.split('\n.fg-cand {', 1)[1].split('}', 1)[0]
+    assert 'border: 0' in rule and 'box-shadow: 0 2px 0 #d3c8ab' in rule
+
+
+def test_v2_screen_tabs_use_shadow_instead_of_border():
+    css = (Path(__file__).resolve().parent.parent / "web" / "static" / "v2" / "app.css").read_text(encoding="utf-8")
+    rule = css.split('\n.eq-tabs .chip-btn { border: 0;', 1)[1].split('}', 1)[0]
+    assert 'box-shadow: 0 2px 0 #d3c8ab' in rule
+    assert '.eq-tabs .chip-btn.is-on { box-shadow: 0 3px 0 #1262b8' in css
+
+
+def test_v2_forge_sort_chips_use_shadow_instead_of_border():
+    css = (Path(__file__).resolve().parent.parent / "web" / "static" / "v2" / "app.css").read_text(encoding="utf-8")
+    rule = css.split('\n.fg-tools .chip-btn {', 1)[1].split('}', 1)[0]
+    assert 'border: 0' in rule and 'box-shadow: 0 2px 0 #d3c8ab' in rule
+    assert '.fg-tools .chip-btn.is-on { box-shadow: 0 3px 0 #1262b8' in css
