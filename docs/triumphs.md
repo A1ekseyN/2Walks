@@ -204,6 +204,8 @@ def is_seal_unlocked(state, cat_key):
 
 **Symmetry с claim mechanic:** seal unlock попадает в `unclaimed_unlocks` через `check_seal_unlocks` → idempotency через `state.triumphs['__seal__']['acknowledged']` marker. Acknowledged seal удаляется из queue при claim, но `acknowledged` flag остаётся → повторно в queue не попадает.
 
+**Сбор печати по одной (6.19, 0.2.8)** — во всех интерфейсах: новый — кнопка «Собрать» у печати (вкладки «Несобранные» и «Печати»), старый — «🎁 Собрать» в «Seals & Titles», CLI — команда `c<N>` (RU `с<N>`) в меню печатей; видна и у закрытой печати, если запись в очереди пережила закрытие. Все шлют `claim_one_tier(state, cat_key, kind='seal')`. Записи о достижениях, которых нет в каталоге, автоматически **не удаляются** намеренно: CLI и сервер обновляются отдельно, и старый код при запуске удалил бы несобранные ступени достижений новой версии; их очищает «Собрать все» (`claim_all`).
+
 ---
 
 ## 6. Pinned mechanic (4.62.4)
@@ -338,6 +340,13 @@ Lazy imports + try/except чтобы избежать circular dependency.
 **Auto-claim flow:** клик `[✓ Собрать]` → POST → engine clears unclaimed entries → persist → HTMX swap `#status-bar` → re-render показывает обновлённый banner (или его отсутствие если queue пустой). Так же для seal_toggle — клик «Носить» → state.title = name → re-render badge в Stats header.
 
 ---
+
+### 9.6 Пересчёт по истории (6.16 / 6.17, 0.2.9)
+
+- `backfill_from_sheets_history(state) -> Optional[dict]`: `None` — история не получена (облако недоступно или пусто; `HistoryLogRepo.since` при сетевой ошибке тихо отдаёт `[]`), `{}` — прочитана, добавить нечего (нормальный повторный запуск), иначе — `{triumph_id: delta}`.
+- CLI `b` (`_do_backfill_sheets`): `None` → запасной пересчёт по локальному `history.jsonl` этой машины (оставлен для офлайна — решение владельца), `{}` → «✅ Всё уже учтено». До 0.2.9 `{}` тоже уходил в локальный пересчёт и терял события с телефона.
+- Web: `{}` — не ошибка, состояние сохраняется (пересчёт мог добавить ступени в очередь сбора).
+- `_replay_events_into_counters` — **floor-guard**: после пересчёта `count = max(до пересчёта, пересчитанный)`, без `int()` (дробные счётчики, Restorer); изменения меньше `1e-9` в feedback не попадают. Пересчёт может только добавлять — неполный источник событий не понижает счётчик ниже взятой ступени.
 
 ## 10. Pytest защита
 

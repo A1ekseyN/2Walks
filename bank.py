@@ -333,8 +333,10 @@ def _repay_loan_all(state: GameState) -> float:
         return 0.0
     accrue_loan(state)
     cost = state.bank.loan_amount
-    if state.money < cost:
+    if state.money < cost - LOAN_DUST:
         return 0.0
+    # Не хватает меньше цента — прощаем, как в _repay_loan (6.12).
+    cost = min(cost, state.money)
     state.money -= cost
     state.bank.loan_amount = 0.0
     state.bank.loan_last_interest_ts = None
@@ -470,7 +472,9 @@ def _do_take_loan(state: GameState) -> None:
     if max_loan(state) == 0:
         print(_LOCK_MSG_LOAN)
         return
-    accrue_loan(state)  # свободный лимит — от актуального долга с процентами
+    # Свободный лимит — от долга с процентами (free_loan_room считает по
+    # preview, без капитализации: начисление — только при смене тела долга,
+    # см. docs/bank_retro_bonus.md).
     free = free_loan_room(state)
     if free <= 0:
         print(f'\nЛимит кредита исчерпан. Текущий долг: {_format_money(state.bank.loan_amount)} $ из {max_loan(state)} $.')

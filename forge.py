@@ -18,6 +18,7 @@ from actions import try_spend
 from bonus import apply_trader, backpack_capacity
 from functions_02 import format_money, format_timedelta
 from state import ForgeSession, GameState
+from item_fields import first
 
 
 # ----- 4.59.1 Repair: pure helpers -----
@@ -56,7 +57,7 @@ def max_repair_percent(state: GameState, item: dict) -> int:
     min(100 - current_quality, steps//1000, money//100, energy//10).
     Возвращает 0, если предмет без quality или уже 100%.
     """
-    quality = item.get('quality', [None])[0]
+    quality = first(item, 'quality', None)
     if quality is None:
         return 0
     headroom = max(0, int(100 - quality))
@@ -77,8 +78,8 @@ def _recalc_item_price(item: dict) -> None:
     item-dict'а (нужна для ремонта inventory items, не только equipment).
     Формула 1:1 с inventory.py:325.
     """
-    grade = item.get('grade', [None])[0]
-    quality = item.get('quality', [None])[0]
+    grade = first(item, 'grade', None)
+    quality = first(item, 'quality', None)
     if grade is None or quality is None:
         return
     multipliers = {
@@ -104,9 +105,9 @@ def _candidate_label(location: str, item: dict) -> str:
     (тот же оттенок что и Energy в status_bar) — игрок сразу видит
     что предмет надет.
     """
-    item_type = item.get('item_type', ['?'])[0]
-    grade = item.get('grade', ['?'])[0]
-    quality = item.get('quality', [0])[0]
+    item_type = first(item, 'item_type', '?')
+    grade = first(item, 'grade', '?')
+    quality = first(item, 'quality', 0)
     if isinstance(quality, float):
         quality = round(quality, 2)
     if location in _EQUIPMENT_SLOT_LABELS:
@@ -128,16 +129,16 @@ def repair_candidates(state: GameState) -> list[tuple[str, dict]]:
         item = getattr(state.equipment, slot_attr)
         if item is None:
             continue
-        quality = item.get('quality', [None])[0]
+        quality = first(item, 'quality', None)
         if quality is None or quality >= 100:
             continue
         candidates.append((_candidate_label(slot_label, item), item))
     for item in state.inventory:
-        quality = item.get('quality', [None])[0]
+        quality = first(item, 'quality', None)
         if quality is None or quality >= 100:
             continue
         candidates.append((_candidate_label('Инвентарь', item), item))
-    candidates.sort(key=lambda pair: pair[1].get('quality', [0])[0])
+    candidates.sort(key=lambda pair: first(pair[1], 'quality', 0))
     return candidates
 
 
@@ -163,8 +164,8 @@ def repair_item(state: GameState, item: dict, percent: int) -> bool:
     from history import log_event
     log_event(
         'item_repaired',
-        item_type=item.get('item_type', [None])[0],
-        grade=item.get('grade', [None])[0],
+        item_type=first(item, 'item_type', None),
+        grade=first(item, 'grade', None),
         from_quality=round(float(from_quality), 2),
         to_quality=round(float(item['quality'][0]), 2),
         cost_steps=steps,
@@ -284,8 +285,8 @@ def _repair_preview_and_apply(state: GameState, item: dict) -> None:
     max_pct = max_repair_percent(state, item)
     full_steps, full_money, full_energy = repair_cost_effective(headroom, state)
 
-    item_type = item.get('item_type', ['?'])[0]
-    grade = item.get('grade', ['?'])[0]
+    item_type = first(item, 'item_type', '?')
+    grade = first(item, 'grade', '?')
     print(f'\n{str(item_type).title()} {grade} '
           f'(quality: {round(float(quality), 2)} / 100, repair cap: +{headroom}%)')
     print(f'На полное восстановление нужно: '
@@ -421,9 +422,9 @@ def _item_key(item: dict) -> Optional[tuple[str, str, str]]:
 
     None если у предмета нет одного из полей (например, consumable из shop).
     """
-    item_type = item.get('item_type', [None])[0]
-    characteristic = item.get('characteristic', [None])[0]
-    grade = item.get('grade', [None])[0]
+    item_type = first(item, 'item_type', None)
+    characteristic = first(item, 'characteristic', None)
+    grade = first(item, 'grade', None)
     if item_type is None or characteristic is None or grade is None:
         return None
     return (item_type, characteristic, grade)
@@ -721,8 +722,8 @@ def forge_check_done(state: GameState) -> GameState:
         state.inventory.append(item)
         log_type = 'item_repaired'
         log_payload = dict(
-            item_type=item.get('item_type', [None])[0],
-            grade=item.get('grade', [None])[0],
+            item_type=first(item, 'item_type', None),
+            grade=first(item, 'grade', None),
             from_quality=round(repair_from_quality, 2),
             to_quality=round(float(item['quality'][0]), 2),
             cost_steps=payload.get('cost_steps', 0),
@@ -734,14 +735,14 @@ def forge_check_done(state: GameState) -> GameState:
         state.inventory.append(result)
         log_type = 'item_crafted'
         log_payload = dict(
-            item_type=result.get('item_type', [None])[0],
-            characteristic=result.get('characteristic', [None])[0],
+            item_type=first(result, 'item_type', None),
+            characteristic=first(result, 'characteristic', None),
             from_grade=payload.get('from_grade'),
             to_grade=payload.get('to_grade'),
             qual_1=payload.get('qual_1'),
             qual_2=payload.get('qual_2'),
-            new_quality=result.get('quality', [None])[0],
-            new_price=result.get('price', [None])[0],
+            new_quality=first(result, 'quality', None),
+            new_price=first(result, 'price', None),
             was_equipped=payload.get('was_equipped', 0),
             cost_steps=payload.get('cost_steps', 0),
             cost_money=payload.get('cost_money', 0),
@@ -871,7 +872,7 @@ def _craft_group_flow(state: GameState, group: dict) -> None:
         quality = item['quality'][0]
         if isinstance(quality, float):
             quality = round(quality, 2)
-        sell_price = apply_trader(item.get('price', [0])[0], state)
+        sell_price = apply_trader(first(item, 'price', 0), state)
         marker = '🟢 ' if slot_attr is not None else '   '
         loc_label = f'{location} ({slot_attr})' if slot_attr else location
         print(f'  {idx:<3} {str(quality):<7} {_c_money(format_money(sell_price))} '

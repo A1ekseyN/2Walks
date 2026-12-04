@@ -16,6 +16,7 @@ from skill_bonus import stamina_skill_bonus_def, speed_skill_equipment_and_level
 from equipment_bonus import equipment_energy_max_bonus, equipment_stamina_bonus, equipment_speed_skill_bonus, equipment_luck_bonus
 from level import CharLevel
 from state import GameState
+from item_fields import first
 
 
 def timestamp_now() -> float:
@@ -107,12 +108,12 @@ def status_bar(state: GameState) -> None:
     from equipment_bonus import low_quality_equipped_items
     low_q = low_quality_equipped_items(state)
     if low_q:
-        broken = [i for i in low_q if i.get('quality', [0])[0] == 0]
+        broken = [i for i in low_q if first(i, 'quality', 0) == 0]
         if broken:
             print(f'{Fore.LIGHTRED_EX}🔨 Сломано: {len(broken)} '
                   f'предмет(ов) (0% quality, не даёт bonus). '
                   f'Отремонтируй в Кузнице (9 → 1).{Style.RESET_ALL}')
-        warn_only = [i for i in low_q if i.get('quality', [0])[0] > 0]
+        warn_only = [i for i in low_q if first(i, 'quality', 0) > 0]
         if warn_only:
             print(f'{Fore.LIGHTYELLOW_EX}⚠ Требует ремонта: {len(warn_only)} '
                   f'предмет(ов) (<20% quality).{Style.RESET_ALL}')

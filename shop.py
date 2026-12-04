@@ -4,12 +4,12 @@
 Shop.shop_menu* остаются с input/print.
 """
 
-from typing import Any, Optional
 
 from colorama import Fore, Style
 
 from bonus import apply_money_saving, backpack_capacity, inventory_full
 from functions_02 import format_money
+from item_fields import first_value
 from state import GameState
 
 
@@ -59,11 +59,8 @@ def _buy_item(state: GameState, item: dict, cost: float) -> bool:
     return True
 
 
-def _first(values: Optional[list]) -> Any:
-    """Безопасно достать первый элемент list-обёртки item-поля. None если пусто."""
-    if not values:
-        return None
-    return values[0]
+# Общий хелпер — item_fields (6.14); имя оставлено для существующих вызовов.
+_first = first_value
 
 
 # ----- UI -----

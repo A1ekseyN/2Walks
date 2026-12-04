@@ -97,7 +97,7 @@ http://192.168.0.201:8008
 
 | Endpoint | Body | Назначение |
 |---|---|---|
-| `POST /api/steps` / `POST /web/steps` | `{steps: int}` | Ввод шагов (max-merge, > текущего today). |
+| `POST /api/steps` / `POST /web/steps` | `{steps: int, ts?: float, source?: str}` | Ввод шагов (max-merge, > текущего today). **С 0.2.8:** прирост за один ввод — не больше 20 000 (иначе 422 с подсказкой, до скольких можно ввести сейчас); `ts` — Unix-время в **секундах**, только сегодняшнее и не больше 5 минут в будущее (иначе 422). **С 0.2.9:** если смена дня при вводе упёрлась в конфликт с другим устройством — шаги не пишутся, API отвечает 409 (повторить запрос), web — тост «Состояние обновлено извне» с перезагрузкой. |
 | `POST /api/work/start` / `POST /web/work/start` | `{work_type, hours}` | Начать смену (1-24 ч за один запрос, 4 вакансии). В web — кнопки 1..8 ч и, если ресурсов хватает на 9+ ч, кнопка «Max» на весь доступный максимум. Часы вне 1-24: API → 422, Form → текст ошибки во фрагменте; больше, чем позволяют ресурсы → `ok: false` / текст ошибки, без списаний. |
 | `POST /api/work/add_hours` / `POST /web/work/add_hours` | `{hours}` | Добавить часы к активной смене (1-24 за один запрос; в web — кнопки +1..+8 и «Max» при максимуме 9+ ч). Общая длина смены не ограничена. |
 | `POST /api/gym/start` / `POST /web/gym/start` | `{skill_name}` | Прокачка Gym-навыка. |
@@ -110,7 +110,7 @@ http://192.168.0.201:8008
 | `POST /api/preset/save` / `POST /web/preset/save` | `{name}` | **Save current equipment как preset (4.63.3, 0.2.4v).** |
 | `POST /api/preset/load` / `POST /web/preset/load` | `{name}` | **Apply preset (4.63.3, 0.2.4v).** Web ещё имеет `/web/preset/preview_load` для preview. |
 | `POST /api/preset/delete` / `POST /web/preset/delete` | `{name}` | **Удалить preset (4.63.3, 0.2.4v).** |
-| `POST /api/bank/{deposit,withdraw,take_loan,repay_loan}` / `POST /web/bank/*` | `{amount: int, gt=0}` | **Bank: amount-based операции (4.48.9, 0.2.4w).** Skill-gated (Banking Interest Rate / Loan Capacity). |
+| `POST /api/bank/{deposit,withdraw,take_loan,repay_loan}` / `POST /web/bank/*` | `{amount: int, gt=0}` | **Bank: amount-based операции (4.48.9, 0.2.4w).** Skill-gated (Banking Interest Rate / Loan Capacity). Свободный лимит кредита = `floor(лимит − долг с процентами)` (с 0.2.8); остаток долга меньше цента после платежа закрывает кредит целиком. |
 | `POST /api/bank/{deposit_all,withdraw_all,repay_all}` / `POST /web/bank/*` | `{}` (без body) | **Bank: «всё»-операции (4.48.9, 0.2.4w).** Перенос всего кошелька / снятие всего депозита / погашение всего долга. |
 | `POST /api/drop/sell_existing` / `POST /web/drop/sell_existing` | `{index}` | Pending drop resolve: продать item инвентаря + положить находку. **API-зеркало** — с 0.2.7e из web-UI не вызывается (инвентарь показывает обычные Надеть/Продать, авто-подбор сам кладёт находку). |
 | `POST /api/drop/sell_new` / `POST /web/drop/sell_new` | `{}` | Pending drop resolve: продать находку (кнопка в pending-баннере). |

@@ -5,6 +5,7 @@
 """
 
 from bonus import apply_trader, backpack_capacity
+from item_fields import first, first_value
 from state import GameState
 
 
@@ -15,9 +16,9 @@ def _sort_inventory(inventory: list[dict]) -> list[dict]:
     return sorted(
         inventory,
         key=lambda x: (
-            x.get('item_type', ''),
-            x.get('characteristic', ''),
-            -x.get('bonus', [0])[0],
+            str(first(x, 'item_type', '')),
+            str(first(x, 'characteristic', '')),
+            -first(x, 'bonus', 0),
         ),
     )
 
@@ -32,7 +33,7 @@ def _resolve_pending_drop_sell_existing(state: GameState, inventory_index: int) 
     sold_item = state.inventory[inventory_index]
     try:
         # 4.28 (0.2.4h) — apply_trader применяет skill-бонус к цене продажи.
-        refund = apply_trader(sold_item['price'][0], state)
+        refund = apply_trader(first(sold_item, 'price', 0), state)
     except (KeyError, IndexError, TypeError):
         refund = 0
     state.money += refund
@@ -62,7 +63,7 @@ def _resolve_pending_drop_sell_new(state: GameState) -> tuple[dict, float]:
     pending = state.pending_drop
     try:
         # 4.28 (0.2.4h) — apply_trader применяет skill-бонус к цене продажи.
-        refund = apply_trader(pending['price'][0], state)
+        refund = apply_trader(first(pending, 'price', 0), state)
     except (KeyError, IndexError, TypeError):
         refund = 0
     state.money += refund
@@ -85,7 +86,7 @@ def _sell_item_at_index(state: GameState, index: int) -> tuple[dict, float]:
     item = state.inventory[index]
     try:
         # 4.28 (0.2.4h) — apply_trader применяет skill-бонус к цене продажи.
-        refund = apply_trader(item['price'][0], state)
+        refund = apply_trader(first(item, 'price', 0), state)
     except (KeyError, IndexError, TypeError):
         refund = 0
     state.money += refund
@@ -102,11 +103,25 @@ def _sell_item_at_index(state: GameState, index: int) -> tuple[dict, float]:
     return item, refund
 
 
-def _first(values):
-    """Безопасно достать первый элемент list-обёртки item-поля. None если пусто."""
-    if not values:
-        return None
-    return values[0]
+# Безопасно достать первый элемент list-обёртки item-поля (None если пусто).
+# Общий хелпер — item_fields (6.14); имя оставлено для существующих вызовов.
+_first = first_value
+
+
+def _item_line(item: dict) -> str:
+    """Строка предмета для CLI: «Helmet a-grade, + 8 Stamina, (Quality: 80.0),
+    (Price: 50 $)». Поля читаются безопасно (6.14): у расходников магазина
+    `grade` / `quality` пустые — без этого просмотр инвентаря ронял CLI."""
+    item_type = str(first(item, 'item_type', None) or first(item, 'item_name', '?')).title()
+    grade = first(item, 'grade', '')
+    quality = first(item, 'quality', None)
+    if isinstance(quality, float):
+        quality = round(quality, 2)
+    head = f"{item_type} {grade}".rstrip()
+    return (f"{head}, + {first(item, 'bonus', 0)} "
+            f"{str(first(item, 'characteristic', '') or '').title()}, "
+            f"(Quality: {quality if quality is not None else '—'}), "
+            f"(Price: {first(item, 'price', 0)} $)")
 
 
 # ----- UI-обёртки -----
@@ -151,9 +166,7 @@ def _pending_drop_prompt(state: GameState) -> None:
     while True:
         print('\n--- 🎁 Pending drop ---'
               f'\nПока тебя ждала находка: '
-              f'\n- {pending["grade"][0]}: {pending["item_type"][0].title()} '
-              f'+ {pending["bonus"][0]} {pending["characteristic"][0].title()} '
-              f'(Качество: {pending["quality"][0]}) (Цена: {pending["price"][0]} $).'
+              f'\n- {_item_line(pending)}.'
               '\n\nЧто делаем:'
               '\n  1..N — продать предмет №N из инвентаря, положить находку на освободившийся слот'
               '\n  s    — продать находку за её base price'
@@ -165,10 +178,7 @@ def _pending_drop_prompt(state: GameState) -> None:
             print('\nИнвентарь:')
             for ind, item in enumerate(sorted_inv, start=1):
                 space = "" if ind >= 10 else " "
-                print(f"\t{space}{ind}. {item['item_type'][0].title()} {item['grade'][0]}, "
-                      f"+ {item['bonus'][0]} {item['characteristic'][0].title()}, "
-                      f"(Quality: {item['quality'][0]}), "
-                      f"(Price: {item['price'][0]} $) ")
+                print(f"\t{space}{ind}. {_item_line(item)} ")
         else:
             print('\nИнвентарь пуст.')
 
@@ -194,7 +204,7 @@ def _pending_drop_prompt(state: GameState) -> None:
         except ValueError:
             continue
         sold, kept, refund = _resolve_pending_drop_sell_existing(state, real_index)
-        print(f'\nПродан предмет: {sold["item_type"][0].title()} {sold["grade"][0]} '
+        print(f'\nПродан предмет: {_item_line(sold)} '
               f'(+{refund} $). Находка положена в инвентарь.')
         return
 
@@ -206,13 +216,7 @@ def inventory_view(state: GameState) -> list[dict]:
     if sorted_inventory:
         for ind, item in enumerate(sorted_inventory, start=1):
             space = "" if ind >= 10 else " "
-            if isinstance(item['quality'][0], float):
-                item['quality'][0] = round(item['quality'][0], 2)
-
-            print(f"\t{space}{ind}. {item['item_type'][0].title()} {item['grade'][0]}, "
-                  f"+ {item['bonus'][0]} {item['characteristic'][0].title()}, "
-                  f"(Quality: {item['quality'][0]}), "
-                  f"(Price: {item['price'][0]} $) ")
+            print(f"\t{space}{ind}. {_item_line(item)} ")
     else:
         print(' - Пусто')
 
@@ -243,24 +247,16 @@ def sold_item(state: GameState) -> None:
         item = state.inventory[item_index]
 
         print(f'\nВы выбрали предмет: '
-              f'\n\t- {item["item_type"][0].title()}, '
-              f'{item["grade"][0]}, '
-              f'+ {item["bonus"][0]} {item["characteristic"][0].title()}, '
-              f'(Quality: {item["quality"][0]}), '
-              f'(Price: {item["price"][0]} $) '
-              f'\n\t- Цена предмета 💰: {item["price"][0]} $')
+              f'\n\t- {_item_line(item)} '
+              f'\n\t- Цена предмета 💰: {first(item, "price", 0)} $')
         ask = input('\nВы уверены, что хотите продать этот предмет? '
                     '\n1. Да'
                     '\n0. Назад \n>>> ')
         if ask == '1':
             sold, refund = _sell_item_at_index(state, item_index)
             print(f'\nВы продали предмет:'
-                  f'\n\t- {sold["item_type"][0].title()}, '
-                  f'{sold["grade"][0]}, '
-                  f'+ {sold["bonus"][0]} {sold["characteristic"][0].title()}, '
-                  f'(Quality: {sold["quality"][0]}), '
-                  f'(Price: {sold["price"][0]} $) '
-                  f'\n\t- Цена предмета 💰: {sold["price"][0]} $')
+                  f'\n\t- {_item_line(sold)} '
+                  f'\n\t- Цена предмета 💰: {first(sold, "price", 0)} $')
             if refund == 0:
                 print('У предмета нет цены. Продажа за 0 $.')
             inventory_menu(state)
@@ -328,8 +324,8 @@ class Wear_Equipped_Items:
         for key, item_info in self._slots().items():
             if item_info is None:
                 continue
-            grade = item_info.get('grade', [None])[0]
-            quality = item_info.get('quality', [None])[0]
+            grade = first(item_info, 'grade', None)
+            quality = first(item_info, 'quality', None)
             if grade is None or quality is None:
                 continue
             if grade == 'c-grade':
@@ -343,7 +339,7 @@ class Wear_Equipped_Items:
             elif grade == 's+grade':
                 new_price = int(quality * 2.5)
             else:
-                new_price = item_info.get('price', [0])[0]
+                new_price = first(item_info, 'price', 0)
             item_info['price'][0] = new_price
 
     def reduce_wear(self, steps: int) -> None:

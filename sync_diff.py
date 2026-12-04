@@ -18,6 +18,7 @@ Pure helpers без зависимостей от GameState — работают
 from typing import Any
 
 from functions_02 import format_money
+from item_fields import first
 
 
 # Human-readable названия для Gym skills (key в state.to_dict() → label в UI).
@@ -323,11 +324,11 @@ def _inventory_signature(items: list[dict]) -> list[tuple]:
     for item in items:
         try:
             sig.append((
-                str(item.get('item_type', [None])[0]),
-                str(item.get('grade', [None])[0]),
-                str(item.get('characteristic', [None])[0]),
-                float(item.get('quality', [0])[0] or 0),
-                float(item.get('price', [0])[0] or 0),
+                str(first(item, 'item_type', None)),
+                str(first(item, 'grade', None)),
+                str(first(item, 'characteristic', None)),
+                float(first(item, 'quality', 0) or 0),
+                float(first(item, 'price', 0) or 0),
             ))
         except (KeyError, IndexError, TypeError, ValueError):
             sig.append(('?', '?', '?', 0.0, 0.0))
@@ -353,11 +354,11 @@ def _item_brief(item: Any) -> str:
     if not isinstance(item, dict):
         return str(item)
     try:
-        item_type = item.get('item_type', ['?'])[0]
-        grade = item.get('grade', ['?'])[0]
-        char = item.get('characteristic', ['?'])[0]
-        bonus = item.get('bonus', [0])[0]
-        quality = item.get('quality', [0])[0]
+        item_type = first(item, 'item_type', '?')
+        grade = first(item, 'grade', '?')
+        char = first(item, 'characteristic', '?')
+        bonus = first(item, 'bonus', 0)
+        quality = first(item, 'quality', 0)
         return f'{str(item_type).title()} {grade} {char} +{bonus} (q.{round(float(quality), 0):.0f})'
     except (KeyError, IndexError, TypeError):
         return '(item)'

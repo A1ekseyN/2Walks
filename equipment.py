@@ -12,6 +12,7 @@ from typing import Optional
 from bonus import backpack_capacity, inventory_full
 from inventory import inventory_view
 from state import GameState
+from item_fields import first, first_value
 
 
 # Маппинг legacy-ключа слота ('equipment_head') → атрибут state.equipment.
@@ -81,11 +82,8 @@ def _unequip(state: GameState, slot_attr: str) -> Optional[dict]:
     return item
 
 
-def _first(values):
-    """Безопасно достать первый элемент list-обёртки item-поля. None если пусто."""
-    if not values:
-        return None
-    return values[0]
+# Общий хелпер — item_fields (6.14); имя оставлено для существующих вызовов.
+_first = first_value
 
 
 # ----- UI-обёртки -----
@@ -335,7 +333,7 @@ class Equipment:
 
         # Compute bonus_after (рассчитываем «как было бы после apply»).
         bonus_after = sum(
-            (new_item.get('bonus', [0])[0] if new_item is not None
+            (first(new_item, 'bonus', 0) if new_item is not None
              and (new_item.get('characteristic') or [None])[0] == characteristic
              else 0)
             for slot, _old, new_item in diff
@@ -346,7 +344,7 @@ class Equipment:
             if any(s == slot for s, _, _ in diff):
                 continue  # уже учтён в bonus_after
             if cur is not None and (cur.get('characteristic') or [None])[0] == characteristic:
-                bonus_after += cur.get('bonus', [0])[0]
+                bonus_after += first(cur, 'bonus', 0)
 
         print(f'\nИтого: {icon} {label} был +{bonus_before}, станет +{bonus_after} '
               f'(дельта: {bonus_after - bonus_before:+d}).')

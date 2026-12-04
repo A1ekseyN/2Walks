@@ -10761,3 +10761,77 @@ def test_web_steps_reload_conflict_after_day_change_is_reported(monkeypatch):
     with TestClient(app) as client:
         api = client.post("/api/steps", json={"steps": 5000})
     assert api.status_code == 409 and appended == []
+
+
+# ----- 6.14: еда из магазина (пустые grade / quality) не роняет интерфейсы -----
+
+def _cheeseburger():
+    """Ровно так, как его собирает Shop.shop_menu_food_and_water."""
+    from shop import _empty_item
+    cb = _empty_item()
+    cb['item_name'].append('cheeseburger')
+    cb['item_type'].append('food')
+    cb['characteristic'].append('energy')
+    cb['bonus'].append(5)
+    cb['price'].append(2)
+    return cb
+
+
+@pytest.mark.parametrize("path,headers", [
+    ("/status", {}), ("/status", _V2_HEADERS), ("/status", {"X-2Walks-UI": "v2:inventory"}),
+    ("/status", {"X-2Walks-UI": "v2:forge"}), ("/status", {"X-2Walks-UI": "v2:equipment"}),
+    ("/inventory", {}), ("/forge", {}), ("/classic", {}),
+])
+def test_food_in_inventory_does_not_break_web(path, headers):
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    state.gym.forge_steps_saving = 1           # Кузница открыта — раньше дашборд падал целиком
+    state.inventory = [_cheeseburger(), _cheeseburger()]
+    _setup_state(state)
+    with TestClient(app) as client:
+        response = client.get(path, headers=headers)
+    assert response.status_code == 200
+
+
+def test_food_in_inventory_cli_paths(capsys, monkeypatch):
+    """CLI: просмотр, продажа, Кузница, сравнение состояний — без IndexError."""
+    import forge
+    import inventory
+    from sync_diff import diff_states
+    state = GameState.default_new_game()
+    state.gym.forge_steps_saving = 1
+    state.inventory = [_cheeseburger()]
+    inventory.inventory_view(state)
+    assert 'Food' in capsys.readouterr().out
+    assert forge.find_craftable_groups(state) == []
+    assert forge.repair_candidates(state) == []
+    answers = iter(['1', '1'])
+    monkeypatch.setattr('builtins.input', lambda *a: next(answers))
+    monkeypatch.setattr(inventory, 'inventory_menu', lambda s: None)
+    inventory.sold_item(state)
+    assert state.inventory == [] and state.money == 2
+    before = GameState.default_new_game().to_dict()
+    after = GameState.default_new_game()
+    after.inventory = [_cheeseburger()]
+    diff_states(before, after.to_dict())
+    # Отложенная находка-еда в подсказке выбора.
+    state.pending_drop = _cheeseburger()
+    state.inventory = [_cheeseburger()]
+    monkeypatch.setattr('builtins.input', lambda *a: '0')
+    inventory._pending_drop_prompt(state)
+    # Продажа еды из подсказки — сообщение после продажи тоже не падает.
+    monkeypatch.setattr('builtins.input', lambda *a: '1')
+    inventory._pending_drop_prompt(state)
+    assert 'Продан предмет: Food' in capsys.readouterr().out
+    assert state.pending_drop is None
+
+
+def test_bank_repay_all_forgives_less_than_a_cent():
+    """Долг 100.004 (на экране 100.00), в кошельке 100.00 — «Погасить всё» закрывает кредит."""
+    from web.main import _validate_and_apply_bank_op
+    state = _state_for_bank(money=100.0)
+    state.bank.loan_amount = 100.004
+    state.bank.loan_last_interest_ts = time.time()
+    _setup_state(state)
+    assert _validate_and_apply_bank_op(state, 'repay_all') is None
+    assert state.bank.loan_amount == 0.0 and state.money == 0.0

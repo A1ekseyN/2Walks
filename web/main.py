@@ -71,6 +71,7 @@ from work import (
 
 
 from version import VERSION
+from item_fields import first
 
 # UI-метаданные для вакансий (key — атрибут в Work.work_requirements).
 _WORK_DISPLAY = {
@@ -1396,8 +1397,8 @@ def _build_low_quality_warning(state) -> dict:
     """
     from equipment_bonus import low_quality_equipped_items
     all_low = low_quality_equipped_items(state, threshold=20)
-    broken = [i for i in all_low if i.get('quality', [0])[0] == 0]
-    low = [i for i in all_low if i.get('quality', [0])[0] > 0]
+    broken = [i for i in all_low if first(i, 'quality', 0) == 0]
+    low = [i for i in all_low if first(i, 'quality', 0) > 0]
     return {'broken': broken, 'low': low}
 
 
@@ -1972,9 +1973,6 @@ def _v2_inventory_duplicates(state) -> tuple[dict[int, str], set[int]]:
     читаются с защитой от пустых списков (расходники из магазина).
     """
     from forge import GRADE_NEXT
-
-    def first(item: dict, field: str):
-        return (item.get(field) or [None])[0]
 
     # Все предметы игрока: (индекс в инвентаре или None для надетого, предмет).
     owned: list[tuple[Optional[int], dict]] = []
@@ -4855,8 +4853,8 @@ def _validate_and_apply_bank_op(state, op_name: str,
     from bank import (
         _deposit, _deposit_all, _repay_loan, _repay_loan_all,
         _take_loan, _withdraw, _withdraw_all,
-        accrue_loan, can_open_deposit, can_repay_loan, can_take_loan,
-        can_withdraw, free_loan_room, max_loan,
+        LOAN_DUST, can_open_deposit, can_repay_loan, can_take_loan,
+        can_withdraw, free_loan_room, max_loan, preview_loan_amount,
     )
 
     if op_name not in _BANK_ALL_VALID_OPS:
@@ -4909,12 +4907,14 @@ def _validate_and_apply_bank_op(state, op_name: str,
             return 'Депозит пуст.'
 
     elif op_name == 'take_loan':
-        accrue_loan(state)  # 6.11: гейт и текст отказа — по актуальному долгу
+        # 6.11: гейт и текст — по долгу с процентами (preview, без
+        # капитализации: начисление только при смене тела долга —
+        # docs/bank_retro_bonus.md).
         if not can_take_loan(state):
             cap = max_loan(state)
             if cap == 0:
                 return 'Кредит недоступен — прокачай Loan Capacity в Спортзале.'
-            return (f'Свободного лимита меньше 1 $ (долг {state.bank.loan_amount:.2f} '
+            return (f'Свободного лимита меньше 1 $ (долг {preview_loan_amount(state):.2f} '
                     f'из {cap} $). Кредит берут целыми долларами.')
         available = free_loan_room(state)
         if amount > available:
@@ -4933,9 +4933,9 @@ def _validate_and_apply_bank_op(state, op_name: str,
     elif op_name == 'repay_all':
         if not can_repay_loan(state):
             return 'Нет долга для погашения.'
-        accrue_loan(state)
-        if state.money < state.bank.loan_amount:
-            return (f'Не хватает денег: долг {state.bank.loan_amount:,.2f} $, '
+        debt = preview_loan_amount(state)
+        if state.money < debt - LOAN_DUST:
+            return (f'Не хватает денег: долг {debt:,.2f} $, '
                     f'в кошельке {state.money:,.2f} $.')
         paid = _repay_loan_all(state)
         if paid <= 0:

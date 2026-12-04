@@ -89,7 +89,7 @@ CSV / JSON / Google Sheets хранят flat-формат с прежними к
 | `3` | 🛒 Магазин (в тестовом режиме) — `shop_location()` → `Shop.shop_menu()` |
 | `4` | 🏭 Работа — `work_location(state)` → `Work(state).work_choice()` |
 | `5` | 🗺️ Приключение — `adventure_location(adventure_instance)` → `adventure_menu()` |
-| `+` | Ручной ввод количества шагов (`steps_today_manual_entry()`) — перезаписывает `steps_today` максимумом из текущего и введённого |
+| `+` | Ручной ввод количества шагов (`steps_today_manual_entry()`) — перезаписывает `steps_today` максимумом из текущего и введённого. С 0.2.8 за один ввод — не больше +20 000 к уже введённому (защита от опечатки; больше — в два захода) |
 | `m` / `ь` | Раздел "Меню" (заглушка) |
 | `i` / `ш` | `inventory_menu()` — просмотр/продажа инвентаря |
 | `e` / `у` | `Equipment.equipment_view()` — просмотр экипировки |

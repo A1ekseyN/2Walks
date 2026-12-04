@@ -193,10 +193,9 @@ def play():
                 # Печатаем уведомление только в момент перехода (helper вернул item).
                 auto_collected = auto_collect_pending_drop(state)
                 if auto_collected is not None:
+                    from inventory import _item_line  # 6.14 — безопасное чтение полей
                     print(f'\n🎁 Освободилось место в рюкзаке. Находка '
-                          f'{auto_collected["grade"][0]} {auto_collected["item_type"][0].title()} '
-                          f'+ {auto_collected["bonus"][0]} {auto_collected["characteristic"][0].title()} '
-                          f'добавлена в инвентарь.')
+                          f'{_item_line(auto_collected)} добавлена в инвентарь.')
 
                 status_bar(state)
 
