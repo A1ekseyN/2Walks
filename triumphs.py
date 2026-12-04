@@ -712,6 +712,16 @@ def _replay_events_into_counters(state, events: list[dict]) -> dict[str, int]:
             if delta > 0:
                 state.triumphs[tid]['count'] += delta
 
+    # 2b. 6.17 (0.2.8) — floor-guard: пересчёт может только ДОБАВИТЬ. Источник
+    # событий бывает неполным (локальный файл одной машины без событий с
+    # телефона, потерянные fail-silent записи Sheets), а ступени не
+    # понижаются — без guard'а счётчик падал ниже порога уже взятой ступени
+    # («ступень 3, счётчик ниже порога ступени 1»). Симметрично max-tracker'у
+    # Iron Worker ниже.
+    for tid in event_based_ids:
+        if state.triumphs[tid]['count'] < before_counts[tid]:
+            state.triumphs[tid]['count'] = before_counts[tid]
+
     # 3. Apply max-tracker updates.
     state.work.longest_shift_hours = max_shift
 
@@ -792,7 +802,7 @@ def backfill_from_history(
     return _replay_events_into_counters(state, events)
 
 
-def backfill_from_sheets_history(state) -> dict[str, int]:
+def backfill_from_sheets_history(state) -> Optional[dict[str, int]]:
     """4.62.6 (25.05.2026) — Backfill через **Sheets `history` лист**
     (cross-device).
 
@@ -804,14 +814,22 @@ def backfill_from_sheets_history(state) -> dict[str, int]:
 
     Идемпотентно (как и file-based backfill — reset → replay). Silent-fail
     если Sheets недоступен.
+
+    6.16 (0.2.8) — возврат различает два случая:
+    - `None` — история не получена (облако недоступно или пустое:
+      `HistoryLogRepo.since` при сетевой ошибке тихо отдаёт `[]`, а у
+      играющего игрока история пустой не бывает);
+    - `{}` — история прочитана, добавить нечего (нормальный повторный запуск).
+    Раньше оба давали `{}`, и CLI на повторном запуске уходил в запасной
+    пересчёт по локальному файлу, теряя события с телефона.
     """
     if state is None:
-        return {}
+        return None
     try:
         from google_sheets_db import HistoryLogRepo
         events = HistoryLogRepo().since(0)
     except Exception:  # noqa: BLE001 — Sheets unavailable / network error
-        return {}
+        return None
     if not events:
-        return {}
+        return None
     return _replay_events_into_counters(state, events)

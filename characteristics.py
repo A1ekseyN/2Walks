@@ -90,11 +90,6 @@ def init_game_state(state: Optional[GameState] = None) -> GameState:
     from bonus import compute_energy_max  # lazy — bonus импортирует equipment_bonus
     s.energy_max = compute_energy_max(s)
 
-    # Max-merge с steps_log (задача 4.15) — поднимает state.steps.today до
-    # максимума по записям лога за сегодня (web/iPhone/manual). Без этого CLI
-    # не увидит ввод через web, если game_state лист ещё не обновлён.
-    apply_steps_log_max_merge(s)
-
     # Day rollover на старте (один раз, с persist). Раньше rollover в CLI делался
     # на первом тике main loop (functions.status_bar → save_game_date_last_enter)
     # БЕЗ немедленного persist — Sheets оставался со вчерашней датой до user-save,
@@ -121,6 +116,16 @@ def init_game_state(state: Optional[GameState] = None) -> GameState:
             save_characteristic()
         except Exception:  # noqa: BLE001 — rollover не критичнее crash'а init
             pass
+
+    # Max-merge с steps_log (задача 4.15) — поднимает state.steps.today до
+    # максимума по записям лога за сегодня (web/iPhone/manual). Без этого CLI
+    # не увидит ввод через web, если game_state лист ещё не обновлён.
+    # 6.2 (0.2.8): ПОСЛЕ смены дня. Сверка читает СЕГОДНЯШНЮЮ корзину; до смены
+    # дня (снапшот в облаке застрял на вчерашней дате) сегодняшние шаги влились
+    # бы во вчерашний день, и смена дня унесла бы их во «вчера»: незаслуженная
+    # серия, задвоенный total_walked, навсегда завышенный рекорд серии. Шаги
+    # уходящего дня смена дня сверяет сама (по его корзине).
+    apply_steps_log_max_merge(s)
 
     # 4.62.1.1 fix (22.05.2026) — auto-unlock metric-based triumphs на старте
     # (без необходимости ждать первого register_event через log_event).

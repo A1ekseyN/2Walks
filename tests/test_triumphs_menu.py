@@ -553,3 +553,27 @@ def test_seals_view_claim_command_without_waiting_seal_is_harmless(monkeypatch, 
     triumphs_menu._open_seals_view(state)
     assert 'собирать не нужно' in capsys.readouterr().out
     assert state.unclaimed_unlocks == []
+
+
+# --- 6.16: повторный пересчёт в CLI не уходит в локальный файл ---
+
+def test_cli_sheets_backfill_repeat_does_not_fall_back_to_local(monkeypatch, capsys):
+    import triumphs_menu
+    calls = []
+    monkeypatch.setattr(triumphs_menu, 'backfill_from_sheets_history', lambda s: {})
+    monkeypatch.setattr(triumphs_menu, 'backfill_from_history',
+                        lambda s, history_jsonl_path=None: calls.append(1) or {})
+    monkeypatch.setattr('persistence.save_characteristic', lambda: 'OK')
+    triumphs_menu._do_backfill_sheets(GameState.default_new_game())
+    assert calls == [] and 'Всё уже учтено' in capsys.readouterr().out
+
+
+def test_cli_sheets_backfill_unavailable_falls_back_to_local(monkeypatch, capsys):
+    import triumphs_menu
+    calls = []
+    monkeypatch.setattr(triumphs_menu, 'backfill_from_sheets_history', lambda s: None)
+    monkeypatch.setattr(triumphs_menu, 'backfill_from_history',
+                        lambda s, history_jsonl_path=None: calls.append(1) or {})
+    monkeypatch.setattr('persistence.save_characteristic', lambda: 'OK')
+    triumphs_menu._do_backfill_sheets(GameState.default_new_game())
+    assert calls == [1] and 'Sheets недоступен' in capsys.readouterr().out

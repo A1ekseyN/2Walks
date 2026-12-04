@@ -10626,3 +10626,51 @@ def test_api_steps_accepts_ts_from_today():
     with TestClient(app) as client:
         response = client.post("/api/steps", json={"steps": 5000, "ts": time.time() - 1})
     assert response.status_code == 200 and state.steps.today == 5000
+
+
+# ----- 6.2: смена дня до сверки со steps_log -----
+
+def test_reload_rolls_day_over_before_merging_today_steps(monkeypatch):
+    """Облако застряло на вчерашней дате (вчера 6 000), сегодня уже введено
+    12 000. Сегодняшние шаги не должны уйти во «вчера»: серия не растёт,
+    вчера = 6 000, сегодня = 12 000."""
+    from datetime import timedelta
+    from google_sheets_db import GameStateRepo, StepsLogRepo
+    today = datetime.now().date()
+    yesterday = today - timedelta(days=1)
+    stale = GameState.default_new_game()
+    stale.date_last_enter = str(yesterday)
+    stale.steps.today = 6000
+    snapshot = stale.to_dict()
+    monkeypatch.setattr(GameStateRepo, "load", lambda self: dict(snapshot))
+    by_day = {str(today): [{'ts': 2.0, 'steps': 12000, 'source': 'web'}],
+              str(yesterday): [{'ts': 1.0, 'steps': 6000, 'source': 'manual'}]}
+    monkeypatch.setattr(StepsLogRepo, "for_day", lambda self, day, user_id=None: by_day.get(day, []))
+    _setup_state()
+    with TestClient(app) as client:
+        client.get("/reload")
+    s = game.state
+    assert s.date_last_enter == str(today)
+    assert s.steps.yesterday == 6000 and s.steps.today == 12000
+    assert s.steps.daily_bonus == 0 and s.steps.daily_streak_record == 0
+
+
+def test_web_steps_rollover_conflict_shows_stale_and_does_not_log(monkeypatch):
+    """Смена дня при вводе шагов не сохранилась из-за другого устройства —
+    шаги не пишутся, показывается «Состояние обновлено извне»."""
+    from datetime import timedelta
+    import web.main as wm
+    from google_sheets_db import GameStateRepo, StepsLogRepo
+    appended = []
+    monkeypatch.setattr(StepsLogRepo, "append", lambda self, **k: appended.append(k))
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date() - timedelta(days=1))
+    _setup_state(state)
+    monkeypatch.setattr(wm, "persist_state_to_cloud", lambda: "STALE")
+    monkeypatch.setattr(GameStateRepo, "load", lambda self: state.to_dict())
+    with TestClient(app) as client:
+        body = client.post("/web/steps", data={"steps": 5000}, headers=_V2_HEADERS).text
+        assert appended == [] and 'window.location.reload' in body
+        state.date_last_enter = str(datetime.now().date() - timedelta(days=1))   # снова вчера
+        api = client.post("/api/steps", json={"steps": 5000})
+    assert appended == [] and api.status_code == 409

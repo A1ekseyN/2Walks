@@ -69,17 +69,29 @@ def try_reload_state() -> ReloadStatus:
     else:
         try:
             game.state.update_from_dict(GameStateRepo().load())
-            # Max-merge со steps_log (4.15) — применяем свежий ввод из любого
-            # канала (CLI / Web / iPhone), даже если game_state лист ещё не
-            # обновлён. Silent-fail внутри если steps_log недоступен.
-            apply_steps_log_max_merge(game.state)
             # Day rollover (4.54.0.2). save_game_date_last_enter idempotent —
             # на тот же день no-op, кроме пересчёта can_use.
+            # 6.2 (0.2.8): смена дня — ДО сверки со steps_log (см. ниже).
             old_date = game.state.date_last_enter
             save_game_date_last_enter(game.state)
             if game.state.date_last_enter != old_date:
                 # Фактический rollover произошёл — синкаем свежий state.
-                persist_state_to_cloud()
+                if persist_state_to_cloud() == "STALE":
+                    # 6.2: другой процесс записал раньше (скорее всего, сам
+                    # сменил день). Берём его версию и повторяем — смена дня
+                    # тогда no-op; результат второго сохранения не проверяем,
+                    # чтобы не зациклиться (следующее действие получит STALE).
+                    game.state.update_from_dict(GameStateRepo().load())
+                    old_date = game.state.date_last_enter
+                    save_game_date_last_enter(game.state)
+                    if game.state.date_last_enter != old_date:
+                        persist_state_to_cloud()
+            # Max-merge со steps_log (4.15) — применяем свежий ввод из любого
+            # канала (CLI / Web / iPhone), даже если game_state лист ещё не
+            # обновлён. Silent-fail внутри если steps_log недоступен.
+            # 6.2: ПОСЛЕ смены дня — сверка читает СЕГОДНЯШНЮЮ корзину; при
+            # застрявшей вчерашней дате сегодняшние шаги ушли бы во «вчера».
+            apply_steps_log_max_merge(game.state)
             # 4.54.1 — Snapshot для optimistic concurrency. Берётся ПОСЛЕ
             # update_from_dict + max-merge + rollover detect/persist, чтобы
             # отражать «вот state который мы считаем synced с Sheets». diff

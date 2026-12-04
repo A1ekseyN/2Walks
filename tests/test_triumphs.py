@@ -974,7 +974,7 @@ class TestSheetsBackfill:
         try:
             state = GameState.default_new_game()
             feedback = backfill_from_sheets_history(state)
-            assert feedback == {}
+            assert feedback is None  # 6.16: «история не получена» ≠ «добавить нечего»
         finally:
             if original_module is not None:
                 sys.modules['google_sheets_db'] = original_module
@@ -992,7 +992,7 @@ class TestSheetsBackfill:
         monkeypatch.setitem(sys.modules, 'google_sheets_db', FakeModule)
         state = GameState.default_new_game()
         feedback = backfill_from_sheets_history(state)
-        assert feedback == {}
+        assert feedback is None  # 6.16: «история не получена» ≠ «добавить нечего»
 
     def test_sheets_backfill_accumulates_via_shared_logic(self, mock_catalog, monkeypatch):
         """Sheets backfill использует тот же replay-helper что и local jsonl
@@ -1096,3 +1096,28 @@ class TestReplayEventsIntoCountersShared:
                state_sheets.triumphs['worker']['count']
         assert state_local.work.longest_shift_hours == \
                state_sheets.work.longest_shift_hours
+
+
+# --- 6.16 / 6.17: повторный пересчёт не теряет счётчики ---
+
+def test_replay_never_lowers_event_counters():
+    """6.17: неполный источник (локальный файл без событий с телефона) не
+    понижает счётчик — пересчёт только добавляет."""
+    from triumphs import _replay_events_into_counters
+    state = GameState.default_new_game()
+    state.triumphs['hard_worker'] = {'tier': 3, 'count': 600, 'unlocked_at': 1.0}
+    events = [{'type': 'work_done', 'payload': {'hours': 8, 'work_type': 'watchman'}}]
+    feedback = _replay_events_into_counters(state, events)
+    assert state.triumphs['hard_worker']['count'] == 600 and 'hard_worker' not in feedback
+
+
+def test_sheets_backfill_repeat_returns_empty_dict(monkeypatch):
+    """6.16: история прочитана, добавить нечего → {} (а не None)."""
+    import google_sheets_db
+    from triumphs import backfill_from_sheets_history
+    events = [{'type': 'work_done', 'payload': {'hours': 8, 'work_type': 'watchman'}}]
+    monkeypatch.setattr(google_sheets_db.HistoryLogRepo, 'since', lambda self, ts: events)
+    state = GameState.default_new_game()
+    first = backfill_from_sheets_history(state)
+    assert first                                                # первый запуск что-то добавил
+    assert backfill_from_sheets_history(state) == {}

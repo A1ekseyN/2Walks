@@ -824,7 +824,17 @@ def _apply_new_steps(steps_value: int, source: str = "web",
     old_date = state.date_last_enter
     save_game_date_last_enter(state)
     if state.date_last_enter != old_date:
-        persist_state_to_cloud()
+        # 6.2 (0.2.8): не глотать конфликт. Другой процесс записал раньше —
+        # шаги не пишем (смена дня в памяти может разойтись с облаком),
+        # вызывающий показывает «Состояние обновлено извне» и перезагрузку.
+        if _persist_and_handle_stale(endpoint='steps_rollover') is not None:
+            return StepsAppliedResult(
+                applied=False,
+                steps_today=state.steps.today,
+                steps_can_use=state.steps.can_use,
+                logged=False,
+                error=STALE_MARKER,
+            )
 
     if steps_value <= state.steps.today:
         return StepsAppliedResult(
@@ -3081,8 +3091,14 @@ async def api_steps(payload: StepsRequest):
             "logged": result.logged,
         })
 
-    # not applied → либо валидация (steps <= today или прирост больше
-    # MAX_STEPS_PER_UPDATE — 6.10), либо Sheets fail.
+    # not applied → STALE при смене дня (6.2), валидация (steps <= today или
+    # прирост больше MAX_STEPS_PER_UPDATE — 6.10), либо Sheets fail.
+    if result.error == STALE_MARKER:
+        return JSONResponse(
+            {"ok": False, "applied": False,
+             "error": "Состояние обновлено с другого устройства — повтори запрос."},
+            status_code=409,
+        )
     if result.error and "Sheets unavailable" in result.error:
         return JSONResponse(
             {"ok": False, "applied": False, "error": result.error},
@@ -3107,6 +3123,8 @@ async def web_steps(request: Request, steps: int = Form(...)):
     формой; при успехе — фрагмент с закрытой формой и обновлёнными числами.
     """
     result = _apply_new_steps(steps, source="web")
+    if result.error == STALE_MARKER:
+        return _stale_response()
     context = _dashboard_context(
         request,
         steps_error=result.error if not result.applied else None,
@@ -5924,9 +5942,11 @@ def _validate_and_apply_backfill_sheets(state) -> Optional[str]:
     """4.62.6 — Manual Sheets cross-device backfill из web UI."""
     from triumphs import backfill_from_sheets_history
     feedback = backfill_from_sheets_history(state)
-    if not feedback:
+    if feedback is None:
         return ('Sheets недоступен или history пустой. '
                 'Попробуй позже или используй CLI [r] re-sync local.')
+    # 6.16: пустой feedback ({}) — «добавить нечего», это не ошибка. Сохраняем
+    # всё равно: пересчёт мог добавить ступени в очередь сбора / longest_shift.
     stale = _persist_and_handle_stale(endpoint='triumph_backfill')
     if stale:
         return STALE_MARKER

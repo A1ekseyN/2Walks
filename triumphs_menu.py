@@ -148,15 +148,19 @@ def _do_backfill_sheets(state) -> None:
     print(f'\n{Fore.LIGHTBLUE_EX}🌐 Pulling history из Sheets '
           f'(cross-device)...{Style.RESET_ALL}')
     feedback = backfill_from_sheets_history(state)
-    if feedback:
-        _print_feedback(feedback, 'Sheets cross-device')
-    else:
-        # Either Sheets unavailable, или Sheets вернул empty events.
-        # Try local fallback — может быть offline.
-        print(f'{Fore.LIGHTYELLOW_EX}⚠ Sheets недоступен или пустой — '
+    if feedback is None:
+        # 6.16: облако недоступно — запасной пересчёт по локальному файлу этой
+        # машины. После 6.17 он безопасен: пересчёт только добавляет.
+        print(f'{Fore.LIGHTYELLOW_EX}⚠ Sheets недоступен — '
               f'fallback на local jsonl.{Style.RESET_ALL}')
         feedback = backfill_from_history(state, history_jsonl_path=HISTORY_FILE)
         _print_feedback(feedback, 'local fallback')
+    elif feedback:
+        _print_feedback(feedback, 'Sheets cross-device')
+    else:
+        # 6.16: история прочитана, добавить нечего — нормальный повторный запуск.
+        print(f'{Fore.LIGHTGREEN_EX}✅ Всё уже учтено — счётчики достижений '
+              f'совпадают с историей.{Style.RESET_ALL}')
     try:
         from persistence import save_characteristic
         save_characteristic()
