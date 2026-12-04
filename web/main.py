@@ -821,13 +821,22 @@ def _apply_new_steps(steps_value: int, source: str = "web",
     # state в RAM ещё с вчера. Без этой проверки ввод "100 шагов" отвергся бы
     # как меньше вчерашних. Если rollover фактически произошёл — persist
     # свежий state, чтобы CLI и web видели одно и то же.
+    # 6.2 (0.2.9, по ревью): при смене дня сначала берём состояние из облака
+    # (try_reload_state: загрузка → смена дня → сохранение → сверка). Обычный
+    # случай — CLI или другое устройство уже сменили день и сохранили: тогда
+    # смена дня здесь — no-op, без второго «new_day» в истории и без конфликта.
+    if str(state.date_last_enter) != str(datetime.now().date()):
+        if try_reload_state().ok:
+            state = game.state
     old_date = state.date_last_enter
     save_game_date_last_enter(state)
     if state.date_last_enter != old_date:
-        # 6.2 (0.2.8): не глотать конфликт. Другой процесс записал раньше —
-        # шаги не пишем (смена дня в памяти может разойтись с облаком),
-        # вызывающий показывает «Состояние обновлено извне» и перезагрузку.
+        # Облако недоступно — меняем день локально. Не глотать конфликт:
+        # другой процесс записал раньше — шаги не пишем, память пометим
+        # устаревшей (следующий запрос — полная загрузка), вызывающий покажет
+        # «Состояние обновлено извне» и перезагрузку (API — 409).
         if _persist_and_handle_stale(endpoint='steps_rollover') is not None:
+            invalidate_last_reload()
             return StepsAppliedResult(
                 applied=False,
                 steps_today=state.steps.today,

@@ -1121,3 +1121,12 @@ def test_sheets_backfill_repeat_returns_empty_dict(monkeypatch):
     first = backfill_from_sheets_history(state)
     assert first                                                # первый запуск что-то добавил
     assert backfill_from_sheets_history(state) == {}
+
+
+def test_replay_floor_guard_keeps_fractional_counter_exact():
+    """Restorer копит дробное восстановленное качество — guard не срезает дробь."""
+    from triumphs import _replay_events_into_counters
+    state = GameState.default_new_game()
+    state.triumphs['restorer'] = {'tier': 2, 'count': 99.6, 'unlocked_at': 1.0}
+    feedback = _replay_events_into_counters(state, [])
+    assert state.triumphs['restorer']['count'] == 99.6 and 'restorer' not in feedback

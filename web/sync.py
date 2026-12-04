@@ -79,13 +79,18 @@ def try_reload_state() -> ReloadStatus:
                 if persist_state_to_cloud() == "STALE":
                     # 6.2: другой процесс записал раньше (скорее всего, сам
                     # сменил день). Берём его версию и повторяем — смена дня
-                    # тогда no-op; результат второго сохранения не проверяем,
-                    # чтобы не зациклиться (следующее действие получит STALE).
+                    # тогда no-op. Второй раз не повторяем, чтобы не
+                    # зациклиться: при повторном конфликте сообщаем «не
+                    # синхронизировано» — следующий запрос загрузит заново.
+                    from history import log_event
+                    log_event('sync_conflict', source='web', diff='смена дня',
+                              endpoint='reload_rollover')
                     game.state.update_from_dict(GameStateRepo().load())
                     old_date = game.state.date_last_enter
                     save_game_date_last_enter(game.state)
-                    if game.state.date_last_enter != old_date:
-                        persist_state_to_cloud()
+                    if (game.state.date_last_enter != old_date
+                            and persist_state_to_cloud() == "STALE"):
+                        raise RuntimeError("конфликт сохранения при смене дня")
             # Max-merge со steps_log (4.15) — применяем свежий ввод из любого
             # канала (CLI / Web / iPhone), даже если game_state лист ещё не
             # обновлён. Silent-fail внутри если steps_log недоступен.

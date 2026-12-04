@@ -667,8 +667,10 @@ def _replay_events_into_counters(state, events: list[dict]) -> dict[str, int]:
     event_based_ids = [
         tid for tid, spec in TRIUMPHS.items() if 'event_hooks' in spec
     ]
+    # Без int(): счётчики бывают дробными (Restorer копит восстановленное
+    # качество) — floor-guard ниже обязан держать точное прежнее значение.
     before_counts = {
-        tid: int(state.triumphs.get(tid, {}).get('count', 0))
+        tid: state.triumphs.get(tid, {}).get('count', 0) or 0
         for tid in event_based_ids
     }
     for tid in event_based_ids:

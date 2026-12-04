@@ -10656,8 +10656,8 @@ def test_reload_rolls_day_over_before_merging_today_steps(monkeypatch):
 
 
 def test_web_steps_rollover_conflict_shows_stale_and_does_not_log(monkeypatch):
-    """Смена дня при вводе шагов не сохранилась из-за другого устройства —
-    шаги не пишутся, показывается «Состояние обновлено извне»."""
+    """Облако недоступно для загрузки, смена дня локально, сохранение — STALE:
+    шаги не пишутся, «Состояние обновлено извне» (API — 409)."""
     from datetime import timedelta
     import web.main as wm
     from google_sheets_db import GameStateRepo, StepsLogRepo
@@ -10667,6 +10667,7 @@ def test_web_steps_rollover_conflict_shows_stale_and_does_not_log(monkeypatch):
     state.date_last_enter = str(datetime.now().date() - timedelta(days=1))
     _setup_state(state)
     monkeypatch.setattr(wm, "persist_state_to_cloud", lambda: "STALE")
+    monkeypatch.setattr(wm, "try_reload_state", lambda: type("R", (), {"ok": False})())
     monkeypatch.setattr(GameStateRepo, "load", lambda self: state.to_dict())
     with TestClient(app) as client:
         body = client.post("/web/steps", data={"steps": 5000}, headers=_V2_HEADERS).text
@@ -10674,3 +10675,28 @@ def test_web_steps_rollover_conflict_shows_stale_and_does_not_log(monkeypatch):
         state.date_last_enter = str(datetime.now().date() - timedelta(days=1))   # снова вчера
         api = client.post("/api/steps", json={"steps": 5000})
     assert appended == [] and api.status_code == 409
+
+
+def test_web_steps_on_new_day_takes_cloud_state_first(monkeypatch):
+    """В облаке день уже сменён другим процессом (сегодня 3 000 с телефона):
+    ввод шагов в устаревшей памяти сначала берёт облако — смена дня не
+    повторяется, «new_day» второй раз не пишется, шаги проходят."""
+    from datetime import timedelta
+    import history
+    from google_sheets_db import GameStateRepo, StepsLogRepo
+    events = []
+    monkeypatch.setattr(history, "log_event", lambda t, **p: events.append(t))
+    appended = []
+    monkeypatch.setattr(StepsLogRepo, "append", lambda self, **k: appended.append(k))
+    cloud = GameState.default_new_game()
+    cloud.date_last_enter = str(datetime.now().date())
+    cloud.steps.today = 3000
+    snapshot = cloud.to_dict()
+    monkeypatch.setattr(GameStateRepo, "load", lambda self: dict(snapshot))
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date() - timedelta(days=1))
+    _setup_state(state)
+    with TestClient(app) as client:
+        client.post("/web/steps", data={"steps": 8000}, headers=_V2_HEADERS)
+    assert game.state.steps.today == 8000 and len(appended) == 1
+    assert 'new_day' not in events
