@@ -644,3 +644,70 @@ def test_status_bar_warns_for_both_broken_and_low_separately(tmp_path, monkeypat
     out = capsys.readouterr().out
     assert 'Сломано: 1' in out
     assert 'Требует ремонта: 2' in out
+
+
+# ----- 6.10: не больше 20 000 шагов за один ввод -----
+
+def test_steps_today_set_rejects_more_than_limit_per_update(capsys):
+    from functions import steps_today_set
+    state = GameState.default_new_game()
+    state.steps.today = 5000
+    steps_today_set(25001, state)                     # +20 001 — больше лимита
+    assert state.steps.today == 5000
+    out = capsys.readouterr().out.replace('\u00a0', ' ')     # числа — с неразрывным пробелом
+    assert 'не больше 20 000 шагов' in out and 'не больше 25 000' in out
+    steps_today_set(25000, state)                     # ровно +20 000 — можно
+    assert state.steps.today == 25000
+    steps_today_set(30000, state)                     # остаток — вторым вводом
+    assert state.steps.today == 30000
+
+
+def test_steps_increase_error_boundaries():
+    from bonus import MAX_STEPS_PER_UPDATE, steps_increase_error
+    assert MAX_STEPS_PER_UPDATE == 20000
+    assert steps_increase_error(0, 20000) is None
+    assert steps_increase_error(0, 20001) is not None
+    assert steps_increase_error(15000, 12000) is None   # меньше текущего — не про лимит
+    message = steps_increase_error(0, 25000)
+    assert '20\u00a0000' in message                       # число не разрывается переносом
+    assert 'Сейчас 0 — введи сначала не больше 20 000' in message.replace('\u00a0', ' ')
+
+
+def test_steps_today_set_reads_cloud_only_when_over_limit(monkeypatch):
+    """6.10: обычный ввод не обращается к облаку (CLI работает офлайн)."""
+    import characteristics
+    from datetime import datetime
+    from functions import steps_today_set
+    calls = []
+    monkeypatch.setattr(characteristics, 'apply_steps_log_max_merge', lambda s: calls.append(1))
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    steps_today_set(12000, state)
+    assert calls == [] and state.steps.today == 12000
+    steps_today_set(40000, state)                     # +28 000 — сверка перед отказом
+    assert calls == [1] and state.steps.today == 12000
+
+
+# ----- 6.1: запись шагов из CLI — в «корзину» дня состояния -----
+
+def test_steps_log_ts_today_is_now():
+    import time as _time
+    from datetime import datetime
+    from functions import steps_log_ts
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    assert abs(steps_log_ts(state) - _time.time()) < 5
+    state.date_last_enter = ''                               # новая игра — «сейчас»
+    assert abs(steps_log_ts(state) - _time.time()) < 5
+
+
+def test_steps_log_ts_after_midnight_goes_to_previous_day():
+    """Сохранил в 00:00:10, смена дня ещё не прошла — запись ложится в
+    последнюю секунду вчерашнего дня, а не в сегодняшний."""
+    from datetime import datetime, timedelta
+    from functions import steps_log_ts
+    state = GameState.default_new_game()
+    yesterday = datetime.now().date() - timedelta(days=1)
+    state.date_last_enter = str(yesterday)
+    ts = datetime.fromtimestamp(steps_log_ts(state))
+    assert ts.date() == yesterday and (ts.hour, ts.minute, ts.second) == (23, 59, 59)

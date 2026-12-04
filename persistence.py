@@ -343,7 +343,13 @@ def save_characteristic() -> Literal["OK", "STALE"]:
     # max-merge web mutation писала state.steps.today из устаревшего snapshot'а,
     # затирая bigger value в Sheets → реальная регрессия (диагноз 20.05.2026).
     # Silent-fail внутри если steps_log недоступен — не блокируем save.
-    apply_steps_log_max_merge(game.state)
+    # 6.1 (0.2.8): только если день состояния — сегодняшний. Сверка читает
+    # СЕГОДНЯШНЮЮ корзину steps_log; при несменённом дне (CLI простоял у меню
+    # через полночь) она подтянула бы шаги нового дня во вчерашнее состояние,
+    # а CLI-сохранение записало бы их во вчерашнюю корзину (steps_log_ts).
+    # Пустая дата (новая игра) — сверяем как раньше.
+    if str(game.state.date_last_enter or '') in ('', datetime.now().strftime('%Y-%m-%d')):
+        apply_steps_log_max_merge(game.state)
 
     # 4.2.1 (0.2.5r, 22.05.2026): `timestamp_last_enter` отслеживает «last user
     # activity» (не «session start» как раньше). Каждый save (CLI mutation,

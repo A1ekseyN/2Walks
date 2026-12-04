@@ -1385,8 +1385,19 @@
                         {% endif %}
                     </span>
                 </div>
+                {% if seal.unclaimed %}
+                {# 6.19 — собрать печать по одной (раньше только «Собрать все»). #}
+                <form hx-post="/web/triumphs/claim" hx-target="#status-bar" hx-swap="innerHTML" style="margin: 0.25rem 0 0 0; display: inline-block;">
+                    <input type="hidden" name="triumph_id" value="{{ seal.cat_key }}">
+                    <input type="hidden" name="kind" value="seal">
+                    <button type="submit"
+                            style="margin: 0; padding: 0.15rem 0.4rem; font-size: 0.75em;">
+                        🎁 Собрать
+                    </button>
+                </form>
+                {% endif %}
                 {% if seal.is_unlocked %}
-                <form hx-post="/web/triumphs/seal_toggle" hx-target="#status-bar" hx-swap="innerHTML" style="margin: 0.25rem 0 0 0;">
+                <form hx-post="/web/triumphs/seal_toggle" hx-target="#status-bar" hx-swap="innerHTML" style="margin: 0.25rem 0 0 0;{% if seal.unclaimed %} display: inline-block;{% endif %}">
                     <input type="hidden" name="cat_key" value="{{ seal.cat_key }}">
                     <button type="submit" class="outline"
                             style="margin: 0; padding: 0.15rem 0.4rem; font-size: 0.75em;">

@@ -1093,15 +1093,16 @@ def test_api_steps_with_explicit_ts_and_source(monkeypatch):
                         appended.append((ts, steps, source)))
 
     _setup_state()
+    explicit_ts = time.time() - 1.5          # 6.9: ts должен быть сегодняшним
     with TestClient(app) as client:
         response = client.post("/api/steps", json={
             "steps": 7000,
-            "ts": 1746125425.5,
+            "ts": explicit_ts,
             "source": "auto",
         })
 
     assert response.status_code == 200
-    assert appended[0] == (1746125425.5, 7000, "auto")
+    assert appended[0] == (explicit_ts, 7000, "auto")
 
 
 # ----- /web/steps (HTML form) -----
@@ -7995,7 +7996,8 @@ def test_v2_bank_loan_room_counts_cents_of_debt():
     assert view["loan"]["room"] == 899
     assert _bank_ops(view["loan"])["take"]["max"] == 899
     _setup_state(state)
-    assert 'Не удалось взять кредит' in _validate_and_apply_bank_op(state, 'take_loan', 900)
+    # 6.11: отказ называет честный свободный лимит, а не общее «не удалось».
+    assert 'доступно: 899 $' in _validate_and_apply_bank_op(state, 'take_loan', 900)
     assert _validate_and_apply_bank_op(state, 'take_loan', 899) is None
 
 
@@ -10469,3 +10471,158 @@ def test_screen_keys_do_not_clash_with_top_level_routes():
     from web.main import _V2_SCREENS
     reserved = {"status", "reload", "classic", "healthz", "static", "web", "api", "v2"}
     assert not reserved & set(_V2_SCREENS)
+
+
+# ----- 6.10: не больше 20 000 шагов за один ввод (веб и API) -----
+
+def test_web_steps_rejects_more_than_20k_per_update():
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    state.steps.today = 3000
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/steps", data={"steps": 25000}, headers=_V2_HEADERS).text.replace('\u00a0', ' ')
+        assert state.steps.today == 3000
+        assert 'За один раз можно добавить не больше 20 000 шагов.' in body
+        assert 'Сейчас 3 000 — введи сначала не больше 23 000' in body and 'class="err"' in body
+        client.post("/web/steps", data={"steps": 23000}, headers=_V2_HEADERS)
+        assert state.steps.today == 23000
+        client.post("/web/steps", data={"steps": 25000}, headers=_V2_HEADERS)
+    assert state.steps.today == 25000
+
+
+def test_api_steps_rejects_more_than_20k_per_update():
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    _setup_state(state)
+    with TestClient(app) as client:
+        response = client.post("/api/steps", json={"steps": 100000})
+    assert response.status_code == 422
+    data = response.json()
+    assert data["applied"] is False and 'не больше 20 000' in data["error"].replace('\u00a0', ' ')
+    assert state.steps.today == 0
+
+
+def test_old_interface_shows_step_limit_error():
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/steps", data={"steps": 1000000}).text.replace('\u00a0', ' ')
+    assert 'не больше 20 000 шагов' in body and state.steps.today == 0
+
+
+def test_web_steps_limit_counts_from_value_entered_elsewhere(monkeypatch):
+    """Шаги, введённые с другого устройства (уже в steps_log), учитываются:
+    +10 000 к чужим 15 000 проходят, хотя этот процесс видел только 3 000."""
+    import google_sheets_db
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    state.steps.today = 3000
+    _setup_state(state)
+    monkeypatch.setattr(google_sheets_db.StepsLogRepo, 'for_day',
+                        lambda self, day: [{'ts': 1.0, 'steps': 15000, 'source': 'manual'}])
+    with TestClient(app) as client:
+        body = client.post("/web/steps", data={"steps": 25000}, headers=_V2_HEADERS).text
+    assert state.steps.today == 25000 and 'не больше' not in body
+
+
+def test_cli_steps_limit_counts_from_value_entered_elsewhere(monkeypatch):
+    import google_sheets_db
+    from functions import steps_today_set
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    monkeypatch.setattr(google_sheets_db.StepsLogRepo, 'for_day',
+                        lambda self, day: [{'ts': 1.0, 'steps': 18000, 'source': 'web'}])
+    steps_today_set(30000, state)                       # +12 000 к 18 000 с телефона
+    assert state.steps.today == 30000
+
+
+# ----- 6.19: сбор печати по одной в старом интерфейсе -----
+
+def test_old_interface_seal_claim_button():
+    from triumphs_data import TRIUMPHS
+    state = _state_for_triumphs()
+    for tid in ('marathoner', 'wayfarer'):
+        state.triumphs[tid] = {'tier': len(TRIUMPHS[tid]['tiers']), 'count': 0, 'unlocked_at': 1.0}
+    state.unclaimed_unlocks = [{'triumph_id': 'steps', 'tier': 1, 'unlocked_ts': 5.0, 'kind': 'seal'}]
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status").text
+        assert 'name="kind" value="seal"' in body and '🎁 Собрать' in body
+        body = client.post("/web/triumphs/claim", data={"triumph_id": "steps", "kind": "seal"}).text
+    assert state.unclaimed_unlocks == [] and 'name="kind" value="seal"' not in body
+
+
+# ----- 6.11 / 6.12: банк -----
+
+def test_bank_free_loan_room_counts_cents_everywhere():
+    """Долг 50.14 при лимите 100: доступно 49 — в старом интерфейсе, в проверке
+    сервера и в CLI-расчёте; 49 проходит."""
+    from bank import can_take_loan, free_loan_room
+    from web.main import _build_bank_view, _validate_and_apply_bank_op
+    state = _state_for_bank(money=0.0, loan_capacity=1)
+    state.bank.loan_amount = 50.14
+    state.bank.loan_last_interest_ts = time.time()
+    assert free_loan_room(state) == 49 and _build_bank_view(state)['loan_available'] == 49
+    _setup_state(state)
+    assert 'доступно: 49 $' in _validate_and_apply_bank_op(state, 'take_loan', 50)
+    assert _validate_and_apply_bank_op(state, 'take_loan', 49) is None
+    assert free_loan_room(state) == 0 and not can_take_loan(state)       # 99.14: целого $ не осталось
+
+
+def test_bank_repay_closes_loan_when_less_than_a_cent_left():
+    """Долг за время ввода перешёл через целое (201.0001): «Погасить 201»
+    закрывает кредит, списав точную сумму, — микро-долга не остаётся."""
+    from bank import _repay_loan
+    state = _state_for_bank(money=500.0)
+    state.bank.loan_amount = 201.0001
+    state.bank.loan_last_interest_ts = time.time()
+    assert _repay_loan(state, 201)
+    assert state.bank.loan_amount == 0.0 and state.bank.loan_last_interest_ts is None
+    assert abs(state.money - (500.0 - 201.0001)) < 1e-6
+    # В кошельке ровно 201 — доли цента прощаются, а не отказ.
+    state.money, state.bank.loan_amount = 201.0, 201.004
+    state.bank.loan_last_interest_ts = time.time()
+    assert _repay_loan(state, 201) and state.bank.loan_amount == 0.0 and state.money == 0.0
+    # Остаток от цента и больше — обычный частичный платёж.
+    state.money, state.bank.loan_amount = 500.0, 201.5
+    state.bank.loan_last_interest_ts = time.time()
+    assert _repay_loan(state, 201) and abs(state.bank.loan_amount - 0.5) < 1e-6
+
+
+def test_bank_repay_all_reports_shortfall():
+    from web.main import _validate_and_apply_bank_op
+    state = _state_for_bank(money=100.0)
+    state.bank.loan_amount = 150.25
+    state.bank.loan_last_interest_ts = time.time()
+    _setup_state(state)
+    err = _validate_and_apply_bank_op(state, 'repay_all')
+    assert err.startswith('Не хватает денег: долг 150.2') and 'в кошельке 100.00 $' in err
+    assert state.bank.loan_amount > 150
+
+
+# ----- 6.9: время в POST /api/steps -----
+
+@pytest.mark.parametrize("bad_ts", [
+    time.time() * 1000,                    # миллисекунды — «год 58375»
+    time.time() + 3600,                    # час в будущем
+    time.time() - 2 * 86400,               # позавчера
+])
+def test_api_steps_rejects_bad_ts(bad_ts):
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    _setup_state(state)
+    with TestClient(app) as client:
+        response = client.post("/api/steps", json={"steps": 5000, "ts": bad_ts})
+    assert response.status_code == 422
+    assert state.steps.today == 0
+
+
+def test_api_steps_accepts_ts_from_today():
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    _setup_state(state)
+    with TestClient(app) as client:
+        response = client.post("/api/steps", json={"steps": 5000, "ts": time.time() - 1})
+    assert response.status_code == 200 and state.steps.today == 5000

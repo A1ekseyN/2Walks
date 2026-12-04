@@ -22,6 +22,7 @@ from equipment import Equipment
 from functions import (
     char_info,
     location_change_map,
+    steps_log_ts,
     steps_today_manual_entry,
     steps_today_set,
     energy_time_charge,
@@ -103,7 +104,7 @@ def play():
                         # Force уже записал Sheets и обновил snapshot.
                         # steps_log append — для consistency с обычным OK flow.
                         StepsLogRepo().append(
-                            ts=datetime.now().timestamp(),
+                            ts=steps_log_ts(state),  # 6.1 — в корзину дня состояния
                             steps=state.steps.today,
                             source='manual',
                         )
@@ -112,7 +113,7 @@ def play():
                     return "STALE"
                 # OK — обычный append в steps_log.
                 StepsLogRepo().append(
-                    ts=datetime.now().timestamp(),
+                    ts=steps_log_ts(state),  # 6.1 — в корзину дня состояния
                     steps=state.steps.today,
                     source='manual',
                 )

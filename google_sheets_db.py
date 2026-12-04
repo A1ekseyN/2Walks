@@ -412,7 +412,13 @@ class StepsLogRepo:
                 continue
             if row[1] != user_id:
                 continue
-            entry_date = datetime.fromtimestamp(ts).strftime('%Y-%m-%d')
+            # 6.9: одна испорченная строка (например, время в миллисекундах —
+            # «год 58375») не должна ронять чтение всего журнала: раньше
+            # исключение глушили вызывающие, и сверка шагов умирала навсегда.
+            try:
+                entry_date = datetime.fromtimestamp(ts).strftime('%Y-%m-%d')
+            except (ValueError, OSError, OverflowError):
+                continue
             if entry_date != date_str:
                 continue
             try:

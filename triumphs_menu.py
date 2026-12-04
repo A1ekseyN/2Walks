@@ -608,19 +608,27 @@ def _open_seals_view(state) -> None:
             )
 
             is_unlocked = is_seal_unlocked(state, cat_key)
+            # 6.19 — печать ждёт сбора: собрать её отдельной командой. Показываем
+            # и у закрытой печати — запись в очереди может пережить её закрытие
+            # (в категорию добавили новое достижение).
+            claim_hint = ''
+            if next_unclaimed_tier(state, cat_key, kind='seal') is not None:
+                claim_hint = (f'  [{Fore.LIGHTGREEN_EX}c{i}{Style.RESET_ALL}] '
+                              f'{Fore.LIGHTGREEN_EX}🎁 Собрать{Style.RESET_ALL}')
             if is_unlocked:
                 status = f'{Fore.LIGHTGREEN_EX}✅ UNLOCKED{Style.RESET_ALL}'
                 is_worn = (current == name)
                 action = (f'  [{Fore.LIGHTCYAN_EX}{i}{Style.RESET_ALL}] '
                           f'{"Снять" if is_worn else "Носить"}')
+
                 worn_marker = (f' {Fore.LIGHTYELLOW_EX}(надет){Style.RESET_ALL}'
                                if is_worn else '')
                 print(f'  {icon} {Fore.LIGHTCYAN_EX}{name}{Style.RESET_ALL}'
-                      f'{worn_marker}  {status}{action}')
+                      f'{worn_marker}  {status}{action}{claim_hint}')
             else:
                 status = (f'{Fore.LIGHTBLACK_EX}🔒 LOCKED — '
                           f'{unlocked}/{total} capstones{Style.RESET_ALL}')
-                print(f'  {icon} {Fore.LIGHTBLACK_EX}{name}{Style.RESET_ALL}  {status}')
+                print(f'  {icon} {Fore.LIGHTBLACK_EX}{name}{Style.RESET_ALL}  {status}{claim_hint}')
 
         print(f'\n  [{Fore.LIGHTCYAN_EX}0{Style.RESET_ALL}] Назад')
 
@@ -634,6 +642,18 @@ def _open_seals_view(state) -> None:
                 set_title(state, None)
                 print(f'{Fore.LIGHTBLACK_EX}Снял титул «{old}».{Style.RESET_ALL}')
                 _persist_silent()
+            continue
+        # 6.19 — «c<N>» (RU «с<N>»): собрать печать N.
+        if choice[:1] in ('c', 'с') and choice[1:].isdigit() \
+                and 1 <= int(choice[1:]) <= len(seal_keys):
+            cat_key = seal_keys[int(choice[1:]) - 1]
+            entry = claim_one_tier(state, cat_key, kind='seal')
+            if entry is None:
+                print(f'{Fore.LIGHTBLACK_EX}Эту печать собирать не нужно.{Style.RESET_ALL}')
+                continue
+            print(f'\n{Fore.LIGHTGREEN_EX}🎉 Печать «{SEALS[cat_key]["name"]}» '
+                  f'собрана!{Style.RESET_ALL}')
+            _persist_silent()
             continue
         if choice.isdigit() and 1 <= int(choice) <= len(seal_keys):
             cat_key = seal_keys[int(choice) - 1]

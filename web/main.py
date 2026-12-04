@@ -25,7 +25,7 @@ from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from bonus import (
     apply_earnings_boost,
@@ -800,8 +800,9 @@ def _apply_new_steps(steps_value: int, source: str = "web",
     """Применяет новое значение шагов к state и пишет в steps_log.
 
     Контракт (4.48.2):
-    - Validation: `steps_value > state.steps.today` (строго больше). Иначе
-      возвращается applied=False (state не меняется).
+    - Validation: `steps_value > state.steps.today` (строго больше) и прирост
+      не больше `bonus.MAX_STEPS_PER_UPDATE` (6.10, 0.2.8 — считается от
+      значения, сверенного со steps_log). Иначе applied=False (state не меняется).
     - Sheets log пишется ДО применения к state. Если падает — state не меняется,
       возвращается applied=False + error.
     - При успехе: state.steps.today обновляется, steps.can_use пересчитывается.
@@ -832,6 +833,36 @@ def _apply_new_steps(steps_value: int, source: str = "web",
             steps_can_use=state.steps.can_use,
             logged=False,
             error=f"Введённое значение должно быть больше текущего ({state.steps.today}).",
+        )
+
+    # 6.10 — не больше MAX_STEPS_PER_UPDATE за один ввод (защита от опечатки).
+    # Считаем от свежего значения: шаги, введённые с другого устройства или из
+    # CLI, этот процесс видит только после сверки с steps_log (иначе честные
+    # +10 000 к чужим 15 000 отклонились бы как +22 000 к устаревшим 3 000).
+    # Сверка — после смены дня выше, иначе сегодняшние записи ушли бы во вчера.
+    # Сверка — только когда ввод превышает лимит относительно памяти: обычный
+    # ввод не тратит лишнее чтение таблицы.
+    from bonus import steps_increase_error
+    too_much = steps_increase_error(state.steps.today, steps_value)
+    if too_much:
+        from characteristics import apply_steps_log_max_merge
+        apply_steps_log_max_merge(state)
+        if steps_value <= state.steps.today:
+            return StepsAppliedResult(
+                applied=False,
+                steps_today=state.steps.today,
+                steps_can_use=state.steps.can_use,
+                logged=False,
+                error=f"Введённое значение должно быть больше текущего ({state.steps.today}).",
+            )
+        too_much = steps_increase_error(state.steps.today, steps_value)
+    if too_much:
+        return StepsAppliedResult(
+            applied=False,
+            steps_today=state.steps.today,
+            steps_can_use=state.steps.can_use,
+            logged=False,
+            error=too_much,
         )
 
     # Пишем в Sheets первым — если упадёт, state не трогаем.
@@ -1734,8 +1765,9 @@ def _build_v2_bank_view(state, context: dict) -> dict:
     loan = float(bv["loan_accrued_preview"])
     limit = int(bv["max_loan_amount"])
     # Свободный лимит — от долга с копейками: при долге 100.50 $ и лимите 1500
-    # взять можно 1399, а не 1400 (сервер сверяет сумму с лимитом точно).
-    loan_room = max(0, floor(limit - loan)) if limit > 0 else 0
+    # взять можно 1399, а не 1400. Единый расчёт с сервером — bank.free_loan_room (6.11).
+    from bank import free_loan_room
+    loan_room = free_loan_room(state)
 
     deposit_open = can_open_deposit(state)
     deposit_ops = []
@@ -3005,8 +3037,29 @@ async def status_fragment(request: Request):
 class StepsRequest(BaseModel):
     """Body для POST /api/steps."""
     steps: int = Field(..., ge=0, description="Абсолютное значение шагов за сегодня (с браслета).")
-    ts: Optional[float] = Field(default=None, description="Unix timestamp; default = server now.")
+    ts: Optional[float] = Field(default=None, description="Unix timestamp в СЕКУНДАХ; default = server now. Должен приходиться на сегодняшний день сервера и не быть в будущем.")
     source: str = Field(default="web", description="manual / web / auto / etc.")
+
+    @field_validator("ts")
+    @classmethod
+    def _ts_today(cls, v: Optional[float]) -> Optional[float]:
+        """6.9 (0.2.8): `ts` пишется в append-only steps_log как есть.
+        Время в миллисекундах (типичная ошибка ярлыка iPhone: ts × 1000) или
+        чужой день раньше отравляли журнал. Принимаем только время сегодняшнего
+        дня сервера (запись ляжет в ту же «корзину», что и `state.steps.today`)
+        и не больше 5 минут в будущее (запас на расхождение часов)."""
+        if v is None:
+            return v
+        now = datetime.now().timestamp()
+        if not (v == v) or v > now + 300:            # NaN или будущее
+            raise ValueError("ts в будущем или некорректен — нужен Unix timestamp в секундах")
+        try:
+            day = datetime.fromtimestamp(v).date()
+        except (ValueError, OSError, OverflowError):
+            raise ValueError("ts вне допустимого диапазона — нужен Unix timestamp в секундах")
+        if day != datetime.fromtimestamp(now).date():
+            raise ValueError("ts должен приходиться на сегодняшний день")
+        return v
 
 
 @app.post("/api/steps")
@@ -3028,7 +3081,8 @@ async def api_steps(payload: StepsRequest):
             "logged": result.logged,
         })
 
-    # not applied → либо валидация (steps <= today), либо Sheets fail.
+    # not applied → либо валидация (steps <= today или прирост больше
+    # MAX_STEPS_PER_UPDATE — 6.10), либо Sheets fail.
     if result.error and "Sheets unavailable" in result.error:
         return JSONResponse(
             {"ok": False, "applied": False, "error": result.error},
@@ -4698,7 +4752,7 @@ def _build_bank_view(state) -> dict:
     """
     from bank import (
         can_open_deposit, can_repay_loan, can_take_loan, can_withdraw,
-        current_deposit_rate_pct, current_loan_rate_pct, max_loan,
+        current_deposit_rate_pct, current_loan_rate_pct, free_loan_room, max_loan,
         preview_deposit_amount, preview_loan_amount,
     )
 
@@ -4726,7 +4780,7 @@ def _build_bank_view(state) -> dict:
         'rate_deposit_pct': rate_deposit,
         'rate_loan_pct': rate_loan,
         'max_loan_amount': max_loan_v,
-        'loan_available': max(0, max_loan_v - int(bank.loan_amount)),
+        'loan_available': free_loan_room(state),
         'can_open_deposit': can_dep,
         'can_withdraw': can_wdr,
         'can_take_loan': can_loan,
@@ -4749,8 +4803,8 @@ def _validate_and_apply_bank_op(state, op_name: str,
     from bank import (
         _deposit, _deposit_all, _repay_loan, _repay_loan_all,
         _take_loan, _withdraw, _withdraw_all,
-        can_open_deposit, can_repay_loan, can_take_loan, can_withdraw,
-        max_loan,
+        accrue_loan, can_open_deposit, can_repay_loan, can_take_loan,
+        can_withdraw, free_loan_room, max_loan,
     )
 
     if op_name not in _BANK_ALL_VALID_OPS:
@@ -4803,12 +4857,14 @@ def _validate_and_apply_bank_op(state, op_name: str,
             return 'Депозит пуст.'
 
     elif op_name == 'take_loan':
+        accrue_loan(state)  # 6.11: гейт и текст отказа — по актуальному долгу
         if not can_take_loan(state):
             cap = max_loan(state)
             if cap == 0:
                 return 'Кредит недоступен — прокачай Loan Capacity в Спортзале.'
-            return f'Превышен лимит кредита ({state.bank.loan_amount:.2f} / {cap} $).'
-        available = max_loan(state) - int(state.bank.loan_amount)
+            return (f'Свободного лимита меньше 1 $ (долг {state.bank.loan_amount:.2f} '
+                    f'из {cap} $). Кредит берут целыми долларами.')
+        available = free_loan_room(state)
         if amount > available:
             return f'Сумма больше доступного лимита (доступно: {available} $).'
         if not _take_loan(state, amount):
@@ -4825,6 +4881,10 @@ def _validate_and_apply_bank_op(state, op_name: str,
     elif op_name == 'repay_all':
         if not can_repay_loan(state):
             return 'Нет долга для погашения.'
+        accrue_loan(state)
+        if state.money < state.bank.loan_amount:
+            return (f'Не хватает денег: долг {state.bank.loan_amount:,.2f} $, '
+                    f'в кошельке {state.money:,.2f} $.')
         paid = _repay_loan_all(state)
         if paid <= 0:
             return 'Нет долга для погашения.'
@@ -5715,6 +5775,11 @@ def _build_triumphs_view(state) -> dict:
             'icon': meta['icon'],
             'is_unlocked': is_unlocked,
             'is_worn': is_worn,
+            # 6.19 — печать ждёт сбора (в очереди есть запись kind='seal').
+            'unclaimed': any(
+                e.get('kind') == 'seal' and e.get('triumph_id') == cat_key
+                for e in (state.unclaimed_unlocks or [])
+            ),
             'capstones_count': capstone_count,
             'total_triumphs': total_t,
         })

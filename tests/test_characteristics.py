@@ -602,3 +602,23 @@ def test_save_characteristic_network_error_returns_ok(monkeypatch, tmp_path, cap
     captured = capsys.readouterr()
     assert 'Sheets sync failed' in captured.out
     assert 'local-only fallback' in captured.out
+
+
+def test_save_skips_steps_merge_when_day_not_rolled_over(monkeypatch):
+    """6.1: CLI простоял через полночь — сохранение не подтягивает шаги нового
+    дня во вчерашнее состояние."""
+    from datetime import datetime, timedelta
+    import persistence
+    calls = []
+    monkeypatch.setattr(persistence, 'apply_steps_log_max_merge', lambda s: calls.append(1))
+    monkeypatch.setattr(persistence, 'debug_mode', False, raising=False)
+    from characteristics import game
+    from state import GameState
+    s = GameState.default_new_game()
+    s.date_last_enter = str(datetime.now().date() - timedelta(days=1))
+    monkeypatch.setattr(game, 'state', s)
+    import google_sheets_db
+    monkeypatch.setattr(google_sheets_db.GameStateRepo, 'save_safe', lambda self, *a, **k: 'OK')
+    monkeypatch.setattr(persistence, 'STATE_JSON_PATH', str(__import__('tempfile').mktemp(suffix='.json')))
+    persistence.save_characteristic()
+    assert calls == []

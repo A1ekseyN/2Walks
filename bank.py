@@ -197,10 +197,25 @@ def max_loan(state: GameState) -> int:
     return state.gym.loan_capacity * 100
 
 
+def free_loan_room(state: GameState) -> int:
+    """Сколько целых $ ещё можно взять в кредит (6.11, 0.2.8).
+
+    Считается от долга С КОПЕЙКАМИ и с набежавшими процентами
+    (`preview_loan_amount`): `floor(лимит − долг)`. Раньше везде было
+    `лимит − int(долг)` — копейки отбрасывались, и при долге 50.14 $ и лимите
+    100 игре предлагалось «доступно 50», а `_take_loan` (сверяет точно)
+    отказывал: 50.14 + 50 > 100. Единая точка для CLI, старого и нового
+    интерфейса и серверной проверки."""
+    cap = max_loan(state)
+    if cap <= 0:
+        return 0
+    return max(0, floor(cap - preview_loan_amount(state)))
+
+
 def can_take_loan(state: GameState) -> bool:
-    """Можно взять кредит, если есть свободный лимит. При loan_capacity=0
-    cap=0 → False всегда (gate)."""
-    return max_loan(state) > 0 and state.bank.loan_amount < max_loan(state)
+    """Можно взять кредит, если свободно хотя бы 1 $ (кредит берут целыми $).
+    При loan_capacity=0 cap=0 → False всегда (gate)."""
+    return free_loan_room(state) >= 1
 
 
 def can_repay_loan(state: GameState) -> bool:
@@ -246,7 +261,7 @@ def _take_loan(state: GameState, amount: int) -> bool:
     if not can_take_loan(state):
         return False
     accrue_loan(state)
-    if state.bank.loan_amount + amount > max_loan(state):
+    if amount > free_loan_room(state):
         return False
     state.money += amount
     state.bank.loan_amount += amount
@@ -256,6 +271,11 @@ def _take_loan(state: GameState, amount: int) -> bool:
     log_event('take_loan', amount=amount, debt_after=round(state.bank.loan_amount, 2),
               rate_pct=current_loan_rate_pct(state))
     return True
+
+
+# 6.12 (0.2.8) — долг меньше этого после платежа считается погашенным
+# (решение владельца: меньше цента — меньше видимого на экране).
+LOAN_DUST = 0.01
 
 
 def _repay_loan(state: GameState, amount: int) -> bool:
@@ -284,6 +304,19 @@ def _repay_loan(state: GameState, amount: int) -> bool:
         state.bank.loan_last_interest_ts = None
         from history import log_event
         log_event('repay_loan', amount=round(loan, 2), debt_after=0.0, closed=True)
+    elif loan - amount < LOAN_DUST:
+        # 6.12 (0.2.8): после платежа остался бы долг меньше цента. Так бывает,
+        # когда за время ввода суммы долг перешёл через целое (200.9999 →
+        # 201.0001: игрок вводит 201, а ceil уже 202). Невидимый на экране
+        # «0.00 $» долг потом вечно капитализировался бы — закрываем кредит
+        # целиком, списывая точную сумму долга (переплата — доли цента). Если в
+        # кошельке ровно amount — доли цента сверху прощаются, а не отказ.
+        paid = min(loan, state.money)
+        state.money -= paid
+        state.bank.loan_amount = 0.0
+        state.bank.loan_last_interest_ts = None
+        from history import log_event
+        log_event('repay_loan', amount=round(paid, 2), debt_after=0.0, closed=True)
     else:
         state.money -= amount
         state.bank.loan_amount -= amount
@@ -437,7 +470,8 @@ def _do_take_loan(state: GameState) -> None:
     if max_loan(state) == 0:
         print(_LOCK_MSG_LOAN)
         return
-    free = max_loan(state) - int(state.bank.loan_amount)
+    accrue_loan(state)  # свободный лимит — от актуального долга с процентами
+    free = free_loan_room(state)
     if free <= 0:
         print(f'\nЛимит кредита исчерпан. Текущий долг: {_format_money(state.bank.loan_amount)} $ из {max_loan(state)} $.')
         return
@@ -474,11 +508,12 @@ def _do_repay_loan(state: GameState) -> None:
     if state.money < amount:
         print(f'\nНедостаточно средств. Нужно {amount} $, у вас {_format_money(state.money)} $.')
         return
-    closed_fully = (amount == full)  # auto-promote
     if not _repay_loan(state, amount):
         print('\nНе удалось погасить кредит.')
         return
-    if closed_fully:
+    # 6.12: «закрыт» — по тому, что реально осталось после платежа (внутри
+    # _repay_loan долг мог подрасти за время ввода суммы).
+    if state.bank.loan_amount <= 0:
         print('\nКредит закрыт. Спасибо за пользование банком.')
     else:
         print(f'\nПогашено {amount} $. Остаток долга: {_format_money(state.bank.loan_amount)} $.')

@@ -1150,3 +1150,22 @@ def test_buy_item_with_money_saving_discount():
     assert _buy_item(state, item, cost) is True
     assert state.money == pytest.approx(53.50)
     assert state.inventory == [item]
+
+
+# ----- 6.12: CLI пишет «Кредит закрыт» по факту -----
+
+def test_cli_repay_says_closed_only_when_debt_is_gone(monkeypatch, capsys):
+    import time as _time
+    import bank
+    state = GameState.default_new_game()
+    state.money = 500.0
+    state.gym.loan_capacity = 10
+    state.bank.loan_amount = 200.4
+    state.bank.loan_last_interest_ts = _time.time()
+    monkeypatch.setattr(bank, '_ask_amount', lambda *a, **k: 200)
+    bank._do_repay_loan(state)
+    out = capsys.readouterr().out
+    assert 'Кредит закрыт' not in out and 'Остаток долга' in out
+    state.bank.loan_amount = 200.004
+    bank._do_repay_loan(state)
+    assert 'Кредит закрыт' in capsys.readouterr().out and state.bank.loan_amount == 0.0

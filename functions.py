@@ -214,6 +214,28 @@ def save_game_date_last_enter(state: GameState) -> int:
     return state.steps.can_use
 
 
+def steps_log_ts(state: GameState) -> float:
+    """Время для записи шагов в `steps_log` (6.1, 0.2.8).
+
+    Запись попадает в «корзину» того дня, на который приходится её время.
+    CLI сохраняет `state.steps.today` — шаги дня `state.date_last_enter`. Если
+    сохранение пришлось на начало нового дня, а смена дня в CLI ещё не прошла
+    (сохранил в 00:00:10), запись со временем «сейчас» положила бы вчерашние
+    12 000 шагов в сегодняшний день: утром сверка вернула бы их как сегодняшние
+    (бесплатные шаги, ложная серия). Поэтому, когда день состояния уже не
+    сегодняшний, время записи — последняя секунда того дня (23:59:59).
+    Пустая или нечитаемая дата — «сейчас»."""
+    from datetime import datetime as _dt, time as _time
+    now = _dt.now()
+    try:
+        day = _dt.strptime(str(state.date_last_enter), '%Y-%m-%d').date()
+    except ValueError:
+        return now.timestamp()
+    if day >= now.date():
+        return now.timestamp()
+    return _dt.combine(day, _time(23, 59, 59)).timestamp()
+
+
 def steps_today_set(entered: int, state: GameState) -> None:
     """Применяет max(текущий, введённый) к steps_today. Общая логика для
     интерактивного ввода и inline-команды `+N`. Mi Fitness -> Apple Health
@@ -223,7 +245,24 @@ def steps_today_set(entered: int, state: GameState) -> None:
         print('Отрицательное число. Ввод отменён.')
         return
 
+    # 6.10 — не больше MAX_STEPS_PER_UPDATE за один ввод (защита от опечатки).
+    from bonus import steps_increase_error
+    too_much = steps_increase_error(state.steps.today, entered)
+    if too_much:
+        # Прежде чем отказать — сверка со steps_log: шаги, введённые в веб с
+        # телефона после запуска CLI, этот процесс видит только так. Только
+        # при превышении — обычный ввод облако не трогает (CLI работает и
+        # офлайн). Сверка — только если день уже сменён (иначе сегодняшние
+        # записи ушли бы во вчера, см. 6.2); без облака молча пропускается.
+        from datetime import datetime as _dt
+        if str(state.date_last_enter) == str(_dt.now().date()):
+            from characteristics import apply_steps_log_max_merge
+            apply_steps_log_max_merge(state)
+            too_much = steps_increase_error(state.steps.today, entered)
     old = state.steps.today
+    if too_much:
+        print(too_much)
+        return
     new = max(old, entered)
     state.steps.today = new
 

@@ -642,3 +642,20 @@ def test_dry_run_history_append_noop(monkeypatch):
                  'user_id': 'alex', 'game_version': '0.2.6j', 'type': 'work_done',
                  'payload': {}})
     ws.append_row.assert_not_called()
+
+
+def test_steps_log_for_day_skips_out_of_range_ts(monkeypatch):
+    """6.9: строка со временем в миллисекундах («год 58375») не роняет чтение —
+    остальные записи дня возвращаются."""
+    good_ts = datetime(2026, 5, 1, 10, 0, 0).timestamp()
+    ws = MagicMock()
+    ws.get_all_values.return_value = [
+        ['ts', 'user_id', 'steps', 'source'],
+        [str(good_ts * 1000), 'alex', '9999', 'auto'],
+        ['1e300', 'alex', '9999', 'auto'],
+        [str(good_ts), 'alex', '5000', 'manual'],
+    ]
+    repo = StepsLogRepo()
+    monkeypatch.setattr(repo, '_ensure_sheet', lambda: ws)
+    result = repo.for_day('2026-05-01', user_id='alex')
+    assert [r['steps'] for r in result] == [5000]

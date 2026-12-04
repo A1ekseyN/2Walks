@@ -510,3 +510,46 @@ class TestStatusBarUnclaimed:
         state = GameState.default_new_game()
         out = render_pinned_status_bar(state)
         assert out == ''
+
+
+# --- 6.19: сбор печати по одной в CLI ---
+
+def _state_with_waiting_steps_seal():
+    from triumphs_data import TRIUMPHS
+    state = GameState.default_new_game()
+    for tid in ('marathoner', 'wayfarer'):
+        state.triumphs[tid] = {'tier': len(TRIUMPHS[tid]['tiers']), 'count': 0, 'unlocked_at': 1.0}
+    state.unclaimed_unlocks = [
+        {'triumph_id': 'steps', 'tier': 1, 'unlocked_ts': 5.0, 'kind': 'seal'},
+        {'triumph_id': 'marathoner', 'tier': 5, 'unlocked_ts': 4.0, 'kind': 'triumph'},
+    ]
+    return state
+
+
+def test_seals_view_claims_one_seal(monkeypatch, capsys):
+    import triumphs_menu
+    from triumphs_data import CATEGORIES, SEALS
+    state = _state_with_waiting_steps_seal()
+    monkeypatch.setattr(triumphs_menu, '_persist_silent', lambda: None)
+    seal_keys = sorted(SEALS.keys(), key=lambda k: CATEGORIES.get(k, {}).get('order', 999))
+    n = seal_keys.index('steps') + 1
+    answers = iter([f'c{n}', '0'])
+    monkeypatch.setattr('builtins.input', lambda *a: next(answers))
+    triumphs_menu._open_seals_view(state)
+    out = capsys.readouterr().out
+    assert f'c{n}' in out and 'Собрать' in out                    # команда показана у печати
+    assert 'собрана' in out
+    # Собрана только печать — ступень достижения осталась в очереди.
+    assert state.unclaimed_unlocks == [
+        {'triumph_id': 'marathoner', 'tier': 5, 'unlocked_ts': 4.0, 'kind': 'triumph'}]
+
+
+def test_seals_view_claim_command_without_waiting_seal_is_harmless(monkeypatch, capsys):
+    import triumphs_menu
+    state = GameState.default_new_game()
+    monkeypatch.setattr(triumphs_menu, '_persist_silent', lambda: None)
+    answers = iter(['с1', '0'])                                      # кириллическая «с»
+    monkeypatch.setattr('builtins.input', lambda *a: next(answers))
+    triumphs_menu._open_seals_view(state)
+    assert 'собирать не нужно' in capsys.readouterr().out
+    assert state.unclaimed_unlocks == []
