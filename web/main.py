@@ -802,7 +802,9 @@ def _apply_new_steps(steps_value: int, source: str = "web",
     Контракт (4.48.2):
     - Validation: `steps_value > state.steps.today` (строго больше) и прирост
       не больше `bonus.MAX_STEPS_PER_UPDATE` (6.10, 0.2.8 — считается от
-      значения, сверенного со steps_log). Иначе applied=False (state не меняется).
+      значения, сверенного со steps_log). Иначе applied=False (введённое
+      значение не применяется; сверка со steps_log перед отказом могла
+      поднять today до уже записанного с другого устройства).
     - Sheets log пишется ДО применения к state. Если падает — state не меняется,
       возвращается applied=False + error.
     - При успехе: state.steps.today обновляется, steps.can_use пересчитывается.
@@ -828,6 +830,19 @@ def _apply_new_steps(steps_value: int, source: str = "web",
     if str(state.date_last_enter) != str(datetime.now().date()):
         if try_reload_state().ok:
             state = game.state
+        elif str(game.state.date_last_enter) == str(datetime.now().date()):
+            # Загрузка прошла и сменила день, но сохранение упёрлось в
+            # конфликт (повторный STALE внутри try_reload_state). Смена дня
+            # не сохранена — тот же исход, что ниже: шаги не пишем.
+            state = game.state
+            invalidate_last_reload()
+            return StepsAppliedResult(
+                applied=False,
+                steps_today=state.steps.today,
+                steps_can_use=state.steps.can_use,
+                logged=False,
+                error=STALE_MARKER,
+            )
     old_date = state.date_last_enter
     save_game_date_last_enter(state)
     if state.date_last_enter != old_date:
@@ -1308,9 +1323,13 @@ def _build_session_events_view(state) -> list:
             if drop:
                 # Цена продажи — с навыком «Торговец», как в строках инвентаря
                 # (продажа и так шла по ней; плашка показывала базовую цену).
-                # Копия — снапшот в событии не трогаем.
+                # Авто-продажа (`sold`, drop_force_sold) уже записала цену с
+                # «Торговцем» — второй раз не умножаем. Копия — снапшот в
+                # событии не трогаем.
                 from bonus import apply_trader
-                drop = dict(drop, sell_price=apply_trader(float(drop.get('price') or 0), state))
+                price = float(drop.get('price') or 0)
+                sell = price if drop.get('disposition') == 'sold' else apply_trader(price, state)
+                drop = dict(drop, sell_price=sell)
             ref = ev.get('drop_ref')
             drop_index = None
             if ref is not None:

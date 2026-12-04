@@ -728,7 +728,7 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
     cursor: pointer;
     box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12);
 }
-.chip-btn:active { background: #eef4ff; box-shadow: 0 1px 0 #d3c8ab; transform: translateY(1px); }
+.chip-btn:not(:disabled):active { background: #eef4ff; box-shadow: 0 1px 0 #d3c8ab; transform: translateY(1px); }
 .chip-btn.is-on { background: var(--blue); color: #fff; box-shadow: 0 3px 0 #1262b8, 0 4px 10px rgba(18, 98, 184, 0.25); }
 .amount-all { display: none; }
 .amount-form.is-all .amount-all { display: inline-flex; }

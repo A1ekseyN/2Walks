@@ -10725,3 +10725,39 @@ def test_adventure_done_drop_price_includes_trader(headers):
     assert '67.84 $' in body and 'Продать за 67.84 $?' in body
     assert '· 64 $' not in body
     assert state.session_events[0]['drop']['price'] == 64          # снапшот события не тронут
+
+
+def test_adventure_done_force_sold_price_not_doubled():
+    """Авто-продажа уже записала цену с «Торговцем» — плашка не умножает второй раз."""
+    state = _state_for_adventure()
+    state.gym.trader = 6
+    state.push_session_event(
+        'adventure_done', name='walk_easy',
+        drop={'disposition': 'sold', 'item_type': 'helmet', 'grade': 'a-grade',
+              'characteristic': 'stamina', 'bonus': 8, 'quality': 80.0, 'price': 67.84},
+        drop_ref=None)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    assert '67.84 $' in body and '71.91' not in body
+
+
+def test_web_steps_reload_conflict_after_day_change_is_reported(monkeypatch):
+    """Загрузка сменила день, но сохранение упёрлось в повторный конфликт —
+    шаги не пишутся, ответ — конфликт, а не успех."""
+    from datetime import timedelta
+    import web.main as wm
+    from google_sheets_db import StepsLogRepo
+    appended = []
+    monkeypatch.setattr(StepsLogRepo, "append", lambda self, **k: appended.append(k))
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date() - timedelta(days=1))
+    _setup_state(state)
+
+    def failing_reload():
+        game.state.date_last_enter = str(datetime.now().date())   # смена дня прошла в памяти
+        return type("R", (), {"ok": False})()
+    monkeypatch.setattr(wm, "try_reload_state", failing_reload)
+    with TestClient(app) as client:
+        api = client.post("/api/steps", json={"steps": 5000})
+    assert api.status_code == 409 and appended == []

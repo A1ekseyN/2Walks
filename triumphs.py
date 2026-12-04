@@ -745,7 +745,9 @@ def _replay_events_into_counters(state, events: list[dict]) -> dict[str, int]:
                 'is_capstone': tier_idx == len(spec.get('tiers', [])),
             })
         delta = state.triumphs[tid]['count'] - before_counts[tid]
-        if delta != 0:
+        # Допуск: дробные счётчики (Restorer) при пересчёте могут отличаться
+        # в последних битах float — это не «добавлено».
+        if abs(delta) > 1e-9:
             feedback[tid] = delta
 
     for tid, spec in TRIUMPHS.items():
