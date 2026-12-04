@@ -4,6 +4,9 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
+    <!-- Safari на iPhone принимает длинные числа («2 861 233 / 5 000 000») за
+         телефоны, адреса и даты и подчёркивает их ссылками — нам это не нужно. -->
+    <meta name="format-detection" content="telephone=no, date=no, address=no, email=no">
     <title>2Walks — версия {{ version }}</title>
     {# Favicon (0.2.4l) — SVG inline с эмодзи 🏃 для browser tab.
        Vector рендерится crisply на retina/high-DPI, не требует hosting.

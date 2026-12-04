@@ -1363,6 +1363,8 @@ _V2_SCREENS: dict[str, dict[str, str]] = {
     "inventory": {"fragment": "v2/_inventory_fragment.html", "title": "Инвентарь"},
     "equipment": {"fragment": "v2/_equipment_fragment.html", "title": "Экипировка"},
     "forge": {"fragment": "v2/_forge_fragment.html", "title": "Кузница"},
+    "character": {"fragment": "v2/_character_fragment.html", "title": "Персонаж"},
+    "triumphs": {"fragment": "v2/_triumphs_fragment.html", "title": "Достижения"},
 }
 # Сколько секунд после успешной синхронизации переход между экранами
 # обходится без нового похода в Sheets.
@@ -2518,6 +2520,195 @@ def _build_v2_forge_view(state, context: dict) -> dict:
     }
 
 
+def _build_v2_character_view(state, context: dict) -> dict:
+    """Экран «Персонаж»: уровень, очки навыков и из чего складывается каждая
+    характеристика.
+
+    Ничего не считает заново: слагаемые — те же значения и функции, что у
+    секций «Статистика», «Прокачка навыков» и «Бонусы» старого интерфейса
+    (`context`, `bonus.py`, `skill_bonus.py`, `drop.current_luck`). Здесь —
+    раскладка «источник → вклад → итог».
+    """
+    import math
+
+    from bonus import DAILY_BONUS_THRESHOLD, ENERGY_MAX_BASE
+    from drop import current_luck
+    from level import CharLevel
+
+    gym = state.gym
+    cl = state.char_level
+    char_level = CharLevel(state)
+    level = int(cl.level)
+    at_cap = level >= char_level.MAX_LEVEL or level not in char_level.LEVEL_THRESHOLDS
+    xp = char_level._effective_xp()
+    to_next_xp = 0 if at_cap else max(0, int(char_level.LEVEL_THRESHOLDS[level]) - xp)
+    # Опыт → шаги: с навыком «Обучение» каждый потраченный шаг даёт
+    # 1 + inspiration/100 опыта, значит шагов нужно меньше.
+    to_next = math.ceil(to_next_xp / (1 + max(0, int(gym.inspiration)) / 100))
+    streak_days = int(context["daily_bonus_effective"])
+    # Рекорд хранится по завершённым дням (обновляется на смене дня), а серия на
+    # экране уже включает сегодняшний — рекорд не может быть меньше текущей.
+    streak_record = max(int(state.steps.daily_streak_record), streak_days)
+
+    def row(label: str, value, note: str = "") -> dict:
+        return {"label": label, "value": value, "note": note}
+
+    today = int(state.steps.today)
+    steps_rows = [
+        row("Пройдено сегодня", today),
+        row("Спортзал · Stamina", context["stamina_bonus_steps"], f"+{gym.stamina}%"),
+        row("Экипировка", context["equipment_stamina_steps"], f"+{context['equipment_stamina_bonus']}%"),
+        row("Очки уровня", context["level_steps_bonus"], f"+{cl.skill_stamina}%"),
+        row("Серия дней", context["daily_steps_bonus"], f"+{streak_days}%"),
+    ]
+    energy_rows = [
+        row("База", ENERGY_MAX_BASE),
+        row("Спортзал · Energy Max", gym.energy_max_skill),
+        row("Экипировка", context["equipment_energy_max_bonus"]),
+        row("Очки уровня", cl.skill_energy_max),
+        row("Серия дней", streak_days),
+    ]
+    speed_total = gym.speed_skill + context["equipment_speed_skill_bonus"] + cl.skill_speed
+    luck_total = current_luck(state)
+    regen_total = gym.energy_regen_skill + cl.skill_energy_regen
+    others = [
+        {"emoji": "⚡", "title": "Speed", "total": f"{speed_total}%",
+         "effect": "работа, тренировки и приключения короче на столько процентов",
+         "rows": [row("Спортзал", gym.speed_skill), row("Экипировка", context["equipment_speed_skill_bonus"]),
+                  row("Очки уровня", cl.skill_speed)]},
+        {"emoji": "🍀", "title": "Luck", "total": str(luck_total),
+         "effect": "выше шанс находки и её грейд в приключениях",
+         "rows": [row("Спортзал", gym.luck_skill), row("Экипировка", context["equipment_luck_bonus"]),
+                  row("Очки уровня", cl.skill_luck)]},
+        {"emoji": "🔋", "title": "Energy Regen", "total": f"{regen_total}%",
+         "effect": f"+1 энергия каждые {int(context['energy_interval_sec'])} сек",
+         "rows": [row("Спортзал", gym.energy_regen_skill), row("Очки уровня", cl.skill_energy_regen)]},
+    ]
+    return {
+        "level": {
+            "level": level, "at_cap": at_cap,
+            "progress": context["char_level_progress"], "to_next": to_next,
+            "total_used": int(state.steps.total_used),
+            "xp_bonus": int(state.steps.xp_bonus),
+            "title": context["triumphs_view"].get("title") or "",
+        },
+        "points": max(0, int(cl.up_skills)),
+        "skills": context["skill_options"],
+        "steps": {"total": int(context["max_steps"]), "rows": steps_rows,
+                  "bonus": int(context["total_bonus_steps"]), "bonus_pct": float(context["bonus_pct"]),
+                  "left": int(state.steps.can_use), "used": int(state.steps.used)},
+        "energy": {"total": int(context["energy_max_now"]), "rows": energy_rows},
+        "others": others,
+        "streak": {
+            "days": streak_days,
+            "active": bool(context["streak_view"]["active"]),
+            "remaining": int(context["streak_view"]["remaining"]),
+            "today": today,
+            "threshold": DAILY_BONUS_THRESHOLD,
+            "pct": _v2_pct(today, DAILY_BONUS_THRESHOLD),
+            "record": streak_record,
+        },
+        "stats": [
+            # Счётчик дней растёт на смене дня — сегодняшний (если есть шаги) добавляем сами.
+            row("Дней в игре", int(state.days_played) + (1 if today > 0 else 0)),
+            # Накопитель пополняется на смене дня — сегодняшние шаги добавляем сами.
+            row("Всего пройдено шагов", int(state.steps.total_walked) + today),
+            row("Всего потрачено шагов", int(state.steps.total_used)),
+            row("Рекорд серии, дней", streak_record),
+        ],
+    }
+
+
+import math
+
+
+def _v2_triumph_number(value) -> str:
+    """Значение счётчика достижения: целые — с разрядами («1 204 000»), дробные
+    (часы, деньги) — с одним знаком."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if number == int(number):
+        return f"{int(number):,}".replace(",", " ")
+    # Вниз, а не по правилам округления: 23.96 из 24 не должно выглядеть как 24.0.
+    return f"{math.floor(number * 10) / 10:,.1f}".replace(",", " ")
+
+
+def _build_v2_triumphs_view(state, context: dict) -> dict:
+    """Экран «Достижения»: сводка, закреплённые, категории, печати.
+
+    Всё берётся из готового `triumphs_view` (тот же билдер, что у секции
+    «Triumphs» старого интерфейса); здесь — отображение: значок и название
+    категории отдельно, числа с разрядами, ступени точками (собрана / взята, но
+    не собрана / впереди) и метка «есть что собрать» у печатей.
+    """
+    from triumphs import get_unclaimed_for
+
+    tv = context["triumphs_view"]
+    unclaimed_seals = {entry.get("triumph_id") for entry in (state.unclaimed_unlocks or [])
+                       if entry.get("kind") == "seal"}
+
+    def triumph_row(t: dict) -> dict:
+        total = int(t["total_tiers"])
+        tier = min(int(t["current_tier"]), total)          # битые данные: не больше ступеней, чем есть
+        # У строк закреплённых в готовом view нет числа несобранных — считаем сами.
+        pending = int(t["unclaimed_count"]) if "unclaimed_count" in t else len(get_unclaimed_for(state, t["id"]))
+        pending = min(pending, tier)
+        claimed = max(0, tier - pending)
+        # Точки ступеней: собранные, затем взятые-но-не-собранные, затем будущие.
+        dots = ["done"] * claimed + ["pending"] * (tier - claimed) + ["todo"] * max(0, total - tier)
+        return {
+            "id": t["id"],
+            "name": t["name"],
+            "tier": tier,
+            "total": total,
+            "dots": dots,
+            "value": _v2_triumph_number(t["current_value"]),
+            "next": _v2_triumph_number(t["next_threshold"]) if t["next_threshold"] is not None else "",
+            "pct": float(t["progress_pct"]),
+            "capstone": bool(t["is_capstone"]),
+            "pinned": bool(t.get("is_pinned")),
+            "unclaimed": pending,
+            "claim_tier": t.get("next_unclaimed_tier"),
+        }
+
+    categories = []
+    for cat in tv["categories"]:
+        # Подпись категории в каталоге — «🏃 Шаги»: значок отдельно, текст отдельно.
+        emoji, _, title = str(cat["label"]).partition(" ")
+        if not title:
+            emoji, title = "🏆", str(cat["label"])
+        rows = [triumph_row(t) for t in cat["triumphs"]]
+        categories.append({
+            "key": cat["key"], "emoji": emoji, "title": title,
+            "claimed": int(cat["unlocked_tiers"]), "total": int(cat["total_tiers"]),
+            "unclaimed": sum(r["unclaimed"] for r in rows),
+            "rows": rows,
+        })
+
+    seals = [dict(seal, unclaimed=seal["cat_key"] in unclaimed_seals) for seal in tv["seals"]]
+    total_slots = int(tv["total_tier_slots"])
+    return {
+        "score": int(tv["score"]),
+        "title": tv.get("title") or "",
+        "claimed": int(tv["total_tier_unlocks"]),
+        "total": total_slots,
+        "pct": _v2_pct(int(tv["total_tier_unlocks"]), total_slots),
+        "seals_unlocked": int(tv["seals_unlocked"]),
+        "seals_total": int(tv["seals_total"]),
+        "unclaimed": int(tv["unclaimed"]["count"]),
+        "pinned": [triumph_row(t) for t in tv["pinned_rows"]],
+        "pin_cap": _PINNED_CAP_WEB,
+        "pin_cap_reached": bool(tv["pin_cap_reached"]),
+        "categories": categories,
+        "seals": seals,
+        # Печати, которые ждут сбора, — их показывает и вкладка «Несобранные».
+        "unclaimed_seals": [seal for seal in seals if seal["unclaimed"]],
+        "unclaimed_rows": sum(c["unclaimed"] for c in categories),
+    }
+
+
 def _v2_tile_money(amount: float) -> str:
     """Сумма для значка на плитке (ширина ≈ 100 px): `512.25 $`, от 10 000 —
     без копеек (`12 540 $`), от миллиона — `1.25M $`."""
@@ -2575,14 +2766,23 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
     # у экрана-вкладки («Инвентарь») подсвечена своя.
     tabs: list[dict] = [
         {"key": "home", "label": "Главная", "emoji": "🏠", "href": "/v2"},
-        {"key": "character", "label": "Персонаж", "emoji": "👤", "href": "/#bonuses"},
+        {"key": "character", "label": "Персонаж", "emoji": "👤", "href": link("character")},
         {"key": "inventory", "label": "Инвентарь", "emoji": "🎒", "href": link("inventory")},
-        {"key": "triumphs", "label": "Достижения", "emoji": "🏆", "href": "/#triumphs"},
+        {"key": "triumphs", "label": "Достижения", "emoji": "🏆", "href": link("triumphs")},
     ]
     active_tab = screen if screen in {tab["key"] for tab in tabs} else "home"
     for tab in tabs:
         tab["active"] = tab["key"] == active_tab
         tab["img"] = _v2_asset(f'tab-{tab["key"]}')
+        tab["badge"] = ""
+        tab["badge_label"] = ""
+    # Нераспределённые очки навыков — счётчик на вкладке «Персонаж», только на
+    # главном экране (решение владельца): про них легко забыть.
+    if screen == "home" and state.char_level.up_skills > 0:
+        for tab in tabs:
+            if tab["key"] == "character":
+                tab["badge"] = str(int(state.char_level.up_skills))
+                tab["badge_label"] = "нераспределённых очков навыков"
     sessions = _build_v2_sessions(state, context)
     view = {
         "screen": screen,
@@ -2618,6 +2818,10 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
         view["inventory"] = _build_v2_inventory_view(state, context)
     elif screen == "equipment":
         view["equipment"] = _build_v2_equipment_view(state, context)
+    elif screen == "triumphs":
+        view["triumphs"] = _build_v2_triumphs_view(state, context)
+    elif screen == "character":
+        view["character"] = _build_v2_character_view(state, context)
     elif screen == "forge":
         view["forge"] = _build_v2_forge_view(state, context)
         view["forge_session"] = next((s for s in sessions if s["kind"] == "forge"), None)

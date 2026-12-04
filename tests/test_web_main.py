@@ -6795,7 +6795,9 @@ def test_v2_tile_and_tab_links_point_to_existing_old_sections():
     targets = set(re.findall(r'class="(?:tile|tab)[^"]*" href="/#([a-z-]+)"', new))
     # «Работа», «Приключение», «Спортзал», «Банк» уже имеют экраны в новом
     # интерфейсе — их плитки туда и ведут.
-    assert targets == {"bonuses", "triumphs"}
+    assert targets == set()                                  # в старый интерфейс не ведёт ничего
+    assert 'class="tab" href="/v2/triumphs"' in new
+    assert 'class="tab" href="/v2/character"' in new
     assert 'class="tile tile-forge" href="/v2/forge"' in new
     assert 'class="tile tile-equipment" href="/v2/equipment"' in new
     assert 'class="tab" href="/v2/inventory"' in new
@@ -9768,3 +9770,605 @@ def test_v2_forge_sort_chips_use_shadow_instead_of_border():
     rule = css.split('\n.fg-tools .chip-btn {', 1)[1].split('}', 1)[0]
     assert 'border: 0' in rule and 'box-shadow: 0 2px 0 #d3c8ab' in rule
     assert '.fg-tools .chip-btn.is-on { box-shadow: 0 3px 0 #1262b8' in css
+
+
+# ----- 4.69.2.8: экран «Персонаж» нового интерфейса -----
+
+_V2_CH = {"X-2Walks-UI": "v2:character"}
+
+
+def _state_for_character():
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    state.steps.today = 8000
+    state.steps.used = 1000
+    state.steps.total_used = 104_000          # 4-й уровень (порог 100k), до 5-го — по таблице
+    state.steps.total_walked = 250_000
+    state.steps.daily_bonus = 3
+    state.steps.daily_streak_record = 14
+    state.days_played = 42
+    state.char_level.level = 4
+    state.char_level.up_skills = 2
+    state.char_level.skill_stamina = 5
+    state.char_level.skill_energy_max = 3
+    state.char_level.skill_speed = 2
+    state.char_level.skill_luck = 1
+    state.gym.stamina = 12
+    state.gym.energy_max_skill = 8
+    state.gym.speed_skill = 6
+    state.gym.luck_skill = 4
+    state.gym.energy_regen_skill = 10
+    state.equipment.head = _inv_item('helmet', 's-grade', 'stamina', 4)
+    state.equipment.neck = _inv_item('necklace', 'a-grade', 'energy_max', 3)
+    state.equipment.finger_01 = _inv_item('ring', 'b-grade', 'luck', 2)
+    return state
+
+
+def _ch_body(state, headers=None):
+    _setup_state(state)
+    with TestClient(app) as client:
+        return client.get("/status", headers=headers or _V2_CH).text
+
+
+def _ch_block(body, block_id):
+    return body.split(f'id="{block_id}"', 1)[1].split('</section>', 1)[0]
+
+
+def _ch_rows(block):
+    return re.findall(r'<span class="ch-row-label">([^<]*)</span>\s*(?:<span class="ch-row-note">([^<]*)</span>\s*)?'
+                      r'<b class="ch-row-value">([^<]*)</b>', block)
+
+
+def test_v2_character_screen_renders_and_tab_is_active():
+    _setup_state(_state_for_character())
+    with TestClient(app) as client:
+        response = client.get("/v2/character")
+        home = client.get("/v2").text
+    assert response.status_code == 200
+    body = response.text
+    assert '<h1 class="screen-title">Персонаж</h1>' in body
+    assert '"X-2Walks-UI": "v2:character"' in body.split("<body", 1)[1].split(">", 1)[0]
+    assert 'class="tab is-active" href="/v2/character" aria-current="page"' in body
+    assert body.count('aria-current="page"') == 1
+    assert 'class="tab" href="/v2/character"' in home
+    for block in ("ch-level", "ch-skills", "ch-steps", "ch-energy", "ch-streak", "ch-stats"):
+        assert f'id="{block}"' in body
+    # Порядок блоков — как в старом интерфейсе.
+    order = [body.index(f'id="{b}"') for b in ("ch-level", "ch-skills", "ch-steps", "ch-energy", "ch-streak", "ch-stats")]
+    assert order == sorted(order)
+    assert 'class="tiles"' not in body and 'id="stats"' not in body
+
+
+def test_v2_character_level_block_shows_steps_to_next():
+    from level import CharLevel
+    state = _state_for_character()
+    body = _ch_body(state)
+    block = _ch_block(body, "ch-level")
+    level = state.char_level.level
+    to_next = CharLevel.LEVEL_THRESHOLDS[level] - state.steps.total_used
+    assert f'Уровень {level}</h2>' in block
+    assert f'До {level + 1}-го уровня: <b>{to_next:,}</b> шагов'.replace(",", " ") in block
+    assert '<p class="hint">Уровень растёт от потраченных шагов.</p>' in block
+    assert '<p class="hint">Потрачено: <b>104 000</b></p>' in block
+    assert '<p class="hint">За каждый уровень — одно очко навыка.</p>' in block and 'Обучение' not in block
+
+
+def test_v2_character_level_block_at_cap_and_with_inspiration():
+    from level import CharLevel
+    state = _state_for_character()
+    state.steps.xp_bonus = 1500.0
+    block = _ch_block(_ch_body(state), "ch-level")
+    assert '<p class="hint">Навык «Обучение» добавил ещё <b>1 500</b>. За каждый уровень — одно очко навыка.</p>' in block
+    # «До следующего» — по эффективному опыту (потрачено + бонус «Обучения»).
+    to_next = CharLevel.LEVEL_THRESHOLDS[state.char_level.level] - state.steps.total_used - 1500
+    assert f'<b>{to_next:,}</b> шагов'.replace(",", " ") in block
+    state.char_level.level = CharLevel.MAX_LEVEL
+    state.steps.total_used = 50_000_000
+    block = _ch_block(_ch_body(state), "ch-level")
+    assert 'Достигнут максимальный уровень.' in block and '-го уровня' not in block
+
+
+def test_v2_character_skill_points_forms_and_confirm():
+    state = _state_for_character()
+    block = _ch_block(_ch_body(state), "ch-skills")
+    assert 'доступно: 2' in block and 'ch-points-ready' in _ch_body(state)
+    assert block.count('hx-post="/web/level/allocate"') == 5
+    for key in ("stamina", "energy_max", "speed", "energy_regen", "luck"):
+        assert f'name="skill" value="{key}"' in block
+    assert 'hx-confirm="Прокачать Stamina (5 → 6)? Отменить нельзя."' in block
+    assert '<b class="ch-skill-level">5</b>' in block and '<b class="ch-skill-level">0</b>' in block
+    # Очков нет — уровни видны, кнопок нет.
+    state.char_level.up_skills = 0
+    body = _ch_body(state)
+    block = _ch_block(body, "ch-skills")
+    assert 'доступно: 0' in block and 'hx-post' not in block and 'ch-points-ready' not in body
+    assert '<b class="ch-skill-level">5</b>' in block
+
+
+def test_v2_character_allocate_stays_on_screen():
+    state = _state_for_character()
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/level/allocate", data={"skill": "luck"}, headers=_V2_CH).text
+    assert state.char_level.skill_luck == 2 and state.char_level.up_skills == 1
+    assert 'id="ch-skills"' in body and 'доступно: 1' in body and 'class="tiles"' not in body
+    assert 'hx-confirm="Прокачать Luck (2 → 3)? Отменить нельзя."' in body
+
+
+def test_v2_character_allocate_error_is_visible():
+    state = _state_for_character()
+    state.char_level.up_skills = 0
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/level/allocate", data={"skill": "luck"}, headers=_V2_CH).text
+    assert 'class="note note-error"' in body and 'id="ch-skills"' in body
+    assert state.char_level.skill_luck == 1
+
+
+def test_v2_character_steps_breakdown_matches_game_formulas():
+    from bonus import daily_steps_bonus, equipment_bonus_stamina_steps, level_steps_bonus
+    from functions import total_bonus_steps
+    from skill_bonus import stamina_skill_bonus_def
+    state = _state_for_character()
+    body = _ch_body(state)
+    block = _ch_block(body, "ch-steps")
+    rows = _ch_rows(block)
+
+    def fmt(n):
+        return f"{n:,}".replace(",", " ")
+    assert rows == [
+        ("Пройдено сегодня", "", "8 000"),
+        ("Спортзал · Stamina", "+12%", "+" + fmt(stamina_skill_bonus_def(state))),
+        ("Экипировка", "+4%", "+" + fmt(equipment_bonus_stamina_steps(state))),
+        ("Очки уровня", "+5%", "+" + fmt(level_steps_bonus(state))),
+        ("Серия дней", "+3%", "+" + fmt(daily_steps_bonus(state))),
+    ]
+    total = 8000 + total_bonus_steps(state)
+    assert total == 8000 + 960 + 320 + 400 + 240
+    assert f'<span class="ch-total">{fmt(total)}</span>' in block
+    assert 'всего +1 920 (24.00%)' in block
+
+
+def test_v2_character_energy_breakdown_sums_to_total():
+    from bonus import compute_energy_max
+    state = _state_for_character()
+    block = _ch_block(_ch_body(state), "ch-energy")
+    rows = _ch_rows(block)
+    assert [(r[0], r[2]) for r in rows] == [
+        ("База", "50"), ("Спортзал · Energy Max", "+8"), ("Экипировка", "+3"),
+        ("Очки уровня", "+3"), ("Серия дней", "+3")]
+    assert compute_energy_max(state) == 67 and '<span class="ch-total">67</span>' in block
+
+
+def test_v2_character_other_characteristics():
+    from bonus import energy_regen_interval
+    from drop import current_luck
+    state = _state_for_character()
+    view_body = _ch_body(state)
+    assert current_luck(state) == 7
+    speed = view_body.split('</span> Speed</h2>', 1)[1].split('</section>', 1)[0]
+    assert '<span class="ch-total">8%</span>' in speed
+    assert [(r[0], r[2]) for r in _ch_rows(speed)] == [("Спортзал", "6"), ("Экипировка", "0"), ("Очки уровня", "2")]
+    luck = view_body.split('</span> Luck</h2>', 1)[1].split('</section>', 1)[0]
+    assert '<span class="ch-total">7</span>' in luck
+    assert [(r[0], r[2]) for r in _ch_rows(luck)] == [("Спортзал", "4"), ("Экипировка", "2"), ("Очки уровня", "1")]
+    regen = view_body.split('</span> Energy Regen</h2>', 1)[1].split('</section>', 1)[0]
+    assert [(r[0], r[2]) for r in _ch_rows(regen)] == [("Спортзал", "10"), ("Очки уровня", "0")]
+    assert 'Работа, тренировки и приключения короче' in speed and 'Выше шанс находки' in luck
+    assert '<span class="ch-total">10%</span>' in regen
+    assert f'+1 энергия каждые {energy_regen_interval(60, state)} сек.' in regen
+
+
+def test_v2_character_streak_block():
+    state = _state_for_character()
+    block = _ch_block(_ch_body(state), "ch-streak")
+    assert '<span class="ch-total">3 дн.</span>' in block and '8 000 / 10 000' in block
+    assert 'До зачёта сегодняшнего дня: <b>2 000</b> шагов' in block
+    assert 'Сейчас серия даёт +3% и +3.' in block and 'Рекорд: 14 дн.' in block
+    assert 'value="80.00"' in block and 'bar-blue' in block
+    state.steps.today = 12_000
+    block = _ch_block(_ch_body(state), "ch-streak")
+    assert '<span class="ch-total">4 дн.</span>' in block and 'Сегодняшний день засчитан.' in block
+    assert 'bar-green' in block and 'value="100.00"' in block
+
+
+def test_v2_character_stats_block():
+    rows = _ch_rows(_ch_block(_ch_body(_state_for_character()), "ch-stats"))
+    assert [(r[0], r[2]) for r in rows] == [
+        ("Дней в игре", "43"), ("Всего пройдено шагов", "258 000"),          # 250 000 + сегодняшние 8 000
+        ("Всего потрачено шагов", "104 000"), ("Рекорд серии, дней", "14")]
+
+
+def test_v2_character_tab_badge_only_on_home():
+    """Счётчик нераспределённых очков — на вкладке «Персонаж», только на главном
+    экране (решение владельца)."""
+    state = _state_for_character()
+    _setup_state(state)
+    with TestClient(app) as client:
+        home = client.get("/status", headers=_V2_HEADERS).text
+        bank = client.get("/status", headers={"X-2Walks-UI": "v2:bank"}).text
+        character = client.get("/status", headers=_V2_CH).text
+    assert home.count('class="tab-badge"') == 1 and home.split('class="tab-badge"', 1)[1].startswith('>2<')
+    # Счётчик — внутри вкладки «Персонаж», а не соседней.
+    tab = home.split('class="tab" href="/v2/character"', 1)[1].split('</a>', 1)[0]
+    assert 'class="tab-badge"' in tab and 'нераспределённых очков навыков' in tab
+    # Не внутри значка: у неактивной вкладки он приглушён фильтром.
+    assert tab.index('class="tab-badge"') > tab.index('</span></span>')   # после закрытия .tab-ico
+    assert 'tab-badge' not in bank and 'tab-badge' not in character
+    from web.main import _V2_SCREENS
+    with TestClient(app) as client:
+        for screen in _V2_SCREENS:
+            if screen != "home":
+                text = client.get("/status", headers={"X-2Walks-UI": f"v2:{screen}"}).text
+                assert 'tab-badge' not in text, screen
+    state.char_level.up_skills = 0
+    with TestClient(app) as client:
+        assert 'tab-badge' not in client.get("/status", headers=_V2_HEADERS).text
+
+
+def test_v2_links_to_character_screen():
+    state = _state_for_character()
+    state.push_session_event('level_up', level=4, up_skills=2)
+    _setup_state(state)
+    with TestClient(app) as client:
+        home = client.get("/status", headers=_V2_HEADERS).text
+    assert '<a class="chip" href="/v2/character">' in home
+    assert '<a href="/v2/character" class="btn">🎯 Распределить очки</a>' in home
+    with TestClient(app) as client:
+        character = client.get("/status", headers=_V2_CH).text
+    assert 'Распределить очки' not in character           # на самом экране кнопка не нужна
+    assert '/#skills' not in home and '/#bonuses' not in home
+
+
+def test_v2_templates_have_no_links_to_replaced_old_sections():
+    """Экраны, которые уже есть в новом интерфейсе, не должны вести в старый."""
+    folder = Path(__file__).resolve().parent.parent / "web" / "templates" / "v2"
+    for path in folder.glob("*.html"):
+        text = path.read_text(encoding="utf-8")
+        for anchor in ("/#skills", "/#bonuses", "/#forge", "/#bank", "/#inventory", "/#equipment", "/#gym"):
+            assert anchor not in text, (path.name, anchor)
+
+
+def test_v2_character_title_badge_and_progress():
+    state = _state_for_character()
+    block = _ch_block(_ch_body(state), "ch-level")
+    assert 'ch-title' not in block
+    assert re.search(r'<progress class="bar bar-yellow" value="(\d+\.\d\d)"', block)
+    state.title = "Marathoner"
+    assert 'class="title-badge ch-title"' in _ch_block(_ch_body(state), "ch-level")
+
+
+def test_v2_character_record_not_below_current_streak():
+    """Рекорд обновляется на смене дня, серия на экране включает сегодняшний."""
+    state = _state_for_character()
+    state.steps.daily_bonus = 14
+    state.steps.daily_streak_record = 14
+    state.steps.today = 12_000
+    block = _ch_block(_ch_body(state), "ch-streak")
+    assert '<span class="ch-total">15 дн.</span>' in block and 'Рекорд: 15 дн.' in block
+
+
+def test_v2_character_zero_state_and_broken_equipment():
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    body = _ch_body(state)
+    steps = _ch_block(body, "ch-steps")
+    assert 'всего +0 (0.00%)' in steps and steps.count('ch-row-zero') == 5
+    assert 'Уровень 0</h2>' in body and 'До 1-го уровня' in body
+    assert 'Сейчас серия даёт +0% и +0.' in _ch_block(body, "ch-streak")
+    # Сломанный предмет бонуса не даёт — в таблице ноль, итог без него.
+    state = _state_for_character()
+    state.equipment.neck['quality'] = [0]
+    energy = _ch_block(_ch_body(state), "ch-energy")
+    assert ("Экипировка", "", "+0") in _ch_rows(energy) and '<span class="ch-total">64</span>' in energy
+
+
+def test_v2_character_steps_to_next_level_account_for_inspiration():
+    """С «Обучением» шаг даёт больше опыта — шагов до уровня нужно меньше."""
+    import math
+    from level import CharLevel
+    state = _state_for_character()
+    state.gym.inspiration = 20
+    xp_left = CharLevel.LEVEL_THRESHOLDS[state.char_level.level] - state.steps.total_used
+    block = _ch_block(_ch_body(state), "ch-level")
+    assert f'<b>{math.ceil(xp_left / 1.2):,}</b> шагов'.replace(",", " ") in block
+
+
+def test_v2_character_negative_points_are_treated_as_none():
+    state = _state_for_character()
+    state.char_level.up_skills = -1
+    body = _ch_body(state)
+    assert 'доступно: 0' in body and 'hx-post="/web/level/allocate"' not in body and 'ch-points-ready' not in body
+
+
+# ----- 4.69.2.9: экран «Достижения» нового интерфейса -----
+
+_V2_TR = {"X-2Walks-UI": "v2:triumphs"}
+
+
+def _state_for_triumphs():
+    """Marathoner: взято 3 ступени из 5, две из них не собраны; Wayfarer — одна,
+    собрана; один закреплён."""
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    state.steps.total_used = 1_204_000
+    state.steps.total_walked = 150_000
+    state.triumphs = {
+        'marathoner': {'tier': 3, 'count': 0, 'unlocked_at': 1.0},
+        'wayfarer': {'tier': 1, 'count': 0, 'unlocked_at': 1.0},
+        '__synth_done__': {'done': True},
+    }
+    state.unclaimed_unlocks = [
+        {'triumph_id': 'marathoner', 'tier': 2, 'unlocked_ts': 10.0, 'kind': 'triumph'},
+        {'triumph_id': 'marathoner', 'tier': 3, 'unlocked_ts': 20.0, 'kind': 'triumph'},
+    ]
+    state.pinned_triumphs = ['wayfarer']
+    return state
+
+
+def _tr_body(state, headers=None):
+    _setup_state(state)
+    with TestClient(app) as client:
+        return client.get("/status", headers=headers or _V2_TR).text
+
+
+def _tr_pane(body, name):
+    rest = body.split(f'data-tr-pane="{name}"', 1)[1]
+    return rest.split('data-tr-pane="', 1)[0] if 'data-tr-pane="' in rest else rest.split('class="tr-backfill"', 1)[0]
+
+
+def test_v2_triumphs_screen_renders_and_tab_is_active():
+    from triumphs_data import TRIUMPHS
+    _setup_state(_state_for_triumphs())
+    with TestClient(app) as client:
+        response = client.get("/v2/triumphs")
+        home = client.get("/v2").text
+    assert response.status_code == 200
+    body = response.text
+    assert '<h1 class="screen-title">Достижения</h1>' in body
+    assert '"X-2Walks-UI": "v2:triumphs"' in body.split("<body", 1)[1].split(">", 1)[0]
+    assert 'class="tab is-active" href="/v2/triumphs" aria-current="page"' in body
+    assert body.count('aria-current="page"') == 1
+    assert 'class="tab" href="/v2/triumphs"' in home
+    assert re.findall(r'data-tr-tab="(\w+)"', body) == ['all', 'unclaimed', 'seals']
+    assert re.findall(r'data-tr-pane="(\w+)"', body) == ['all', 'unclaimed', 'seals']
+    # На вкладке «Все» — каждое достижение каталога, по одному разу.
+    assert _tr_pane(body, "all").count('<li class="tr-row') == len(TRIUMPHS)
+    assert 'class="tiles"' not in body and 'id="stats"' not in body
+
+
+def test_v2_triumphs_summary_counts_claimed_tiers_and_score():
+    from triumphs import total_score
+    state = _state_for_triumphs()
+    body = _tr_body(state)
+    summary = body.split('id="tr-summary"', 1)[1].split('</section>', 1)[0]
+    # Собрано: Marathoner 1 (3 взято − 2 не собрано) + Wayfarer 1 = 2 ступени → 20 очков.
+    assert total_score(state) == 20 and 'Очки: 20</h2>' in summary
+    assert 'Собрано ступеней: <b>2</b> из <b>' in summary and 'Не собрано: <b>2</b>' in summary
+    assert 'hx-post="/web/triumphs/claim_all"' in summary
+    assert 'hx-confirm="Собрать все награды сразу — 2? Отменить нельзя."' in summary
+    assert '>Собрать все · 2<' in summary
+
+
+def test_v2_triumphs_row_shows_tier_dots_and_progress():
+    body = _tr_body(_state_for_triumphs())
+    row = _tr_pane(body, "all").split('<span class="tr-name">Marathoner</span>', 1)[1].split('</li>', 1)[0]
+    # 5 ступеней: одна собрана, две взяты и ждут сбора, две впереди.
+    assert re.findall(r'tr-dot tr-dot-(\w+)', row) == ['done', 'pending', 'pending', 'todo', 'todo']
+    assert 'aria-label="Ступень 3 из 5"' in row
+    assert '1 204 000 / 5 000 000' in row
+    assert re.search(r'<progress class="bar bar-blue" value="5\.10"', row)      # (1 204 000 − 1M) / 4M
+
+
+def test_v2_triumphs_claim_takes_one_tier_at_a_time():
+    """Решение владельца: собирать по одной ступени."""
+    state = _state_for_triumphs()
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_TR).text
+        row = _tr_pane(body, "all").split('<span class="tr-name">Marathoner</span>', 1)[1].split('</li>', 1)[0]
+        assert 'hx-post="/web/triumphs/claim"' in row and 'name="kind" value="triumph"' in row
+        assert '>Собрать ступень 2 · ещё 1<' in row and 'hx-confirm' not in row
+        body = client.post("/web/triumphs/claim", data={"triumph_id": "marathoner", "kind": "triumph"},
+                           headers=_V2_TR).text
+        assert len(state.unclaimed_unlocks) == 1 and state.unclaimed_unlocks[0]['tier'] == 3
+        row = _tr_pane(body, "all").split('<span class="tr-name">Marathoner</span>', 1)[1].split('</li>', 1)[0]
+        assert '>Собрать ступень 3<' in row and 'data-tr-tabs' in body and 'class="tiles"' not in body
+        body = client.post("/web/triumphs/claim", data={"triumph_id": "marathoner", "kind": "triumph"},
+                           headers=_V2_TR).text
+    assert state.unclaimed_unlocks == []
+    assert 'hx-post="/web/triumphs/claim"' not in body and 'hx-post="/web/triumphs/claim_all"' not in body
+    assert 'Всё собрано.' in _tr_pane(body, "unclaimed")
+
+
+def test_v2_triumphs_unclaimed_pane_lists_only_rows_with_rewards():
+    body = _tr_body(_state_for_triumphs())
+    pane = _tr_pane(body, "unclaimed")
+    assert pane.count('<li class="tr-row') == 1 and 'Marathoner' in pane and 'Wayfarer' not in pane
+    assert '>Несобранные 2<' in body
+    category = _tr_pane(body, "all").split('<span class="vac-title">Шаги</span>', 1)[1].split('</summary>', 1)[0]
+    assert 'собрать 2' in category and 'ступеней: 2 из 10' in category
+
+
+def test_v2_triumphs_claim_all_requires_confirm_and_collects_everything():
+    state = _state_for_triumphs()
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/triumphs/claim_all", headers=_V2_TR).text
+    assert state.unclaimed_unlocks == [] and 'Очки: 40</h2>' in body
+    assert 'data-tr-tabs' in body and '>Несобранные<' in body
+
+
+def test_v2_triumphs_pin_unpin_and_cap():
+    state = _state_for_triumphs()
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_TR).text
+        pinned = body.split('id="tr-pinned"', 1)[1].split('</section>', 1)[0]
+        assert 'Wayfarer' in pinned and '1 из 3' in pinned and 'hx-post' not in pinned
+        way = _tr_pane(body, "all").split('<span class="tr-name">Wayfarer</span>', 1)[1].split('</li>', 1)[0]
+        assert 'tr-pin is-on' in way and 'Закреплено' in way
+        client.post("/web/triumphs/pin", data={"triumph_id": "marathoner"}, headers=_V2_TR)
+        assert state.pinned_triumphs == ['wayfarer', 'marathoner']
+        state.pinned_triumphs = ['wayfarer', 'marathoner', 'stamina']
+        body = client.get("/status", headers=_V2_TR).text
+        other = _tr_pane(body, "all").split('<span class="tr-name">Adventurer</span>', 1)[1].split('</li>', 1)[0]
+        assert 'disabled' in other and 'сначала открепи одно' in other        # лимит три
+        body = client.post("/web/triumphs/pin", data={"triumph_id": "wayfarer"}, headers=_V2_TR).text
+    assert 'wayfarer' not in state.pinned_triumphs and 'data-tr-tabs' in body
+
+
+def test_v2_triumphs_without_pins_has_no_pinned_block():
+    state = _state_for_triumphs()
+    state.pinned_triumphs = []
+    assert 'id="tr-pinned"' not in _tr_body(state)
+
+
+def test_v2_triumphs_seals_pane_and_title_toggle():
+    from triumphs_data import SEALS, TRIUMPHS
+    state = _state_for_triumphs()
+    # Категория «Шаги» пройдена до конца → печать Marathoner доступна.
+    for tid in ('marathoner', 'wayfarer'):
+        state.triumphs[tid] = {'tier': len(TRIUMPHS[tid]['tiers']), 'count': 0, 'unlocked_at': 1.0}
+    state.unclaimed_unlocks = [{'triumph_id': 'steps', 'tier': 1, 'unlocked_ts': 5.0, 'kind': 'seal'}]
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_TR).text
+        pane = _tr_pane(body, "seals")
+        assert pane.count('<li class="tr-seal') == len(SEALS)
+        assert pane.count('tr-seal-locked') == len(SEALS) - 1
+        assert f'>Печати 1/{len(SEALS)}<' in body
+        steps = pane.split('Marathoner', 1)[1].split('</li>', 1)[0]
+        assert 'получена' in steps and 'name="cat_key" value="steps"' in steps and '>Надеть<' in steps
+        assert 'name="kind" value="seal"' in steps and '>Собрать<' in steps
+        locked = pane.split('Globetrotter', 1)[1].split('</li>', 1)[0]
+        assert 'пройдено до конца: 0 из' in locked and 'hx-post' not in locked
+        body = client.post("/web/triumphs/seal_toggle", data={"cat_key": "steps"}, headers=_V2_TR).text
+        assert state.title == 'Marathoner'
+        assert '<span class="tr-worn">надет</span>' in body and '>Снять<' in body
+        assert 'class="title-badge ch-title"' in body.split('id="tr-summary"', 1)[1].split('</section>', 1)[0]
+        client.post("/web/triumphs/seal_toggle", data={"cat_key": "steps"}, headers=_V2_TR)
+    assert state.title is None
+
+
+def test_v2_triumphs_backfill_button_has_confirm():
+    body = _tr_body(_state_for_triumphs())
+    form = body.split('hx-post="/web/triumphs/backfill_sheets"', 1)[1].split('</form>', 1)[0]
+    assert 'hx-confirm="Пересчитать счётчики достижений по истории событий из облака?' in form
+
+
+def test_v2_triumphs_error_is_visible_on_screen():
+    _setup_state(_state_for_triumphs())
+    with TestClient(app) as client:
+        body = client.post("/web/triumphs/pin", data={"triumph_id": "no_such_triumph"}, headers=_V2_TR).text
+    assert 'class="note note-error"' in body and 'data-tr-tabs' in body
+
+
+def test_v2_home_unclaimed_banner_links_to_screen_instead_of_collecting():
+    """Решение владельца: сначала посмотреть, потом собрать."""
+    _setup_state(_state_for_triumphs())
+    with TestClient(app) as client:
+        home = client.get("/status", headers=_V2_HEADERS).text
+    banner = home.split('id="triumphs-unclaimed"', 1)[1].split('</section>', 1)[0]
+    assert '<a href="/v2/triumphs#unclaimed" class="btn">Посмотреть и собрать</a>' in banner
+    assert 'claim_all' not in banner and '2 закрытых не собрано' in banner
+
+
+def test_v2_no_links_to_old_interface_sections_remain():
+    """Все экраны есть в новом интерфейсе — в старый не ведёт ни одна ссылка
+    (кроме явной «старый интерфейс» в подвале)."""
+    folder = Path(__file__).resolve().parent.parent / "web" / "templates" / "v2"
+    for path in folder.glob("*.html"):
+        assert 'href="/#' not in path.read_text(encoding="utf-8"), path.name
+
+
+# ----- ревью 04.12.2026: «Достижения», недостающие случаи -----
+
+def test_v2_triumphs_unclaimed_pane_shows_waiting_seal_and_seal_claim_works():
+    """Ждёт сбора только печать — «Несобранные» не пустые: печать там же, со
+    своей кнопкой; сбор печати (kind=seal) работает с экрана."""
+    from triumphs_data import TRIUMPHS
+    state = _state_for_triumphs()
+    for tid in ('marathoner', 'wayfarer'):
+        state.triumphs[tid] = {'tier': len(TRIUMPHS[tid]['tiers']), 'count': 0, 'unlocked_at': 1.0}
+    state.unclaimed_unlocks = [{'triumph_id': 'steps', 'tier': 1, 'unlocked_ts': 5.0, 'kind': 'seal'}]
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_TR).text
+        pane = _tr_pane(body, "unclaimed")
+        assert 'Всё собрано' not in pane and 'Marathoner' in pane and 'name="kind" value="seal"' in pane
+        assert '<li class="tr-row' not in pane                                   # строк достижений нет
+        body = client.post("/web/triumphs/claim", data={"triumph_id": "steps", "kind": "seal"},
+                           headers=_V2_TR).text
+    assert state.unclaimed_unlocks == [] and 'data-tr-tabs' in body
+    assert 'Всё собрано.' in _tr_pane(body, "unclaimed") and 'name="kind" value="seal"' not in body
+    # Строка на вкладке «Все»: пройдено до конца — «все ступени», зелёная полоса.
+    row = _tr_pane(body, "all").split('<span class="tr-name">Marathoner</span>', 1)[1].split('</li>', 1)[0]
+    assert 'все ступени' in row and 'bar-green' in row
+
+
+def test_v2_triumphs_pinned_dots_count_all_unclaimed_tiers():
+    state = _state_for_triumphs()
+    state.pinned_triumphs = ['marathoner']
+    body = _tr_body(state)
+    pinned = body.split('id="tr-pinned"', 1)[1].split('</section>', 1)[0]
+    assert re.findall(r'tr-dot tr-dot-(\w+)', pinned) == ['done', 'pending', 'pending', 'todo', 'todo']
+    assert 'собрать 2' in pinned
+
+
+def test_v2_triumph_number_rounds_floats_down():
+    from web.main import _v2_triumph_number
+    assert _v2_triumph_number(23.96) == "23.9" and _v2_triumph_number(99.97) == "99.9"
+    assert _v2_triumph_number(1204000) == "1 204 000" and _v2_triumph_number(24.0) == "24"
+
+
+def test_v2_triumphs_new_game_empty_state():
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    body = _tr_body(state)
+    summary = body.split('id="tr-summary"', 1)[1].split('</section>', 1)[0]
+    assert 'Очки: 0</h2>' in summary and 'Собрано ступеней: <b>0</b>' in summary
+    assert 'claim_all' not in body and 'id="tr-pinned"' not in body and '>Печати 0/7<' in body
+    assert 'Всё собрано.' in _tr_pane(body, "unclaimed")
+
+
+def test_v2_home_unclaimed_banner_dismiss_keeps_home_screen():
+    state = _state_for_triumphs()
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/triumphs/dismiss_unclaimed", headers=_V2_HEADERS).text
+    assert 'id="triumphs-unclaimed"' not in body and 'class="tiles"' in body
+    assert len(state.unclaimed_unlocks) == 2                     # скрыли плашку, но ничего не собрали
+
+
+def test_v2_triumphs_claim_buttons_have_shadow():
+    state = _state_for_triumphs()
+    body = _tr_body(state)
+    assert '>Собрать все · 2<' in body and 'class="btn btn-wide tr-claim"' in body
+    assert 'class="btn btn-small tr-claim">Собрать ступень' in body
+    css = (Path(__file__).resolve().parent.parent / "web" / "static" / "v2" / "app.css").read_text(encoding="utf-8")
+    rule = css.split('\n.tr-claim {', 1)[1].split('}', 1)[0]
+    assert 'box-shadow: 0 3px 0 #1262b8, 0 6px 14px' in rule
+
+
+def test_pages_disable_phone_number_detection():
+    """Safari на iPhone подчёркивал длинные числа как телефоны («2 861 233 /
+    5 000 000») — отключено на всех страницах обоих интерфейсов."""
+    _setup_state(_state_for_triumphs())
+    with TestClient(app) as client:
+        for url in ("/v2", "/v2/triumphs", "/v2/character", "/"):
+            head = client.get(url).text.split("</head>", 1)[0]
+            assert '<meta name="format-detection" content="telephone=no, date=no, address=no, email=no">' in head, url
+
+
+def test_v2_triumphs_collect_badge_has_shadow():
+    css = (Path(__file__).resolve().parent.parent / "web" / "static" / "v2" / "app.css").read_text(encoding="utf-8")
+    rule = css.split('\n.tr-cat-count {', 1)[1].split('}', 1)[0]
+    assert 'box-shadow: 0 2px 0 #1f8f1f' in rule
+
+
+def test_v2_triumphs_pin_button_uses_shadow_instead_of_border():
+    css = (Path(__file__).resolve().parent.parent / "web" / "static" / "v2" / "app.css").read_text(encoding="utf-8")
+    rule = css.split('\n.tr-pin {', 1)[1].split('}', 1)[0]
+    assert 'border: 0' in rule and 'box-shadow: 0 2px 0 #d3c8ab' in rule
+    assert '.tr-pin.is-on { box-shadow: 0 3px 0 #1262b8' in css

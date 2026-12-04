@@ -1,0 +1,143 @@
+{# Экран «Персонаж» нового интерфейса (/v2/character). Рендерится в
+   #status-bar: при загрузке страницы и как ответ на действие, пришедшее с этого
+   экрана (заголовок X-2Walks-UI: v2:character). Данные — `v2.character`
+   (_build_v2_character_view) поверх того же контекста, что у блока «Уровень»,
+   секций «Прокачка навыков» и «Бонусы» старого интерфейса.
+
+   Действие одно — POST /web/level/allocate (skill): +1 к характеристике за
+   очко навыка, необратимо, с подтверждением.
+
+   Порядок блоков — как в старом интерфейсе: уровень → очки навыков → шаги →
+   энергия → остальные характеристики → серия дней → статистика. #}
+{% import "v2/_macros.html" as ui with context %}
+
+{# Таблица «источник → вклад»: note — справа серым (например, «+12%»). #}
+{% macro breakdown(rows, sign=True) -%}
+<ul class="ch-rows">
+    {% for r in rows %}
+    <li class="ch-row{% if not r.value %} ch-row-zero{% endif %}">
+        <span class="ch-row-label">{{ r.label }}</span>
+        {% if r.note %}<span class="ch-row-note">{{ r.note }}</span>{% endif %}
+        <b class="ch-row-value">{% if sign and not loop.first %}+{% endif %}{{ ui.num(r.value) }}</b>
+    </li>
+    {% endfor %}
+</ul>
+{%- endmacro %}
+
+{{ ui.screen_header(v2.title) }}
+
+{% include "v2/_notices.html" %}
+
+{% set ch = v2.character %}
+{% set lv = ch.level %}
+
+{# ---------- Уровень ---------- #}
+<section class="card panel ch-card" id="ch-level">
+    <div class="bank-head">
+        <h2 class="panel-title"><span aria-hidden="true">⭐</span> Уровень {{ lv.level }}</h2>
+        {% if lv.title %}<span class="title-badge ch-title"><span aria-hidden="true">👑</span> <span class="ch-title-text">{{ lv.title }}</span></span>{% endif %}
+    </div>
+    <div class="bar-with-pct">
+        <progress class="bar bar-yellow" value="{{ '%.2f' % lv.progress }}" max="100" aria-label="Прогресс уровня"></progress>
+        <span class="pct">{{ '%.2f' % lv.progress }}%</span>
+    </div>
+    {% if lv.at_cap %}
+    <p class="ch-line">Достигнут максимальный уровень.</p>
+    {% else %}
+    <p class="ch-line">До {{ lv.level + 1 }}-го уровня: <b>{{ ui.num(lv.to_next) }}</b> шагов</p>
+    {% endif %}
+    {# По мысли на строку, чтобы числа не разрывались переносом. #}
+    <p class="hint">Уровень растёт от потраченных шагов.</p>
+    <p class="hint">Потрачено: <b>{{ ui.num(lv.total_used) }}</b></p>
+    <p class="hint">{% if lv.xp_bonus %}Навык «Обучение» добавил ещё <b>{{ ui.num(lv.xp_bonus) }}</b>. {% endif %}За каждый уровень — одно очко навыка.</p>
+</section>
+
+{# ---------- Очки навыков ---------- #}
+<section class="card panel ch-card{% if ch.points %} ch-points-ready{% endif %}" id="ch-skills">
+    <div class="bank-head">
+        <h2 class="panel-title"><span aria-hidden="true">🎯</span> Очки навыков</h2>
+        <span class="bank-rate{% if not ch.points %} bank-rate-off{% endif %}">доступно: {{ ch.points }}</span>
+    </div>
+    {% if ch.points %}
+    <p class="hint">Каждое очко — +1 к характеристике. Отменить нельзя.</p>
+    {% endif %}
+    <ul class="ch-skills">
+        {% for sk in ch.skills %}
+        <li class="ch-skill">
+            <span class="ch-skill-ico" aria-hidden="true">{{ sk.icon }}</span>
+            <span class="ch-skill-body">
+                <span class="ch-skill-title">{{ sk.title }}</span>
+                <span class="ch-skill-effect">{{ sk.effect }}</span>
+            </span>
+            <b class="ch-skill-level">{{ sk.current }}</b>
+            {% if ch.points %}
+            <form hx-post="/web/level/allocate" hx-target="#status-bar" hx-swap="innerHTML"
+                  hx-confirm="Прокачать {{ sk.title }} ({{ sk.current }} → {{ sk.current + 1 }})? Отменить нельзя.">
+                <input type="hidden" name="skill" value="{{ sk.key }}">
+                <button type="submit" class="btn btn-small ch-plus" aria-label="Прокачать {{ sk.title }}">+1</button>
+            </form>
+            {% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+</section>
+
+{# ---------- Шаги ---------- #}
+<section class="card panel ch-card" id="ch-steps">
+    <div class="bank-head">
+        <h2 class="panel-title"><span aria-hidden="true">🏃</span> Шаги на сегодня</h2>
+        <span class="ch-total">{{ ui.num(ch.steps.total) }}</span>
+    </div>
+    {{ breakdown(ch.steps.rows) }}
+    <p class="hint">Бонусы считаются от пройденного сегодня: всего +{{ ui.num(ch.steps.bonus) }} ({{ '%.2f' % ch.steps.bonus_pct }}%). Потрачено {{ ui.num(ch.steps.used) }}, осталось {{ ui.num(ch.steps.left) }}.</p>
+</section>
+
+{# ---------- Энергия ---------- #}
+<section class="card panel ch-card" id="ch-energy">
+    <div class="bank-head">
+        <h2 class="panel-title"><span aria-hidden="true">🔋</span> Запас энергии</h2>
+        <span class="ch-total">{{ ch.energy.total }}</span>
+    </div>
+    {{ breakdown(ch.energy.rows) }}
+</section>
+
+{# ---------- Остальные характеристики ---------- #}
+{% for o in ch.others %}
+<section class="card panel ch-card">
+    <div class="bank-head">
+        <h2 class="panel-title"><span aria-hidden="true">{{ o.emoji }}</span> {{ o.title }}</h2>
+        <span class="ch-total">{{ o.total }}</span>
+    </div>
+    {{ breakdown(o.rows, sign=False) }}
+    <p class="hint">{{ o.effect|capitalize }}.</p>
+</section>
+{% endfor %}
+
+{# ---------- Серия дней ---------- #}
+{% set st = ch.streak %}
+<section class="card panel ch-card" id="ch-streak">
+    <div class="bank-head">
+        <h2 class="panel-title"><span aria-hidden="true">🔥</span> Серия дней</h2>
+        <span class="ch-total">{{ st.days }} дн.</span>
+    </div>
+    <div class="bar-with-pct">
+        <progress class="bar {% if st.active %}bar-green{% else %}bar-blue{% endif %}" value="{{ '%.2f' % st.pct }}" max="100" aria-label="Шаги за сегодня до порога серии"></progress>
+        <span class="pct">{{ ui.num(st.today) }} / {{ ui.num(st.threshold) }}</span>
+    </div>
+    {% if st.active %}
+    <p class="ch-line">Сегодняшний день засчитан.</p>
+    {% else %}
+    <p class="ch-line">До зачёта сегодняшнего дня: <b>{{ ui.num(st.remaining) }}</b> шагов</p>
+    {% endif %}
+    <p class="hint">Каждый день подряд с {{ ui.num(st.threshold) }}+ шагов добавляет +1% к шагам и +1 к запасу энергии. Сейчас серия даёт +{{ st.days }}% и +{{ st.days }}. Пропуск дня обнуляет серию. Рекорд: {{ st.record }} дн.</p>
+</section>
+
+{# ---------- Статистика ---------- #}
+<section class="card panel ch-card" id="ch-stats">
+    <div class="bank-head">
+        <h2 class="panel-title"><span aria-hidden="true">📊</span> Статистика</h2>
+    </div>
+    {{ breakdown(ch.stats, sign=False) }}
+</section>
+
+{% include "v2/_tabbar.html" %}

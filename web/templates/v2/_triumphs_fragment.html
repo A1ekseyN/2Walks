@@ -1,0 +1,207 @@
+{# Экран «Достижения» нового интерфейса (/v2/triumphs). Рендерится в
+   #status-bar: при загрузке страницы и как ответ на действие, пришедшее с этого
+   экрана (заголовок X-2Walks-UI: v2:triumphs). Данные — `v2.triumphs`
+   (_build_v2_triumphs_view) поверх того же `triumphs_view`, что у секции
+   «Triumphs» старого интерфейса.
+
+   Действия — те же endpoint'ы:
+     POST /web/triumphs/claim (triumph_id, kind) — собрать ОДНУ ступень (самую раннюю)
+     POST /web/triumphs/claim_all — собрать всё (с подтверждением)
+     POST /web/triumphs/pin (triumph_id) — закрепить / открепить (до трёх)
+     POST /web/triumphs/seal_toggle (cat_key) — надеть / снять титул печати
+     POST /web/triumphs/backfill_sheets — пересчитать счётчики по истории
+
+   Три вкладки — «Все», «Несобранные», «Печати» — переключает app.js (общая
+   фабрика makeTabs: data-tr-tabs / data-tr-tab / data-tr-pane), без запроса.
+   «Несобранные» — тот же список одним плоским блоком, только с тем, что есть
+   что собрать: отдельной разметкой, а не раскрытием категорий (у них общий
+   name, раскрыта одна). Без JS видны все три блока подряд. #}
+{% import "v2/_macros.html" as ui with context %}
+
+{# Достижение: название, ступень, точки ступеней, полоса до следующей.
+   show_pin — рисовать ли кнопку закрепления (в блоке закреплённых — «открепить»). #}
+{# Печать строкой: значок, название, прогресс, «Собрать» / «Надеть». #}
+{% macro seal_row(seal) -%}
+        <li class="tr-seal{% if not seal.is_unlocked %} tr-seal-locked{% endif %}">
+            <span class="ch-skill-ico" aria-hidden="true">{{ seal.icon }}</span>
+            <span class="ch-skill-body">
+                <span class="ch-skill-title">{{ seal.name }}{% if seal.is_worn %} <span class="tr-worn">надет</span>{% endif %}</span>
+                <span class="ch-skill-effect">{% if seal.is_unlocked %}получена{% else %}пройдено до конца: {{ seal.capstones_count }} из {{ seal.total_triumphs }}{% endif %}</span>
+            </span>
+            {% if seal.unclaimed %}
+            <form hx-post="/web/triumphs/claim" hx-target="#status-bar" hx-swap="innerHTML">
+                <input type="hidden" name="triumph_id" value="{{ seal.cat_key }}">
+                <input type="hidden" name="kind" value="seal">
+                <button type="submit" class="btn btn-small tr-claim">Собрать</button>
+            </form>
+            {% endif %}
+            {% if seal.is_unlocked %}
+            <form hx-post="/web/triumphs/seal_toggle" hx-target="#status-bar" hx-swap="innerHTML">
+                <input type="hidden" name="cat_key" value="{{ seal.cat_key }}">
+                <button type="submit" class="btn btn-small{% if seal.is_worn %} btn-ghost{% endif %}">{% if seal.is_worn %}Снять{% else %}Надеть{% endif %}</button>
+            </form>
+            {% endif %}
+        </li>
+{%- endmacro %}
+
+{% macro triumph_row(t, cap_reached) -%}
+<li class="tr-row{% if t.unclaimed %} tr-has-unclaimed{% endif %}">
+    <div class="tr-top">
+        <span class="tr-name">{{ t.name }}</span>
+        <span class="tr-dots" aria-label="Ступень {{ t.tier }} из {{ t.total }}">
+            {%- for d in t.dots %}<span class="tr-dot tr-dot-{{ d }}"></span>{% endfor -%}
+        </span>
+    </div>
+    <div class="bar-with-pct">
+        <progress class="bar {% if t.capstone %}bar-green{% else %}bar-blue{% endif %}" value="{{ '%.2f' % t.pct }}" max="100"></progress>
+        <span class="pct">{% if t.capstone %}все ступени{% else %}{{ t.value }} / {{ t.next }}{% endif %}</span>
+    </div>
+    <div class="tr-actions">
+        <form hx-post="/web/triumphs/pin" hx-target="#status-bar" hx-swap="innerHTML">
+            <input type="hidden" name="triumph_id" value="{{ t.id }}">
+            {% if t.pinned %}
+            <button type="submit" class="chip-btn tr-pin is-on" aria-label="Открепить {{ t.name }}">📌 Закреплено</button>
+            {% elif cap_reached %}
+            <button type="button" class="chip-btn tr-pin" disabled title="Закреплено максимум — сначала открепи одно">📌 Закрепить</button>
+            {% else %}
+            <button type="submit" class="chip-btn tr-pin" aria-label="Закрепить {{ t.name }}">📌 Закрепить</button>
+            {% endif %}
+        </form>
+        {% if t.unclaimed %}
+        <form hx-post="/web/triumphs/claim" hx-target="#status-bar" hx-swap="innerHTML">
+            <input type="hidden" name="triumph_id" value="{{ t.id }}">
+            <input type="hidden" name="kind" value="triumph">
+            <button type="submit" class="btn btn-small tr-claim">Собрать ступень {{ t.claim_tier }}{% if t.unclaimed > 1 %} · ещё {{ t.unclaimed - 1 }}{% endif %}</button>
+        </form>
+        {% endif %}
+    </div>
+</li>
+{%- endmacro %}
+
+{{ ui.screen_header(v2.title) }}
+
+{% include "v2/_notices.html" %}
+
+{% set tr = v2.triumphs %}
+
+{# ---------- Сводка ---------- #}
+<section class="card panel ch-card" id="tr-summary">
+    <div class="bank-head">
+        <h2 class="panel-title"><span aria-hidden="true">🏆</span> Очки: {{ ui.num(tr.score) }}</h2>
+        {% if tr.title %}<span class="title-badge ch-title"><span aria-hidden="true">👑</span> <span class="ch-title-text">{{ tr.title }}</span></span>{% endif %}
+    </div>
+    <div class="bar-with-pct">
+        <progress class="bar bar-yellow" value="{{ '%.2f' % tr.pct }}" max="100" aria-label="Собрано ступеней"></progress>
+        <span class="pct">{{ tr.claimed }} / {{ tr.total }}</span>
+    </div>
+    <p class="hint">Собрано ступеней: <b>{{ tr.claimed }}</b> из <b>{{ tr.total }}</b> · печатей: <b>{{ tr.seals_unlocked }}</b> из <b>{{ tr.seals_total }}</b></p>
+    {% if tr.unclaimed %}
+    <p class="hint">Взятая ступень идёт в счёт очков после того, как её соберёшь. Не собрано: <b>{{ tr.unclaimed }}</b></p>
+    <form hx-post="/web/triumphs/claim_all" hx-target="#status-bar" hx-swap="innerHTML"
+          hx-confirm="Собрать все награды сразу — {{ tr.unclaimed }}? Отменить нельзя.">
+        <button type="submit" class="btn btn-wide tr-claim">Собрать все · {{ tr.unclaimed }}</button>
+    </form>
+    {% endif %}
+</section>
+
+{# ---------- Закреплённые ---------- #}
+{% if tr.pinned %}
+<section class="card panel ch-card" id="tr-pinned">
+    <div class="bank-head">
+        <h2 class="panel-title"><span aria-hidden="true">📌</span> Закреплённые</h2>
+        <span class="bank-rate bank-rate-off">{{ tr.pinned|length }} из {{ tr.pin_cap }}</span>
+    </div>
+    <ul class="tr-list">
+        {% for t in tr.pinned %}
+        <li class="tr-row tr-row-compact">
+            <div class="tr-top">
+                <span class="tr-name">{{ t.name }}</span>
+                {% if t.unclaimed %}<span class="vac-max tr-cat-count">собрать {{ t.unclaimed }}</span>{% endif %}
+                <span class="tr-dots" aria-label="Ступень {{ t.tier }} из {{ t.total }}">
+                    {%- for d in t.dots %}<span class="tr-dot tr-dot-{{ d }}"></span>{% endfor -%}
+                </span>
+            </div>
+            <div class="bar-with-pct">
+                <progress class="bar {% if t.capstone %}bar-green{% else %}bar-blue{% endif %}" value="{{ '%.2f' % t.pct }}" max="100"></progress>
+                <span class="pct">{% if t.capstone %}все ступени{% else %}{{ t.value }} / {{ t.next }}{% endif %}</span>
+            </div>
+        </li>
+        {% endfor %}
+    </ul>
+</section>
+{% endif %}
+
+{# ---------- Вкладки ---------- #}
+<section class="card panel eq-head">
+    <div class="inv-sort eq-tabs" role="tablist" aria-label="Что показать" data-tr-tabs>
+        <button type="button" class="chip-btn is-on" role="tab" data-tr-tab="all" aria-selected="true">Все</button>
+        <button type="button" class="chip-btn" role="tab" data-tr-tab="unclaimed" aria-selected="false">Несобранные{% if tr.unclaimed %} {{ tr.unclaimed }}{% endif %}</button>
+        <button type="button" class="chip-btn" role="tab" data-tr-tab="seals" aria-selected="false">Печати {{ tr.seals_unlocked }}/{{ tr.seals_total }}</button>
+    </div>
+</section>
+
+{# ---------- Все: категории ---------- #}
+<div data-tr-pane="all">
+<section class="vacancies tr-cats">
+    {% for cat in tr.categories %}
+    <details class="card vacancy gym-group tr-cat" name="tr-cat" data-remember="tr-cat" data-remember-id="{{ cat.key }}">
+        <summary>
+            <span class="vac-art vac-art-gym"><span aria-hidden="true">{{ cat.emoji }}</span></span>
+            <span class="vac-body">
+                <span class="vac-title">{{ cat.title }}</span>
+                <span class="vac-rates"><span>ступеней: {{ cat.claimed }} из {{ cat.total }}</span></span>
+            </span>
+            {% if cat.unclaimed %}<span class="vac-max tr-cat-count">собрать {{ cat.unclaimed }}</span>{% endif %}
+        </summary>
+        <ul class="tr-list tr-cat-list">
+            {% for t in cat.rows %}
+            {{ triumph_row(t, tr.pin_cap_reached) }}
+            {% endfor %}
+        </ul>
+    </details>
+    {% endfor %}
+</section>
+</div>
+
+{# ---------- Несобранные: плоский список ---------- #}
+<div data-tr-pane="unclaimed">
+<section class="card panel ch-card" id="tr-unclaimed">
+    {% if tr.unclaimed_rows or tr.unclaimed_seals %}
+    <ul class="tr-list">
+        {# Новые печати — первыми: они появляются вместе с последней ступенью категории. #}
+        {% for seal in tr.unclaimed_seals %}
+        {{ seal_row(seal) }}
+        {% endfor %}
+        {% for cat in tr.categories %}{% for t in cat.rows if t.unclaimed %}
+        {{ triumph_row(t, tr.pin_cap_reached) }}
+        {% endfor %}{% endfor %}
+    </ul>
+    {% else %}
+    <p class="hint">Всё собрано. Новые ступени появятся здесь, когда будут взяты.</p>
+    {% endif %}
+</section>
+</div>
+
+{# ---------- Печати ---------- #}
+<div data-tr-pane="seals">
+<section class="card panel ch-card" id="tr-seals">
+    <div class="bank-head">
+        <h2 class="panel-title"><span aria-hidden="true">🏅</span> Печати и титулы</h2>
+        <span class="bank-rate bank-rate-off">{{ tr.seals_unlocked }} из {{ tr.seals_total }}</span>
+    </div>
+    <p class="hint">Печать даётся, когда все достижения категории пройдены до последней ступени. С печатью можно носить её титул — он виден в шапке. Титул один.</p>
+    <ul class="tr-list">
+        {% for seal in tr.seals %}
+        {{ seal_row(seal) }}
+        {% endfor %}
+    </ul>
+</section>
+</div>
+
+{# Служебное: пересчитать счётчики по журналу событий (нужно редко). #}
+<form hx-post="/web/triumphs/backfill_sheets" hx-target="#status-bar" hx-swap="innerHTML" class="tr-backfill"
+      hx-confirm="Пересчитать счётчики достижений по истории событий из облака? Займёт несколько секунд.">
+    <button type="submit" class="btn btn-ghost btn-small">Пересчитать по истории</button>
+</form>
+
+{% include "v2/_tabbar.html" %}

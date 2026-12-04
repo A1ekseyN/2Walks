@@ -69,7 +69,8 @@
             {% endif %}
         {% endif %}
         {% if ev.action and ev.action.type == 'allocate' %}
-        <div class="btn-row"><a href="/#skills" class="btn">🎯 Распределить очки</a></div>
+        {# На самом экране «Персонаж» блок очков уже перед глазами. #}
+        {% if v2.screen != 'character' %}<div class="btn-row"><a href="/v2/character" class="btn">🎯 Распределить очки</a></div>{% endif %}
         {% endif %}
     </div>
     {% endfor %}

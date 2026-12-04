@@ -25,10 +25,10 @@
         </form>
         <strong>🎁 {{ triumphs_view.unclaimed.count }} закрытых не собрано</strong>
         <small>{{ triumphs_view.unclaimed.sample_names | join(', ') }}{% if triumphs_view.unclaimed.more > 0 %} и ещё {{ triumphs_view.unclaimed.more }}{% endif %}</small>
+        {# Сначала посмотреть, что собираешь, — сбор на экране достижений
+           (решение владельца): ссылка открывает его на вкладке «Несобранные». #}
         <div class="btn-row">
-            <form hx-post="/web/triumphs/claim_all" hx-target="#status-bar" hx-swap="innerHTML">
-                <button type="submit" class="btn">✓ Собрать все ({{ triumphs_view.unclaimed.count }})</button>
-            </form>
+            <a href="/v2/triumphs#unclaimed" class="btn">Посмотреть и собрать</a>
         </div>
     </div>
 </section>
@@ -92,7 +92,7 @@
                 <div class="stat-ico">{{ ui.icon(v2.icons.level, '⭐') }}</div>
                 <div class="stat-body">
                     <div class="stat-line">
-                        <span class="stat-name">Уровень{% if char_level_up_skills > 0 %} <a class="chip" href="/#skills">+{{ char_level_up_skills }} очк.</a>{% endif %}</span>
+                        <span class="stat-name">Уровень{% if char_level_up_skills > 0 %} <a class="chip" href="/v2/character">+{{ char_level_up_skills }} очк.</a>{% endif %}</span>
                         <span class="stat-val">{{ char_level }}</span>
                     </div>
                     <div class="bar-with-pct">

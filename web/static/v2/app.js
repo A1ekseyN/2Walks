@@ -364,7 +364,7 @@
        экран перерисовывается, и игрок должен остаться на той же вкладке. Сервер
        может назвать вкладку сам ([data-<p>-force]): предпросмотр живёт на своей
        вкладке. Без JS видны все блоки подряд. Префиксы: eq — «Экипировка»,
-       fg — «Кузница». */
+       fg — «Кузница», tr — «Достижения». */
     function makeTabs(prefix, initial) {
         var current = initial;
         function render() {
@@ -391,6 +391,9 @@
         document.body.addEventListener("htmx:afterSwap", render);
     }
     makeTabs("eq", "slots");
+    /* «Достижения»: Все / Несобранные / Печати. Плашка на главном ведёт сразу
+       на «Несобранные» (`/v2/triumphs#unclaimed`). */
+    makeTabs("tr", window.location.hash === "#unclaimed" ? "unclaimed" : "all");
     /* Ссылка «В Кузницу» у пары для крафта ведёт сразу на вкладку «Крафт». */
     makeTabs("fg", window.location.hash === "#craft" ? "craft" : "repair");
 

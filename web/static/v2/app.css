@@ -25,6 +25,9 @@
 }
 
 * { box-sizing: border-box; }
+/* Страховка к meta format-detection: если Safari всё же сделал из числа
+   ссылку-телефон, она выглядит как обычный текст. */
+a[href^="tel:"], a[x-apple-data-detectors] { color: inherit !important; text-decoration: none !important; font: inherit !important; pointer-events: none; }
 
 html { -webkit-text-size-adjust: 100%; }
 
@@ -963,6 +966,83 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 .fg-cand-where { font-weight: 900; }
 .fg-cand-price { margin-left: auto; font-weight: 900; font-variant-numeric: tabular-nums; }
 
+/* ====================== Экран «Персонаж» ====================== */
+.ch-card { display: grid; gap: 10px; }
+.ch-card > * { margin: 0; min-width: 0; }
+/* Заголовок блока не переносится и не сжимается — сжимается то, что справа
+   (длинный титул уходит в многоточие). */
+.ch-card .bank-head .panel-title { margin: 0; flex: 0 1 auto; min-width: 0; }
+#ch-level .panel-title { flex: 0 0 auto; white-space: nowrap; }
+.ch-total { flex: 0 0 auto; font-size: 20px; font-weight: 900; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ch-title { flex: 0 1 auto; min-width: 0; }
+.ch-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-line { font-size: 15px; font-weight: 700; }
+/* Числа в пояснениях — жирные и тёмные, чтобы читались в сером тексте. */
+.ch-card .hint b { color: var(--ink); font-weight: 900; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Две строки пояснения под уровнем — вплотную, как один абзац. */
+#ch-level .hint + .hint { margin-top: -6px; }
+.ch-line b { font-weight: 900; font-variant-numeric: tabular-nums; }
+/* «Источник → вклад»: подпись, серое пояснение, число справа столбиком. */
+.ch-rows, .ch-skills { list-style: none; margin: 0; padding: 0; display: grid; }
+.ch-row { display: flex; align-items: baseline; gap: 8px; padding: 6px 0; border-top: 2px solid var(--card-line); font-size: 15px; font-weight: 700; }
+.ch-row:first-child { border-top: 0; }
+.ch-row-label { flex: 1 1 auto; min-width: 0; }
+.ch-row-note { flex: 0 0 auto; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ch-row-value { flex: 0 0 auto; min-width: 64px; text-align: right; font-weight: 900; font-variant-numeric: tabular-nums; }
+.ch-row-zero { color: var(--muted); }
+.ch-row-zero .ch-row-value { font-weight: 800; }
+/* Очки навыков. */
+.ch-points-ready { border-color: var(--gold); }
+.ch-skill { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 2px solid var(--card-line); }
+.ch-skill:first-child { border-top: 0; }
+.ch-skill-ico { flex: 0 0 auto; min-width: 30px; text-align: center; font-size: 22px; line-height: 1; white-space: nowrap; }
+.ch-skill-body { flex: 1 1 auto; min-width: 0; display: grid; gap: 1px; }
+.ch-skill-title { font-weight: 900; }
+.ch-skill-effect { font-size: 13px; font-weight: 700; color: var(--muted); }
+.ch-skill-level { flex: 0 0 auto; min-width: 28px; text-align: right; font-size: 18px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.ch-skill form { flex: 0 0 auto; margin: 0; }
+.ch-plus { min-width: 48px; padding: 0 10px; }
+
+/* ====================== Экран «Достижения» ====================== */
+[data-tr-pane][hidden] { display: none; }
+[data-tr-pane] > .panel:first-child, [data-tr-pane] > .tr-cats { margin-top: 12px; }
+.tr-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.tr-cat-list { padding: 4px 14px 10px; border-top: 2px solid var(--card-line); background: #fffaf0; }
+.tr-row { display: grid; gap: 6px; padding: 10px 0; border-top: 2px solid var(--card-line); min-width: 0; }
+.tr-row:first-child { border-top: 0; }
+.tr-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.tr-name { min-width: 0; font-weight: 900; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-row .pct { margin-top: 0; }
+/* Ступени точками: собрана — золотая, взята, но не собрана — зелёная с ободком, впереди — серая. */
+.tr-dots { flex: 0 0 auto; display: flex; gap: 4px; }
+.tr-dot { width: 11px; height: 11px; border-radius: 50%; background: var(--track); }
+.tr-dot-done { background: var(--gold); box-shadow: 0 1px 0 #c98a00; }
+.tr-dot-pending { background: var(--green); box-shadow: 0 0 0 2px rgba(47, 191, 47, 0.3); }
+/* На узком телефоне «Закрепить» и «Собрать ступень N · ещё M» не помещаются
+   в одну строку — кнопка сбора уходит вниз во всю ширину. */
+.tr-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.tr-actions form:last-child:not(:first-child) { flex: 1 0 auto; display: flex; justify-content: flex-end; }
+.tr-actions form { margin: 0; }
+/* «Закрепить»: без обводки, с тенью-«подставкой» — как вкладки и чипы;
+   закреплённое — синее со своей подставкой. */
+.tr-pin { flex: 0 0 auto; min-height: 34px; padding: 0 12px; font-size: 13px; white-space: nowrap; border: 0; box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12); }
+.tr-pin.is-on { box-shadow: 0 3px 0 #1262b8, 0 4px 10px rgba(18, 98, 184, 0.25); }
+.tr-pin:disabled { opacity: 0.5; cursor: default; }
+/* Кнопки сбора — с мягкой тенью под синей «подставкой»: на светлой карточке
+   так их видно сразу. */
+.tr-claim { padding: 0 12px; white-space: nowrap; box-shadow: 0 3px 0 #1262b8, 0 6px 14px rgba(18, 98, 184, 0.35); }
+.tr-claim:active { box-shadow: 0 1px 0 #1262b8, 0 2px 6px rgba(18, 98, 184, 0.3); }
+.btn-wide.tr-claim { padding: 0 18px; }
+/* Зелёная метка «собрать N»: «подставка» в тон и мягкая тень, как у кнопок. */
+.tr-cat-count { background: var(--green); color: #fff; box-shadow: 0 2px 0 #1f8f1f, 0 4px 10px rgba(31, 143, 31, 0.3); }
+.tr-top .tr-cat-count { flex: 0 0 auto; padding: 2px 8px; font-size: 12px; margin-left: auto; }
+.tr-seal { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 2px solid var(--card-line); }
+.tr-seal:first-child { border-top: 0; }
+.tr-seal form { flex: 0 0 auto; margin: 0; }
+.tr-seal-locked .ch-skill-ico, .tr-seal-locked .ch-skill-title { opacity: 0.5; }
+.tr-worn { padding: 1px 7px; border-radius: 999px; background: var(--gold); color: var(--navy); font-size: 11px; font-weight: 900; }
+.tr-backfill { margin: 14px 0 0; text-align: center; }
+
 /* ====================== Экран «Приключение» ====================== */
 .vac-art-walk { background: linear-gradient(160deg, #6ec6f3, #a7e19a); }
 .walk-locked {
@@ -1101,6 +1181,16 @@ body::after {
 .tab-ico { height: 30px; display: grid; place-items: center; font-size: 26px; line-height: 1; }
 .tab-ico img { height: 30px; width: auto; }
 .tab:not(.is-active) .tab-ico { filter: grayscale(0.6) brightness(1.35); opacity: 0.85; }
+/* Счётчик на вкладке: красный кружок у правого верхнего угла значка. Лежит в
+   .tab (не в .tab-ico — тот у неактивной вкладки приглушён фильтром). */
+.tab { position: relative; }
+.tab-badge {
+    position: absolute; top: 2px; left: calc(50% + 6px);
+    min-width: 18px; height: 18px; padding: 0 5px;
+    border-radius: 999px; background: var(--danger); color: #fff;
+    font-size: 11px; font-weight: 900; line-height: 18px; text-align: center;
+    box-shadow: 0 0 0 2px var(--navy);
+}
 .tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 2px; }
 .tab.is-active { color: var(--gold); }
 .tab.is-active::after {
