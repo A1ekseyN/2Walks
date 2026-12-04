@@ -511,14 +511,14 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
     place-items: center;
     min-height: 42px;
     border-radius: 12px;
-    border: 2px solid var(--card-line);
     background: #fff;
     font-weight: 900;
     font-size: 16px;
     font-variant-numeric: tabular-nums;
+    box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12);   /* как .chip-btn */
 }
 .chip-max { flex: 1 0 100%; }
-.chip-opt input:checked + span { background: var(--blue); border-color: #1262b8; color: #fff; }
+.chip-opt input:checked + span { background: var(--blue); color: #fff; box-shadow: 0 3px 0 #1262b8, 0 4px 10px rgba(18, 98, 184, 0.25); }
 .chip-opt input:focus-visible + span { outline: 3px solid var(--gold); outline-offset: 2px; }
 .hours-sum {
     /* Итог — всегда одной строкой: шрифт подстраивается под ширину экрана. */
@@ -712,19 +712,24 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 .amount-row input::placeholder { font-size: 15px; font-weight: 700; color: #a39c8a; }
 .amount-row input:focus { outline: 3px solid rgba(30, 134, 240, 0.45); border-color: var(--blue); }
 .amount-unit { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); font-weight: 900; color: var(--muted); pointer-events: none; }
+/* Кнопка-«фишка» (фильтры, сортировки, быстрые суммы, вкладки): без обводки,
+   с тенью-«подставкой» — единый стиль интерфейса (по просьбе владельца,
+   0.2.9). Выбранная — синяя с синей тенью. Контейнеру ряда фишек нужен
+   небольшой нижний отступ, иначе тень обрежется (overflow). */
 .chip-btn {
     flex: 1 1 0;
     min-height: 40px;
-    border: 2px solid var(--card-line);
+    border: 0;
     border-radius: 12px;
     background: #fff;
     color: var(--ink);
     font: inherit;
     font-weight: 900;
     cursor: pointer;
+    box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12);
 }
-.chip-btn:active { background: #eef4ff; }
-.chip-btn.is-on { background: var(--blue); border-color: #1262b8; color: #fff; }
+.chip-btn:active { background: #eef4ff; box-shadow: 0 1px 0 #d3c8ab; transform: translateY(1px); }
+.chip-btn.is-on { background: var(--blue); color: #fff; box-shadow: 0 3px 0 #1262b8, 0 4px 10px rgba(18, 98, 184, 0.25); }
 .amount-all { display: none; }
 .amount-form.is-all .amount-all { display: inline-flex; }
 .amount-form.is-all .amount-main { display: none; }
@@ -747,7 +752,7 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 .inv-full { padding: 3px 10px; border-radius: 999px; background: var(--gold); color: var(--navy); font-size: 13px; font-weight: 900; }
 /* Сортировка — одной строкой: четыре чипа делят ширину (подпись «Сортировка»
    убрана — с ней четыре не помещались; название — в aria-label группы). */
-.inv-sort { display: flex; flex-wrap: nowrap; gap: 4px; }
+.inv-sort { display: flex; flex-wrap: nowrap; gap: 4px; padding-bottom: 3px; }
 .inv-sort .chip-btn { flex: 1 1 auto; min-width: 0; min-height: 36px; padding: 0 clamp(4px, 1.6vw, 10px); font-size: clamp(12.5px, 3.6vw, 14px); white-space: nowrap; }
 /* Чипы типов — всегда одной строкой: делят ширину поровну, шрифт подстраивается
    под телефон; если типов больше, чем влезает, строка прокручивается вбок. */
@@ -755,6 +760,7 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
     display: flex;
     flex-wrap: nowrap;
     gap: 4px;
+    padding: 2px 2px 5px;
     overflow-x: auto;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
@@ -842,8 +848,7 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 /* Вкладки экрана («Слоты / Подбор / Наборы», «Ремонт / Крафт»): без обводки,
    с тенью-«подставкой»; выбранная — синяя со своей подставкой. */
 .eq-tabs { gap: 8px; padding-bottom: 3px; }
-.eq-tabs .chip-btn { border: 0; min-height: 40px; box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12); }
-.eq-tabs .chip-btn.is-on { box-shadow: 0 3px 0 #1262b8, 0 4px 10px rgba(18, 98, 184, 0.25); }
+.eq-tabs .chip-btn { min-height: 40px; }
 [data-eq-pane][hidden] { display: none; }
 [data-eq-pane] > .panel:first-child { margin-top: 12px; }
 .eq-slot-label { font-size: 17px; font-weight: 900; line-height: 1.15; }
@@ -855,7 +860,7 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 .eq-better { flex: 0 0 10px; width: 10px; height: 10px; border-radius: 50%; align-self: center; }
 .eq-cand-title { font-size: 13px; font-weight: 800; color: var(--muted); }
 .eq-cands, .eq-changes, .eq-preset-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-.eq-cand { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 10px; border-radius: 12px; background: #fff; border: 2px solid var(--card-line); }
+.eq-cand { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 10px; border-radius: 12px; background: #fff; box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12); }
 .eq-cand-info { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 14px; font-weight: 700; }
 .eq-cand form { flex: 0 0 auto; margin: 0; }
 .eq-cand .btn { padding: 0 12px; }
@@ -869,7 +874,7 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 /* Предпросмотр подбора / набора. */
 .eq-preview { display: grid; gap: 10px; border-color: var(--gold); }
 .eq-preview > * { margin: 0; }
-.eq-changes li { display: grid; gap: 2px; padding: 8px 10px; border-radius: 12px; background: #fff; border: 2px solid var(--card-line); }
+.eq-changes li { display: grid; gap: 2px; padding: 8px 10px; border-radius: 12px; background: #fff; box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12); }
 .eq-change-slot { font-size: 12px; font-weight: 800; color: var(--muted); }
 .eq-change-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 14px; }
 .eq-arrow { color: var(--muted); font-weight: 900; }
@@ -890,7 +895,7 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 .eq-opt-ok { color: #1c7a1c; }
 /* Нажимать незачем (уже максимум / нет предметов) — приглушена, но читается. */
 .btn.eq-opt-idle:disabled { opacity: 1; background: #f1ebdc; color: var(--muted); box-shadow: none; }
-.eq-preset { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; border-radius: 12px; background: #fff; border: 2px solid var(--card-line); }
+.eq-preset { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; border-radius: 12px; background: #fff; box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12); }
 .eq-preset-info { flex: 1 1 auto; min-width: 0; display: grid; gap: 2px; }
 .eq-preset-name { font-weight: 900; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .eq-preset-facts { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: 13px; font-weight: 700; color: var(--muted); }
@@ -923,8 +928,7 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 .fg-dot { display: inline-block; margin-left: 6px; vertical-align: middle; }
 /* Чипы сортировки и «Только надетые»: без обводки, с тенью — как вкладки. */
 .fg-tools .inv-sort { gap: 8px; padding-bottom: 3px; }
-.fg-tools .chip-btn { flex: 1 1 auto; border: 0; box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12); }
-.fg-tools .chip-btn.is-on { box-shadow: 0 3px 0 #1262b8, 0 4px 10px rgba(18, 98, 184, 0.25); }
+.fg-tools .chip-btn { flex: 1 1 auto; }
 /* «Цена 1% ремонта»: тёмная подпись, под ней цена на бежевой плашке. */
 .fg-unit-price { display: grid; gap: 6px; }
 .fg-unit-price > * { margin: 0; }
@@ -1025,8 +1029,7 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 .tr-actions form { margin: 0; }
 /* «Закрепить»: без обводки, с тенью-«подставкой» — как вкладки и чипы;
    закреплённое — синее со своей подставкой. */
-.tr-pin { flex: 0 0 auto; min-height: 34px; padding: 0 12px; font-size: 13px; white-space: nowrap; border: 0; box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12); }
-.tr-pin.is-on { box-shadow: 0 3px 0 #1262b8, 0 4px 10px rgba(18, 98, 184, 0.25); }
+.tr-pin { flex: 0 0 auto; min-height: 34px; padding: 0 12px; font-size: 13px; white-space: nowrap; }
 .tr-pin:disabled { opacity: 0.5; cursor: default; }
 /* Кнопки сбора — с мягкой тенью под синей «подставкой»: на светлой карточке
    так их видно сразу. */

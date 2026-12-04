@@ -48,7 +48,7 @@
                     ({{ grade_short(ev.drop.grade) }})
                     · +{{ ev.drop.bonus if ev.drop.bonus else 0 }} {{ ev.drop.characteristic|title if ev.drop.characteristic else '?' }}
                     · качество {{ "%.1f"|format(ev.drop.quality|float) if ev.drop.quality is not none else '?' }}
-                    · {{ ev.drop.price if ev.drop.price else 0 }} $
+                    · {{ format_money(ev.drop.sell_price) }} $
                 </small>
                 {% if ev.drop_actions.can_act %}
                 <div style="display: flex; gap: 0.5rem; margin-top: 0.5rem; flex-wrap: wrap;">
@@ -70,7 +70,7 @@
                     </form>
                     {% endif %}
                     <form hx-post="/web/inventory/sell" hx-target="#status-bar" hx-swap="innerHTML"
-                          hx-confirm="Продать за {{ ev.drop.price if ev.drop.price else 0 }} $?"
+                          hx-confirm="Продать за {{ format_money(ev.drop.sell_price) }} $?"
                           style="margin: 0;">
                         <input type="hidden" name="index" value="{{ ev.drop_actions.index }}">
                         <button type="submit" class="secondary outline" style="margin: 0;">💰 Продать</button>

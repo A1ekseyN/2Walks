@@ -1305,6 +1305,12 @@ def _build_session_events_view(state) -> list:
             # «Нашли…» остаётся. Per-event ref (а не глобальный
             # last_adventure_drop) корректен при нескольких adventure_done подряд.
             drop = ev.get('drop')
+            if drop:
+                # Цена продажи — с навыком «Торговец», как в строках инвентаря
+                # (продажа и так шла по ней; плашка показывала базовую цену).
+                # Копия — снапшот в событии не трогаем.
+                from bonus import apply_trader
+                drop = dict(drop, sell_price=apply_trader(float(drop.get('price') or 0), state))
             ref = ev.get('drop_ref')
             drop_index = None
             if ref is not None:

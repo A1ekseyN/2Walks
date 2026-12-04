@@ -9761,17 +9761,23 @@ def test_v2_forge_craft_candidate_row_uses_shadow_instead_of_border():
 
 
 def test_v2_screen_tabs_use_shadow_instead_of_border():
+    """Все «фишки» (вкладки, фильтры, сортировки, быстрые суммы, закрепление,
+    часы работы) и строки экипировки — без обводки, с тенью-«подставкой»
+    (0.2.9: общий стиль в одном месте, а не по экранам)."""
     css = (Path(__file__).resolve().parent.parent / "web" / "static" / "v2" / "app.css").read_text(encoding="utf-8")
-    rule = css.split('\n.eq-tabs .chip-btn { border: 0;', 1)[1].split('}', 1)[0]
-    assert 'box-shadow: 0 2px 0 #d3c8ab' in rule
-    assert '.eq-tabs .chip-btn.is-on { box-shadow: 0 3px 0 #1262b8' in css
+    def rule(selector):
+        return css.split('\n' + selector + ' {', 1)[1].split('}', 1)[0]
+    base = rule('.chip-btn')
+    assert 'border: 0' in base and 'box-shadow: 0 2px 0 #d3c8ab' in base
+    assert '.chip-btn.is-on { background: var(--blue); color: #fff; box-shadow: 0 3px 0 #1262b8' in css
+    hours = rule('.chip-opt span')
+    assert 'border:' not in hours and 'box-shadow: 0 2px 0 #d3c8ab' in hours
+    for sel in ('.eq-cand', '.eq-changes li', '.eq-preset'):
+        r = rule(sel)
+        assert 'border:' not in r and 'box-shadow: 0 2px 0 #d3c8ab' in r, sel
+    # Ни одна фишка не возвращает рамку точечным правилом.
+    assert not re.search(r'\.chip-btn[^{]*\{[^}]*border: 2px', css)
 
-
-def test_v2_forge_sort_chips_use_shadow_instead_of_border():
-    css = (Path(__file__).resolve().parent.parent / "web" / "static" / "v2" / "app.css").read_text(encoding="utf-8")
-    rule = css.split('\n.fg-tools .chip-btn {', 1)[1].split('}', 1)[0]
-    assert 'border: 0' in rule and 'box-shadow: 0 2px 0 #d3c8ab' in rule
-    assert '.fg-tools .chip-btn.is-on { box-shadow: 0 3px 0 #1262b8' in css
 
 
 # ----- 4.69.2.8: экран «Персонаж» нового интерфейса -----
@@ -10369,13 +10375,6 @@ def test_v2_triumphs_collect_badge_has_shadow():
     assert 'box-shadow: 0 2px 0 #1f8f1f' in rule
 
 
-def test_v2_triumphs_pin_button_uses_shadow_instead_of_border():
-    css = (Path(__file__).resolve().parent.parent / "web" / "static" / "v2" / "app.css").read_text(encoding="utf-8")
-    rule = css.split('\n.tr-pin {', 1)[1].split('}', 1)[0]
-    assert 'border: 0' in rule and 'box-shadow: 0 2px 0 #d3c8ab' in rule
-    assert '.tr-pin.is-on { box-shadow: 0 3px 0 #1262b8' in css
-
-
 def test_v2_equipment_optimize_preview_includes_better_backpack():
     state = _state_for_equipment()
     state.equipment.back = _inv_item('backpack', 'c-grade', 'backpack_capacity', 2)
@@ -10700,3 +10699,29 @@ def test_web_steps_on_new_day_takes_cloud_state_first(monkeypatch):
         client.post("/web/steps", data={"steps": 8000}, headers=_V2_HEADERS)
     assert game.state.steps.today == 8000 and len(appended) == 1
     assert 'new_day' not in events
+
+
+# ----- Плашка «Нашли»: цена с навыком «Торговец» (0.2.9) -----
+
+@pytest.mark.parametrize("headers", [{}, _V2_HEADERS])
+def test_adventure_done_drop_price_includes_trader(headers):
+    """Базовая цена 64 $, «Торговец» 6 → в плашке и в подтверждении продажи
+    67.84 $ (продажа и так шла по этой цене)."""
+    state = _state_for_adventure()
+    state.gym.trader = 6
+    item = {
+        'item_name': ['helmet'], 'item_type': ['helmet'], 'grade': ['a-grade'],
+        'characteristic': ['stamina'], 'bonus': [8], 'quality': [80.0], 'price': [64],
+    }
+    state.inventory = [item]
+    state.push_session_event(
+        'adventure_done', name='walk_easy',
+        drop={'disposition': 'inventory', 'item_type': 'helmet', 'grade': 'a-grade',
+              'characteristic': 'stamina', 'bonus': 8, 'quality': 80.0, 'price': 64},
+        drop_ref=item)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=headers).text
+    assert '67.84 $' in body and 'Продать за 67.84 $?' in body
+    assert '· 64 $' not in body
+    assert state.session_events[0]['drop']['price'] == 64          # снапшот события не тронут
