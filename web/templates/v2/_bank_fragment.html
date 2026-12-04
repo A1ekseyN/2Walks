@@ -1,4 +1,4 @@
-{# Экран «Банк» нового интерфейса (/v2/bank). Рендерится в #status-bar: при
+{# Экран «Банк» нового интерфейса (/bank). Рендерится в #status-bar: при
    загрузке страницы и как ответ на действие, пришедшее с этого экрана
    (заголовок X-2Walks-UI: v2:bank). Данные — `v2.bank` (_build_v2_bank_view)
    поверх того же `bank_view`, что у секции «Банк» старого интерфейса.
@@ -99,7 +99,7 @@
     {{ ops_block(d.ops) }}
     {% else %}
     <p class="hint">Прокачай навык <b>Banking Interest Rate</b> — он открывает депозит и задаёт ставку: +1% годовых за уровень.</p>
-    <a href="/v2/gym" class="btn btn-ghost btn-wide bank-gym" data-remember-set="gym-group" data-remember-value="bank">В Спортзал</a>
+    <a href="/gym" class="btn btn-ghost btn-wide bank-gym" data-remember-set="gym-group" data-remember-value="bank">В Спортзал</a>
     {% endif %}
 </section>
 
@@ -130,7 +130,7 @@
     {% endif %}
     {% if not l.open %}
     <p class="hint">Прокачай навык <b>Loan Capacity</b> — каждый уровень даёт 100 $ кредитного лимита. <b>Loan Interest Reduction</b> снижает ставку.</p>
-    <a href="/v2/gym" class="btn btn-ghost btn-wide bank-gym" data-remember-set="gym-group" data-remember-value="bank">В Спортзал</a>
+    <a href="/gym" class="btn btn-ghost btn-wide bank-gym" data-remember-set="gym-group" data-remember-value="bank">В Спортзал</a>
     {% endif %}
 </section>
 

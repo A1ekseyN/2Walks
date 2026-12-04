@@ -39,9 +39,11 @@ _ITEM_TYPE_TO_SLOTS: dict[str, list[str]] = {
     't-shirt':  ['torso'],
     'ring':     ['finger_01', 'finger_02'],
     'shoes':    ['foots'],
-    # 4.51 — рюкзак (слот 'back') НАМЕРЕННО не в loadout: вместимость не
-    # optimizable-характеристика, оптимизатор/пресеты слот не трогают (игрок
-    # управляет рюкзаком вручную через Equipment menu).
+    # 4.51 — рюкзак (слот 'back') не в этой таблице: вместимость не одна из
+    # четырёх optimizable-характеристик. С 0.2.7y подбор при ЛЮБОЙ
+    # характеристике дополнительно надевает лучший рюкзак (`_best_backpack`,
+    # решение владельца 04.12.2026) — вместимость от этого только растёт.
+    # Наборы (presets) слот по-прежнему не трогают.
 }
 
 # Reverse mapping: slot_attr → item_type. Используется для определения какой
@@ -77,6 +79,31 @@ def _bonus_for(item: dict, characteristic: str) -> int:
         return int(bonuses[idx])
     except (ValueError, IndexError):
         return 0
+
+
+def _backpack_slots(item: Optional[dict]) -> int:
+    """Сколько слотов инвентаря даёт рюкзак: по грейду, сломанный — 0
+    (то же правило, что `bonus.backpack_slots_bonus`)."""
+    from bonus import BACKPACK_GRADE_SLOTS
+    from equipment_bonus import _is_broken
+    if item is None or _is_broken(item):
+        return 0
+    return BACKPACK_GRADE_SLOTS.get((item.get('grade') or [None])[0], 0)
+
+
+def _best_backpack(state: GameState) -> Optional[dict]:
+    """Рюкзак для подбора: лучший из инвентаря, если он даёт СТРОГО больше
+    слотов, чем надетый; иначе надетый остаётся (keep-current). Среди равных в
+    инвентаре — выше качество. Замена «ноль в ноль» по числу предметов и только
+    увеличивает вместимость."""
+    current = state.equipment.back
+    candidates = [item for item in state.inventory
+                  if (item.get('item_type') or [None])[0] == 'backpack']
+    if not candidates:
+        return current
+    best = max(candidates, key=lambda item: (_backpack_slots(item),
+                                             float((item.get('quality') or [0])[0] or 0)))
+    return best if _backpack_slots(best) > _backpack_slots(current) else current
 
 
 def _collect_pool(state: GameState) -> list[dict]:
@@ -145,6 +172,9 @@ def find_optimal_loadout(state: GameState, characteristic: str) -> dict[str, Opt
         result['finger_01'] = rings[0]
     if len(rings) >= 2:
         result['finger_02'] = rings[1]
+
+    # Рюкзак: лучший по числу слотов (не зависит от выбранной характеристики).
+    result['back'] = _best_backpack(state)
 
     # Keep-current post-process: слоты где optimizer не нашёл matching item'а —
     # оставляем current equipped (чтобы случайно не unwear'нуть stamina-helmet

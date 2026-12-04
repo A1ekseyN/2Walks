@@ -61,7 +61,7 @@
                     <input type="hidden" name="index" value="{{ ev.drop_actions.index }}">
                     <button type="submit" class="btn btn-ghost">💰 Продать</button>
                 </form>
-                                {% if v2.screen != 'inventory' %}<a href="/v2/inventory" class="btn btn-ghost">🎒 В инвентарь</a>{% endif %}
+                                {% if v2.screen != 'inventory' %}<a href="/inventory" class="btn btn-ghost">🎒 В инвентарь</a>{% endif %}
             </div>
             {% endif %}
             {% else %}
@@ -70,7 +70,7 @@
         {% endif %}
         {% if ev.action and ev.action.type == 'allocate' %}
         {# На самом экране «Персонаж» блок очков уже перед глазами. #}
-        {% if v2.screen != 'character' %}<div class="btn-row"><a href="/v2/character" class="btn">🎯 Распределить очки</a></div>{% endif %}
+        {% if v2.screen != 'character' %}<div class="btn-row"><a href="/character" class="btn">🎯 Распределить очки</a></div>{% endif %}
         {% endif %}
     </div>
     {% endfor %}
@@ -99,7 +99,7 @@
                 <button type="submit" class="btn">💰 Продать находку ({{ pending_drop_view.item.sell_price|v2money }} $)</button>
             </form>
             {# На самом экране инвентаря ссылка на него не нужна. #}
-            {% if v2.screen != 'inventory' %}<a href="/v2/inventory" class="btn btn-ghost">🎒 Освободить место</a>{% endif %}
+            {% if v2.screen != 'inventory' %}<a href="/inventory" class="btn btn-ghost">🎒 Освободить место</a>{% endif %}
         </div>
     </div>
 </section>

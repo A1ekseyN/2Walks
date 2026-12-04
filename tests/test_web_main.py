@@ -147,7 +147,7 @@ def test_away_report_banner_renders_when_startup_report_set():
     _setup_state(state)
 
     with TestClient(app) as client:
-        response = client.get("/")
+        response = client.get("/classic")
     body = response.text
     assert 'Пока тебя не было' in body
     assert 'away-report' in body
@@ -163,7 +163,7 @@ def test_away_report_banner_absent_when_empty():
     _setup_state(state)
 
     with TestClient(app) as client:
-        response = client.get("/")
+        response = client.get("/classic")
     body = response.text
     assert 'away-report' not in body
     assert 'Пока тебя не было' not in body
@@ -182,8 +182,8 @@ def test_away_report_cleared_after_render():
     _setup_state(state)
 
     with TestClient(app) as client:
-        first = client.get("/")
-        second = client.get("/")
+        first = client.get("/classic")
+        second = client.get("/classic")
 
     assert 'Пока тебя не было' in first.text
     assert 'Пока тебя не было' not in second.text
@@ -193,7 +193,7 @@ def test_away_report_cleared_after_render():
 def test_dashboard_returns_html():
     _setup_state()
     with TestClient(app) as client:
-        response = client.get("/")
+        response = client.get("/classic")
     assert response.status_code == 200
     assert "text/html" in response.headers["content-type"]
     body = response.text
@@ -204,7 +204,7 @@ def test_dashboard_returns_html():
 def test_dashboard_contains_main_sections():
     _setup_state()
     with TestClient(app) as client:
-        response = client.get("/")
+        response = client.get("/classic")
     body = response.text
     assert "Stats" in body
     assert "Steps" in body
@@ -221,7 +221,7 @@ def test_dashboard_has_navigation_overlay_handler():
     в зависимости от дня (localStorage.lastSeenDate vs today)."""
     _setup_state()
     with TestClient(app) as client:
-        response = client.get("/")
+        response = client.get("/classic")
     body = response.text
     # beforeunload handler в JS.
     assert 'beforeunload' in body
@@ -243,7 +243,7 @@ def test_dashboard_has_double_submit_guard():
     from pathlib import Path
     _setup_state()
     with TestClient(app) as client:
-        body = client.get("/").text
+        body = client.get("/classic").text
     assert 'let mutationInFlight = false;' in body
     assert 'function releaseMutationGuard()' in body
     assert 'function ownsMutationGuard(e)' in body
@@ -258,7 +258,7 @@ def test_dashboard_has_navigating_overlay_css_rule():
     """body.navigating триггерит overlay (instant, без 150ms delay)."""
     _setup_state()
     with TestClient(app) as client:
-        response = client.get("/")
+        response = client.get("/classic")
     body = response.text
     # CSS правило для navigation.
     assert 'body.navigating #save-overlay' in body
@@ -273,7 +273,7 @@ def test_dashboard_shell_has_async_reload_trigger():
     (страница сама подтягивает свежие данные после мгновенного рендера)."""
     _setup_state()
     with TestClient(app) as client:
-        response = client.get("/")
+        response = client.get("/classic")
     body = response.text
     assert 'hx-get="/reload' in body
     assert 'hx-trigger="load"' in body
@@ -289,7 +289,7 @@ def test_dashboard_overlay_text_new_day(monkeypatch):
     state.date_last_enter = '2020-01-01'  # заведомо не сегодня
     _setup_state(state)
     with TestClient(app) as client:
-        response = client.get("/")
+        response = client.get("/classic")
     assert 'Начался новый день' in response.text
 
 
@@ -301,7 +301,7 @@ def test_dashboard_overlay_text_same_day():
     state.date_last_enter = str(_dt.now().date())
     _setup_state(state)
     with TestClient(app) as client:
-        response = client.get("/")
+        response = client.get("/classic")
     body = response.text
     assert 'Синхронизирую данные' in body
     # Серверный overlay-span НЕ содержит «Начался новый день» в этот день.
@@ -314,7 +314,7 @@ def test_dashboard_does_not_have_htmx_polling_on_status_bar():
     Endpoint GET /status оставлен для будущего использования (4.54.0.1)."""
     _setup_state()
     with TestClient(app) as client:
-        response = client.get("/")
+        response = client.get("/classic")
     body = response.text
     # Извлекаем wrapper #status-bar и проверяем что у него нет HTMX-атрибутов
     # для авто-полинга.
@@ -329,7 +329,7 @@ def test_dashboard_does_not_have_htmx_polling_on_status_bar():
 def test_dashboard_loads_pico_and_htmx_cdn():
     _setup_state()
     with TestClient(app) as client:
-        response = client.get("/")
+        response = client.get("/classic")
     body = response.text
     assert "@picocss/pico" in body
     assert "htmx.org" in body
@@ -342,7 +342,7 @@ def test_dashboard_format_remaining_js_constants_match_python():
     покажут разные значения для одного и того же state."""
     _setup_state()
     with TestClient(app) as client:
-        response = client.get("/")
+        response = client.get("/classic")
     body = response.text
     # Константы должны быть в JS-коде.
     assert "_SEC_YEAR = 365 * 24 * 3600" in body
@@ -361,7 +361,7 @@ def test_dashboard_shows_location_icon_and_name():
     state.loc = "gym"
     _setup_state(state)
     with TestClient(app) as client:
-        response = client.get("/")
+        response = client.get("/classic")
     body = response.text
     # Icon + capitalized location name.
     assert "🏋" in body  # gym icon (без variation selector U+FE0F — Pico может не отрендерить совсем точно)
@@ -409,7 +409,7 @@ def test_stats_level_progress_never_above_100_in_shell_render():
     state.char_level.level = 0
     _setup_state(state)
     with TestClient(app) as client:
-        stats = _stats_section(client.get("/").text)
+        stats = _stats_section(client.get("/classic").text)
     assert '0 <small>(100.00 %)</small>' in stats
 
 
@@ -580,7 +580,7 @@ def test_session_modal_js_present():
     """JS: open/close session-модалки + tick «прошло»/abs-ts в dashboard."""
     _setup_state()
     with TestClient(app) as client:
-        body = client.get("/").text
+        body = client.get("/classic").text
     assert 'data-open-session-modal' in body
     assert 'data-elapsed-start-ts' in body
     assert 'data-abs-ts' in body
@@ -717,7 +717,7 @@ def test_inventory_uses_column_layout_and_inv_buttons_wrapper():
     }]
     _setup_state(state)
     with TestClient(app) as client:
-        response = client.get("/")
+        response = client.get("/classic")
     body = response.text
     # Inventory section + кнопки в .inv-buttons wrapper.
     assert 'id="inventory"' in body
@@ -908,7 +908,7 @@ def test_get_root_does_not_trigger_sheets_reload(monkeypatch):
     _setup_state()
 
     with TestClient(app) as client:
-        client.get("/")
+        client.get("/classic")
 
     assert calls == []
 
@@ -967,7 +967,7 @@ def test_status_fragment_does_not_show_reload_badge():
     _setup_state()
     with TestClient(app) as client:
         # Сначала вызвать reload, чтобы last_reload был заполнен (даже успешный).
-        client.get("/")
+        client.get("/classic")
         response = client.get("/status")
     # Fragment не содержит badge даже после reload.
     assert "Cloud sync failed" not in response.text
@@ -978,7 +978,7 @@ def test_dashboard_no_polling_intervals_present():
     странице (HTMX-полинг отключён в 0.2.0j)."""
     _setup_state()
     with TestClient(app) as client:
-        response = client.get("/")
+        response = client.get("/classic")
     body = response.text
     assert 'hx-trigger="every 15s"' not in body
     assert 'hx-trigger="every 60s"' not in body
@@ -1160,7 +1160,7 @@ def test_dashboard_includes_steps_form_with_min_attribute():
     _setup_state(state)
 
     with TestClient(app) as client:
-        response = client.get("/")
+        response = client.get("/classic")
 
     body = response.text
     # Форма + клиентская валидация min=today+1.
@@ -1176,7 +1176,7 @@ def test_dashboard_steps_form_hidden_by_default():
     """form-visible класс отсутствует на свежем dashboard'е."""
     _setup_state()
     with TestClient(app) as client:
-        response = client.get("/")
+        response = client.get("/classic")
     body = response.text
     # Класс form-visible отсутствует — форма скрыта (CSS hide).
     assert 'class="form-visible"' not in body
@@ -1202,7 +1202,7 @@ def test_dashboard_js_no_dangling_dismiss_reference():
     steps-toggle JS присутствует."""
     _setup_state()
     with TestClient(app) as client:
-        body = client.get("/").text
+        body = client.get("/classic").text
     assert 'applyTriumphsBannerDismiss' not in body  # ни ссылки, ни определения
     # Steps-toggle логика на месте (event delegation на #steps-section).
     assert 'getElementById("steps-section")' in body
@@ -4457,7 +4457,7 @@ def test_dashboard_returns_stale_full_page_when_finalize_stale_set():
     state.finalize_stale = True
     _setup_state(state)
     with TestClient(app) as client:
-        response = client.get("/")
+        response = client.get("/classic")
     body = response.text
     assert 'Финализация прервана' in body or 'Перезагружаю' in body
     assert 'window.location.reload' in body
@@ -4776,7 +4776,7 @@ def test_dashboard_renders_inventory_group_header():
     state.inventory = [_make_inv_item(item_type='helmet')]
     _setup_state(state)
     with TestClient(app) as client:
-        body = client.get("/").text
+        body = client.get("/classic").text
     assert "inv-group" in body
     assert "Шлемы" in body
 
@@ -6660,7 +6660,7 @@ def test_web_equipment_view_back_slot_shows_slots():
     assert 'слотов' in body
 
 
-# ----- 4.69: новый интерфейс /v2 (живёт рядом со старым, на тех же endpoint'ах) -----
+# ----- 4.69: новый интерфейс (с 0.2.7z — по умолчанию на «/»; старый — /classic) -----
 
 _V2_HEADERS = {"X-2Walks-UI": "v2"}
 
@@ -6668,7 +6668,7 @@ _V2_HEADERS = {"X-2Walks-UI": "v2"}
 def test_v2_home_renders_main_screen():
     _setup_state()
     with TestClient(app) as client:
-        response = client.get("/v2")
+        response = client.get("/")
     assert response.status_code == 200
     body = response.text
     for label in ("Шаги", "Энергия", "Деньги", "Уровень",
@@ -6688,7 +6688,7 @@ def test_v2_home_uses_async_reload_and_shared_guard():
     (guard от двойного нажатия, таймеры) подключён из _scripts.html."""
     _setup_state()
     with TestClient(app) as client:
-        body = client.get("/v2").text
+        body = client.get("/").text
     assert 'hx-get="/reload"' in body
     assert 'class="screen-home reloading"' in body
     assert '''hx-headers='{"X-2Walks-UI": "v2"}\'''' in body
@@ -6698,7 +6698,7 @@ def test_v2_home_uses_async_reload_and_shared_guard():
 
 
 def test_v2_home_does_not_mutate_state(monkeypatch):
-    """GET /v2 — read-only (defer_sync): ни Sheets-reload, ни persist."""
+    """GET / (новый главный) — read-only (defer_sync): ни Sheets-reload, ни persist."""
     calls = []
     monkeypatch.setattr("web.main.try_reload_state", lambda: calls.append("reload"))
     monkeypatch.setattr("web.main.persist_state_to_cloud", lambda: calls.append("persist"))
@@ -6706,7 +6706,7 @@ def test_v2_home_does_not_mutate_state(monkeypatch):
     state.date_last_enter = "2000-01-01"          # rollover ждёт /reload
     _setup_state(state)
     with TestClient(app) as client:
-        body = client.get("/v2").text
+        body = client.get("/").text
     assert calls == []
     assert game.state.date_last_enter == "2000-01-01"
     assert 'Начался новый день' in body
@@ -6790,21 +6790,21 @@ def test_v2_tile_and_tab_links_point_to_existing_old_sections():
     import re
     _setup_state()
     with TestClient(app) as client:
-        new = client.get("/v2").text
-        old = client.get("/").text
+        new = client.get("/").text
+        old = client.get("/classic").text
     targets = set(re.findall(r'class="(?:tile|tab)[^"]*" href="/#([a-z-]+)"', new))
     # «Работа», «Приключение», «Спортзал», «Банк» уже имеют экраны в новом
     # интерфейсе — их плитки туда и ведут.
     assert targets == set()                                  # в старый интерфейс не ведёт ничего
-    assert 'class="tab" href="/v2/triumphs"' in new
-    assert 'class="tab" href="/v2/character"' in new
-    assert 'class="tile tile-forge" href="/v2/forge"' in new
-    assert 'class="tile tile-equipment" href="/v2/equipment"' in new
-    assert 'class="tab" href="/v2/inventory"' in new
-    assert 'class="tile tile-bank" href="/v2/bank"' in new
-    assert 'class="tile tile-gym" href="/v2/gym"' in new
-    assert 'class="tile tile-work" href="/v2/work"' in new
-    assert 'class="tile tile-adventure" href="/v2/adventure"' in new
+    assert 'class="tab" href="/triumphs"' in new
+    assert 'class="tab" href="/character"' in new
+    assert 'class="tile tile-forge" href="/forge"' in new
+    assert 'class="tile tile-equipment" href="/equipment"' in new
+    assert 'class="tab" href="/inventory"' in new
+    assert 'class="tile tile-bank" href="/bank"' in new
+    assert 'class="tile tile-gym" href="/gym"' in new
+    assert 'class="tile tile-work" href="/work"' in new
+    assert 'class="tile tile-adventure" href="/adventure"' in new
     for section_id in targets:
         assert f'<section id="{section_id}">' in old, section_id
     assert 'function openHashSection()' in old
@@ -6829,7 +6829,7 @@ def test_v2_asset_placeholder_then_image(monkeypatch, tmp_path):
 
     _setup_state()
     with TestClient(app) as client:
-        body = client.get("/v2").text
+        body = client.get("/").text
     assert '<img src="/static/v2/img/tile-work.png?m=' in body
 
 
@@ -6844,8 +6844,8 @@ def test_v2_pct_is_clamped():
 def test_old_dashboard_links_to_v2_and_keeps_own_fragment():
     _setup_state()
     with TestClient(app) as client:
-        body = client.get("/").text
-    assert 'href="/v2"' in body
+        body = client.get("/classic").text
+    assert 'href="/"' in body
     assert 'class="tabbar"' not in body
     assert '📊 Stats' in body
 
@@ -6893,7 +6893,7 @@ def test_v2_pending_drop_banner():
     assert 'id="pending-drop"' in body
     assert "💰 Продать находку (120.00 $)" in body
     assert 'hx-post="/web/drop/sell_new"' in body
-    assert 'href="/v2/inventory"' in body
+    assert 'href="/inventory"' in body
 
 
 def test_v2_session_event_banner_with_drop_actions():
@@ -6919,7 +6919,7 @@ def test_v2_session_event_banner_with_drop_actions():
     assert body.count('hx-post="/web/notifications/dismiss"') == 2
     assert 'hx-post="/web/notifications/dismiss_all"' in body
     assert 'hx-post="/web/equipment/wear"' in body
-    assert 'href="/v2/inventory" class="btn btn-ghost">🎒 В инвентарь' in body
+    assert 'href="/inventory" class="btn btn-ghost">🎒 В инвентарь' in body
     with TestClient(app) as client:
         inv = client.get("/status", headers={"X-2Walks-UI": "v2:inventory"}).text
     # На самом экране инвентаря ссылка на него не нужна, кнопки находки — на месте.
@@ -6940,7 +6940,7 @@ def test_v2_low_quality_warning_and_title_badge():
     with TestClient(app) as client:
         body = client.get("/status", headers=_V2_HEADERS).text
     assert 'class="title-badge"' in body and 'Король' in body
-    assert 'class="stats-warn" href="/v2/forge"' in body
+    assert 'class="stats-warn" href="/forge"' in body
     assert 'Сломано: 1' in body
     assert '<span class="tile-badge">1/8</span>' in body
 
@@ -6983,7 +6983,7 @@ def test_v2_full_page_stale():
     state.finalize_stale = True
     _setup_state(state)
     with TestClient(app) as client:
-        body = client.get("/v2").text
+        body = client.get("/").text
     assert 'window.location.reload' in body
     assert 'class="tabbar"' not in body
 
@@ -7023,7 +7023,7 @@ def test_shared_script_refreshes_bfcache_and_clears_overlay_on_error():
     инвентаря адресуют устаревшие индексы) и снимает overlay на 5xx/таймауте."""
     _setup_state()
     with TestClient(app) as client:
-        for path in ("/", "/v2"):
+        for path in ("/classic", "/"):
             body = client.get(path).text
             assert 'trigger.dataset.reloadPath || trigger.getAttribute("hx-get")' in body, path
             assert '"htmx:responseError", "htmx:timeout"' in body, path
@@ -7080,11 +7080,11 @@ def _mark_synced(monkeypatch, seconds_ago=5, ok=True):
 def test_v2_work_screen_renders():
     _setup_state(_state_for_work())
     with TestClient(app) as client:
-        response = client.get("/v2/work")
+        response = client.get("/work")
     assert response.status_code == 200
     body = response.text
     assert '<h1 class="screen-title">Работа</h1>' in body
-    assert 'class="back" href="/v2"' in body
+    assert 'class="back" href="/"' in body
     assert '"X-2Walks-UI": "v2:work"' in body.split("<body", 1)[1].split(">", 1)[0]
     assert 'class="screen-work' in body
     assert 'class="resbar"' in body
@@ -7098,9 +7098,9 @@ def test_v2_work_screen_renders():
 def test_v2_unknown_screen_is_404_and_home_alias_too():
     _setup_state()
     with TestClient(app) as client:
-        assert client.get("/v2/nope").status_code == 404
-        assert client.get("/v2/home").status_code == 404
-        assert client.get("/v2").status_code == 200
+        assert client.get("/nope").status_code == 404
+        assert client.get("/home").status_code == 404
+        assert client.get("/").status_code == 200
 
 
 def test_v2_header_selects_screen_fragment():
@@ -7211,7 +7211,7 @@ def test_v2_navigation_uses_cheap_status_when_recently_synced(monkeypatch):
     _setup_state(_state_for_work())
     _mark_synced(monkeypatch, seconds_ago=5)
     with TestClient(app) as client:
-        body = client.get("/v2/work").text
+        body = client.get("/work").text
     assert 'hx-get="/status" data-reload-path="/reload?soft=1"' in body
     assert 'reloading' not in body.split("<body", 1)[1].split(">", 1)[0]
 
@@ -7221,7 +7221,7 @@ def test_v2_navigation_uses_full_reload_when_stale_or_failed(monkeypatch, kwargs
     _setup_state(_state_for_work())
     _mark_synced(monkeypatch, **kwargs)
     with TestClient(app) as client:
-        body = client.get("/v2/work").text
+        body = client.get("/work").text
     assert 'hx-get="/reload" data-reload-path="/reload?soft=1"' in body
     assert 'class="screen-work reloading"' in body
 
@@ -7232,7 +7232,7 @@ def test_v2_navigation_uses_full_reload_on_new_day(monkeypatch):
     _setup_state(state)
     _mark_synced(monkeypatch, seconds_ago=5)
     with TestClient(app) as client:
-        body = client.get("/v2").text
+        body = client.get("/").text
     assert 'hx-get="/reload"' in body
     assert 'Начался новый день' in body
 
@@ -7242,7 +7242,7 @@ def test_v2_static_urls_carry_mtime():
     import re
     _setup_state()
     with TestClient(app) as client:
-        body = client.get("/v2").text
+        body = client.get("/").text
         assert re.search(r'href="/static/v2/app\.css\?m=\d+"', body)
         js = re.search(r'src="(/static/v2/app\.js\?m=\d+)"', body)
         assert js and client.get(js.group(1)).status_code == 200
@@ -7316,14 +7316,14 @@ def test_v2_stale_conflict_forces_full_reload_on_next_page_load(monkeypatch):
     with TestClient(app) as client:
         client.get("/reload", headers=_V2_WORK)                 # успешная синхронизация «только что»
         assert web_sync.get_last_reload().ok is True
-        assert 'hx-get="/status"' in client.get("/v2/work").text  # окно свежести действует
+        assert 'hx-get="/status"' in client.get("/work").text  # окно свежести действует
         monkeypatch.setattr(GameStateRepo, "save_safe",
                             lambda self, sd, expected_last_modified: "STALE")
         stale = client.post("/web/work/start", data={"work_type": "watchman", "hours": "1"},
                             headers=_V2_WORK).text
         assert 'window.location.reload' in stale
         assert web_sync.get_last_reload() is None
-        after = client.get("/v2/work").text
+        after = client.get("/work").text
     assert 'hx-get="/reload"' in after
     assert 'class="screen-work reloading"' in after
 
@@ -7337,7 +7337,7 @@ def test_v2_finalizer_stale_also_invalidates_freshness():
         game.state.finalize_stale = True
         client.get("/status", headers=_V2_HEADERS)
         assert web_sync.get_last_reload() is None
-        assert 'hx-get="/reload"' in client.get("/v2").text
+        assert 'hx-get="/reload"' in client.get("/").text
 
 
 def test_soft_reload_skips_sheets_only_when_fresh(monkeypatch):
@@ -7364,7 +7364,7 @@ def test_shared_script_keeps_status_get_quiet():
     overlay «Сохраняем...» — ничего не сохраняется."""
     _setup_state()
     with TestClient(app) as client:
-        body = client.get("/v2").text
+        body = client.get("/").text
     assert 'cfg.path.indexOf("/status") === 0' in body
     assert 'if (isQuiet) return;' in body
 
@@ -7421,7 +7421,7 @@ _V2_ADV = {"X-2Walks-UI": "v2:adventure"}
 def test_v2_adventure_screen_renders_walk_list():
     _setup_state(_state_for_adventure())
     with TestClient(app) as client:
-        response = client.get("/v2/adventure")
+        response = client.get("/adventure")
     assert response.status_code == 200
     body = response.text
     assert '<h1 class="screen-title">Приключение</h1>' in body
@@ -7552,7 +7552,7 @@ def test_v2_adventure_expired_walk_on_page_load_offers_claim(monkeypatch):
     _setup_state(_expired_adventure_state())
     _mark_synced(monkeypatch, seconds_ago=5)
     with TestClient(app) as client:
-        body = client.get("/v2/adventure").text
+        body = client.get("/adventure").text
     assert game.state.adventure.active is True           # shell ничего не финализирует
     assert 'aria-live="polite">Вернулись домой</p>' in body
     assert 'data-journey-start-ts' not in body
@@ -7654,7 +7654,7 @@ def test_v2_gym_screen_renders_groups_and_skills():
     from web.main import _GYM_SKILL_DISPLAY, _V2_GYM_GROUPS
     _setup_state(_state_for_gym())
     with TestClient(app) as client:
-        response = client.get("/v2/gym")
+        response = client.get("/gym")
     assert response.status_code == 200
     body = response.text
     assert '<h1 class="screen-title">Спортзал</h1>' in body
@@ -7833,7 +7833,7 @@ def test_v2_gym_training_marks_only_its_skill_and_group():
     _setup_state(_state_for_gym())
     with TestClient(app) as client:
         client.post("/web/gym/start", data={"skill_name": "stamina"}, headers=_V2_GYM)
-        page = client.get("/v2/gym").text                         # загрузка страницы во время тренировки
+        page = client.get("/gym").text                         # загрузка страницы во время тренировки
         again = client.post("/web/gym/start", data={"skill_name": "trader"}, headers=_V2_GYM).text
     assert game.state.training.skill_name == "stamina"
     assert page.count('<details class="skill skill-training"') == 1
@@ -7904,7 +7904,7 @@ def _bank_ops(card):
 def test_v2_bank_screen_renders_both_cards():
     _setup_state(_state_for_bank(money=1000.0, banking=12, loan_capacity=15, loan_reduction=15))
     with TestClient(app) as client:
-        response = client.get("/v2/bank")
+        response = client.get("/bank")
     assert response.status_code == 200
     body = response.text
     assert '<h1 class="screen-title">Банк</h1>' in body
@@ -7924,8 +7924,8 @@ def test_v2_bank_screen_renders_both_cards():
 def test_v2_home_tile_leads_to_bank_screen():
     _setup_state(_state_for_bank())
     with TestClient(app) as client:
-        body = client.get("/v2").text
-    assert 'href="/v2/bank"' in body and 'href="/#bank"' not in body
+        body = client.get("/").text
+    assert 'href="/bank"' in body and 'href="/#bank"' not in body
 
 
 def test_v2_bank_confirm_only_on_take_loan():
@@ -8181,7 +8181,7 @@ def test_v2_home_bank_tile_shows_deposit_and_debt():
     state.bank.loan_last_interest_ts = None
     _setup_state(state)
     with TestClient(app) as client:
-        body = client.get("/v2").text
+        body = client.get("/").text
     tile = body.split('class="tile tile-bank"', 1)[1].split('</a>', 1)[0]
     assert '<span class="tile-badge">512.25 $</span>' in tile
     assert '<span class="tile-badge tile-badge-debt">−100.00 $</span>' in tile
@@ -8192,14 +8192,14 @@ def test_v2_home_bank_tile_shows_deposit_and_debt():
 def test_v2_home_bank_tile_without_deposit_and_debt():
     _setup_state(_state_for_bank())
     with TestClient(app) as client:
-        body = client.get("/v2").text
+        body = client.get("/").text
     tile = body.split('class="tile tile-bank"', 1)[1].split('</a>', 1)[0]
     assert 'tile-badge' not in tile                      # банк открыт, но пуст
     locked = GameState.default_new_game()
     locked.date_last_enter = str(datetime.now().date())
     _setup_state(locked)
     with TestClient(app) as client:
-        body = client.get("/v2").text
+        body = client.get("/").text
     tile = body.split('class="tile tile-bank"', 1)[1].split('</a>', 1)[0]
     assert '<span class="tile-badge">🔒</span>' in tile and 'tile-badge-debt' not in tile
 
@@ -8246,7 +8246,7 @@ def _inv_view(state):
 def test_v2_inventory_screen_renders_items_newest_first():
     _setup_state(_state_for_inventory())
     with TestClient(app) as client:
-        response = client.get("/v2/inventory")
+        response = client.get("/inventory")
     assert response.status_code == 200
     body = response.text
     assert '<h1 class="screen-title">Инвентарь</h1>' in body
@@ -8266,13 +8266,13 @@ def test_v2_inventory_screen_renders_items_newest_first():
 def test_v2_inventory_tab_is_active_and_links_to_screen():
     _setup_state(_state_for_inventory())
     with TestClient(app) as client:
-        inv = client.get("/v2/inventory").text
-        home = client.get("/v2").text
-        bank = client.get("/v2/bank").text
-    assert 'class="tab is-active" href="/v2/inventory" aria-current="page"' in inv
+        inv = client.get("/inventory").text
+        home = client.get("/").text
+        bank = client.get("/bank").text
+    assert 'class="tab is-active" href="/inventory" aria-current="page"' in inv
     assert inv.count('aria-current="page"') == 1
-    assert 'class="tab" href="/v2/inventory"' in home and 'class="tab is-active" href="/v2"' in home
-    assert 'class="tab is-active" href="/v2"' in bank          # локация — подсвечена «Главная»
+    assert 'class="tab" href="/inventory"' in home and 'class="tab is-active" href="/"' in home
+    assert 'class="tab is-active" href="/"' in bank          # локация — подсвечена «Главная»
 
 
 def test_v2_inventory_filters_and_sorts_markup():
@@ -8333,8 +8333,8 @@ def test_v2_inventory_sell_price_includes_trader_skill():
 def test_v2_location_screens_highlight_home_tab(screen):
     _setup_state(_state_for_inventory())
     with TestClient(app) as client:
-        body = client.get(f"/v2/{screen}").text
-    assert 'class="tab is-active" href="/v2" aria-current="page"' in body
+        body = client.get(f"/{screen}").text
+    assert 'class="tab is-active" href="/" aria-current="page"' in body
     assert body.count('aria-current="page"') == 1
 
 
@@ -8379,7 +8379,7 @@ def test_v2_inventory_broken_item_marked_and_counts_as_zero():
     _setup_state(state)
     with TestClient(app) as client:
         body = client.get("/status", headers=_V2_INV).text
-    assert 'item-broken' in body and '🔨 сломан' in body and '<a href="/v2/forge">Починить в Кузнице</a>' in body
+    assert 'item-broken' in body and '🔨 сломан' in body and '<a href="/forge">Починить в Кузнице</a>' in body
     # Надетый сломанный предмет тоже считается за ноль.
     state.inventory = [_inv_item('shoes', 'c-grade', 'stamina', 1)]
     state.equipment.foots = _inv_item('shoes', 's-grade', 'stamina', 4, quality=0)
@@ -8422,7 +8422,7 @@ def test_v2_inventory_empty_state():
     _setup_state(_state_for_inventory([]))
     with TestClient(app) as client:
         body = client.get("/status", headers=_V2_INV).text
-    assert 'Инвентарь пуст' in body and 'href="/v2/adventure"' in body
+    assert 'Инвентарь пуст' in body and 'href="/adventure"' in body
     assert 'data-inv-list' not in body and 'Занято <b>0</b> из <b>10</b>' in body
 
 
@@ -8474,7 +8474,7 @@ def test_v2_notices_link_to_inventory_screen_except_on_it():
     with TestClient(app) as client:
         home = client.get("/status", headers={"X-2Walks-UI": "v2"}).text
         inv = client.get("/status", headers=_V2_INV).text
-    assert 'href="/v2/inventory" class="btn btn-ghost">🎒 Освободить место' in home
+    assert 'href="/inventory" class="btn btn-ghost">🎒 Освободить место' in home
     assert 'Найдена находка' in inv and 'Освободить место' not in inv
     assert '/#inventory' not in home and '/#inventory' not in inv
 
@@ -8902,7 +8902,7 @@ def _eq_slot(view, key):
 def test_v2_equipment_screen_renders_slots_and_tabs():
     _setup_state(_state_for_equipment())
     with TestClient(app) as client:
-        response = client.get("/v2/equipment")
+        response = client.get("/equipment")
     assert response.status_code == 200
     body = response.text
     assert '<h1 class="screen-title">Экипировка</h1>' in body
@@ -8913,15 +8913,15 @@ def test_v2_equipment_screen_renders_slots_and_tabs():
     assert re.findall(r'data-eq-tab="(\w+)"', body) == ['slots', 'optimize', 'presets']
     assert re.findall(r'data-eq-pane="(\w+)"', body) == ['slots', 'optimize', 'presets']
     assert 'data-eq-force' not in body
-    assert 'class="tab is-active" href="/v2" aria-current="page"' in body
+    assert 'class="tab is-active" href="/" aria-current="page"' in body
     assert 'class="tiles"' not in body and 'id="stats"' not in body
 
 
 def test_v2_home_tile_leads_to_equipment_screen():
     _setup_state(_state_for_equipment())
     with TestClient(app) as client:
-        body = client.get("/v2").text
-    assert 'class="tile tile-equipment" href="/v2/equipment"' in body
+        body = client.get("/").text
+    assert 'class="tile tile-equipment" href="/equipment"' in body
 
 
 def test_v2_equipment_legs_slot_is_planned_and_grey():
@@ -8950,7 +8950,7 @@ def test_v2_equipment_worn_item_row_and_broken_mark():
         body = client.get("/status", headers=_V2_EQ).text
     assert '<span class="item-bonus">+4 Stamina</span>' in body
     assert 'качество <b class="q q-high">83.80</b>' in body
-    assert '🔨 сломан' in body and '<a href="/v2/forge">Починить в Кузнице</a>' in body
+    assert '🔨 сломан' in body and '<a href="/forge">Починить в Кузнице</a>' in body
 
 
 def test_v2_equipment_candidates_sorted_with_verdicts():
@@ -8993,7 +8993,7 @@ def test_v2_equipment_unwear_blocked_when_inventory_full():
         body = client.get("/status", headers=_V2_EQ).text
     assert 'hx-post="/web/equipment/unwear"' not in body
     assert '<button type="button" class="btn btn-ghost btn-wide" disabled>Снять</button>' in body
-    assert '<a href="/v2/inventory">Освободить место</a>' in body
+    assert '<a href="/inventory">Освободить место</a>' in body
     assert 'hx-post="/web/equipment/wear"' in body                   # замена работает и при полном
 
 
@@ -9087,7 +9087,7 @@ def test_v2_equipment_optimize_buttons_show_current_bonus():
     assert re.search(r'\+4 <span aria-hidden="true">→</span>.*?<b>\+5</b>', pane, re.S)
     assert re.search(r'\+0 <span aria-hidden="true">→</span>.*?<b>\+6</b>', pane, re.S)
     assert pane.count('нет предметов') == 2 and pane.count('eq-opt-idle') == 2
-    assert 'Рюкзак подбор не трогает' in pane
+    assert 'подбор надевает лучший рюкзак' in pane
 
 
 def test_v2_equipment_presets_save_preview_load_delete():
@@ -9170,7 +9170,7 @@ def test_v2_equipment_preview_blocked_when_result_does_not_fit():
         body = client.post("/web/preset/preview_load", data={"name": "Без обуви"}, headers=_V2_EQ).text
         preview = body.split('id="eq-preview"', 1)[1].split('</section>', 1)[0]
         assert 'Не хватит места: после переодевания в инвентаре окажется 11 предметов, а помещается 10.' in preview
-        assert '<a href="/v2/inventory">Освободить место</a>' in preview
+        assert '<a href="/inventory">Освободить место</a>' in preview
         assert 'hx-post="/web/preset/load"' not in preview and '>Закрыть<' in preview
         assert 'eq-changes' in preview                                # что поменялось бы — видно
         # Сервер и правда отказал бы — и отказ виден на этом экране.
@@ -9337,7 +9337,7 @@ def _state_for_v2_forge():
 def test_v2_forge_screen_renders_tabs_and_lists():
     _setup_state(_state_for_v2_forge())
     with TestClient(app) as client:
-        response = client.get("/v2/forge")
+        response = client.get("/forge")
     assert response.status_code == 200
     body = response.text
     assert '<h1 class="screen-title">Кузница</h1>' in body
@@ -9355,8 +9355,8 @@ def test_v2_forge_screen_renders_tabs_and_lists():
 def test_v2_home_tile_leads_to_forge_screen():
     _setup_state(_state_for_v2_forge())
     with TestClient(app) as client:
-        body = client.get("/v2").text
-    assert 'class="tile tile-forge" href="/v2/forge"' in body
+        body = client.get("/").text
+    assert 'class="tile tile-forge" href="/forge"' in body
 
 
 def test_v2_forge_repair_rows_worst_first_with_worn_mark():
@@ -9591,8 +9591,8 @@ def test_v2_inventory_links_to_forge():
     _setup_state(state)
     with TestClient(app) as client:
         body = client.get("/status", headers=_V2_INV).text
-    assert '<a href="/v2/forge#craft">В Кузницу</a>' in body
-    assert '<a href="/v2/forge">Починить в Кузнице</a>' in body
+    assert '<a href="/forge#craft">В Кузницу</a>' in body
+    assert '<a href="/forge">Починить в Кузнице</a>' in body
 
 
 # ----- ревью 03.12.2026: «Кузница», недостающие случаи -----
@@ -9701,7 +9701,7 @@ def test_v2_forge_preview_blocked_when_result_has_no_room():
                            data={"item_a": "slot:finger_01", "item_b": "slot:finger_02"}, headers=_V2_FORGE).text
     preview = body.split('id="fg-preview"', 1)[1].split('</section>', 1)[0]
     assert 'Новый предмет некуда положить: инвентарь полон.' in preview
-    assert '<a href="/v2/inventory">Освободить место</a>' in preview
+    assert '<a href="/inventory">Освободить место</a>' in preview
     assert 'hx-post="/web/forge/craft"' not in preview and 'они будут сняты' in preview
     # Один из двух лежит в инвентаре — место освобождается, крафт доступен.
     state.inventory[0] = state.equipment.finger_02
@@ -9724,7 +9724,7 @@ def test_v2_home_repair_warning_links_to_forge_screen():
     _setup_state(state)
     with TestClient(app) as client:
         body = client.get("/status", headers=_V2_HEADERS).text
-    assert 'Сломано' in body and 'href="/v2/forge"' in body and '/#forge' not in body
+    assert 'Сломано' in body and 'href="/forge"' in body and '/#forge' not in body
 
 
 def test_v2_notice_banners_have_card_like_shadow():
@@ -9822,15 +9822,15 @@ def _ch_rows(block):
 def test_v2_character_screen_renders_and_tab_is_active():
     _setup_state(_state_for_character())
     with TestClient(app) as client:
-        response = client.get("/v2/character")
-        home = client.get("/v2").text
+        response = client.get("/character")
+        home = client.get("/").text
     assert response.status_code == 200
     body = response.text
     assert '<h1 class="screen-title">Персонаж</h1>' in body
     assert '"X-2Walks-UI": "v2:character"' in body.split("<body", 1)[1].split(">", 1)[0]
-    assert 'class="tab is-active" href="/v2/character" aria-current="page"' in body
+    assert 'class="tab is-active" href="/character" aria-current="page"' in body
     assert body.count('aria-current="page"') == 1
-    assert 'class="tab" href="/v2/character"' in home
+    assert 'class="tab" href="/character"' in home
     for block in ("ch-level", "ch-skills", "ch-steps", "ch-energy", "ch-streak", "ch-stats"):
         assert f'id="{block}"' in body
     # Порядок блоков — как в старом интерфейсе.
@@ -9990,7 +9990,7 @@ def test_v2_character_tab_badge_only_on_home():
         character = client.get("/status", headers=_V2_CH).text
     assert home.count('class="tab-badge"') == 1 and home.split('class="tab-badge"', 1)[1].startswith('>2<')
     # Счётчик — внутри вкладки «Персонаж», а не соседней.
-    tab = home.split('class="tab" href="/v2/character"', 1)[1].split('</a>', 1)[0]
+    tab = home.split('class="tab" href="/character"', 1)[1].split('</a>', 1)[0]
     assert 'class="tab-badge"' in tab and 'нераспределённых очков навыков' in tab
     # Не внутри значка: у неактивной вкладки он приглушён фильтром.
     assert tab.index('class="tab-badge"') > tab.index('</span></span>')   # после закрытия .tab-ico
@@ -10012,8 +10012,8 @@ def test_v2_links_to_character_screen():
     _setup_state(state)
     with TestClient(app) as client:
         home = client.get("/status", headers=_V2_HEADERS).text
-    assert '<a class="chip" href="/v2/character">' in home
-    assert '<a href="/v2/character" class="btn">🎯 Распределить очки</a>' in home
+    assert '<a class="chip" href="/character">' in home
+    assert '<a href="/character" class="btn">🎯 Распределить очки</a>' in home
     with TestClient(app) as client:
         character = client.get("/status", headers=_V2_CH).text
     assert 'Распределить очки' not in character           # на самом экране кнопка не нужна
@@ -10121,15 +10121,15 @@ def test_v2_triumphs_screen_renders_and_tab_is_active():
     from triumphs_data import TRIUMPHS
     _setup_state(_state_for_triumphs())
     with TestClient(app) as client:
-        response = client.get("/v2/triumphs")
-        home = client.get("/v2").text
+        response = client.get("/triumphs")
+        home = client.get("/").text
     assert response.status_code == 200
     body = response.text
     assert '<h1 class="screen-title">Достижения</h1>' in body
     assert '"X-2Walks-UI": "v2:triumphs"' in body.split("<body", 1)[1].split(">", 1)[0]
-    assert 'class="tab is-active" href="/v2/triumphs" aria-current="page"' in body
+    assert 'class="tab is-active" href="/triumphs" aria-current="page"' in body
     assert body.count('aria-current="page"') == 1
-    assert 'class="tab" href="/v2/triumphs"' in home
+    assert 'class="tab" href="/triumphs"' in home
     assert re.findall(r'data-tr-tab="(\w+)"', body) == ['all', 'unclaimed', 'seals']
     assert re.findall(r'data-tr-pane="(\w+)"', body) == ['all', 'unclaimed', 'seals']
     # На вкладке «Все» — каждое достижение каталога, по одному разу.
@@ -10270,7 +10270,7 @@ def test_v2_home_unclaimed_banner_links_to_screen_instead_of_collecting():
     with TestClient(app) as client:
         home = client.get("/status", headers=_V2_HEADERS).text
     banner = home.split('id="triumphs-unclaimed"', 1)[1].split('</section>', 1)[0]
-    assert '<a href="/v2/triumphs#unclaimed" class="btn">Посмотреть и собрать</a>' in banner
+    assert '<a href="/triumphs#unclaimed" class="btn">Посмотреть и собрать</a>' in banner
     assert 'claim_all' not in banner and '2 закрытых не собрано' in banner
 
 
@@ -10356,7 +10356,7 @@ def test_pages_disable_phone_number_detection():
     5 000 000») — отключено на всех страницах обоих интерфейсов."""
     _setup_state(_state_for_triumphs())
     with TestClient(app) as client:
-        for url in ("/v2", "/v2/triumphs", "/v2/character", "/"):
+        for url in ("/", "/triumphs", "/character", "/"):
             head = client.get(url).text.split("</head>", 1)[0]
             assert '<meta name="format-detection" content="telephone=no, date=no, address=no, email=no">' in head, url
 
@@ -10372,3 +10372,100 @@ def test_v2_triumphs_pin_button_uses_shadow_instead_of_border():
     rule = css.split('\n.tr-pin {', 1)[1].split('}', 1)[0]
     assert 'border: 0' in rule and 'box-shadow: 0 2px 0 #d3c8ab' in rule
     assert '.tr-pin.is-on { box-shadow: 0 3px 0 #1262b8' in css
+
+
+def test_v2_equipment_optimize_preview_includes_better_backpack():
+    state = _state_for_equipment()
+    state.equipment.back = _inv_item('backpack', 'c-grade', 'backpack_capacity', 2)
+    state.inventory.append(_inv_item('backpack', 'a-grade', 'backpack_capacity', 6))
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/loadout/preview", data={"characteristic": "stamina"}, headers=_V2_EQ).text
+        preview = body.split('id="eq-preview"', 1)[1].split('</section>', 1)[0]
+        assert '<span class="eq-change-slot">Спина</span>' in preview and '+6 слотов' in preview
+        client.post("/web/loadout/optimize", data={"characteristic": "stamina"}, headers=_V2_EQ)
+    assert state.equipment.back['grade'] == ['a-grade']
+
+
+# ----- 4.69.3: новый интерфейс по умолчанию, старый — /classic -----
+
+def test_root_is_new_interface_and_classic_is_old():
+    _setup_state()
+    with TestClient(app) as client:
+        new = client.get("/")
+        old = client.get("/classic")
+    assert new.status_code == 200 and old.status_code == 200
+    assert 'class="tiles"' in new.text and '"X-2Walks-UI": "v2"' in new.text
+    assert '<section id="stats">' in old.text and 'class="tiles"' not in old.text
+    # Ссылки между интерфейсами в подвалах.
+    assert '<a href="/classic">старый интерфейс</a>' in new.text
+    assert '<a href="/">новый интерфейс</a>' in old.text
+
+
+def test_every_screen_has_short_address():
+    from web.main import _V2_SCREENS
+    _setup_state()
+    with TestClient(app) as client:
+        for screen, meta in _V2_SCREENS.items():
+            if screen == "home":
+                continue
+            response = client.get(f"/{screen}")
+            assert response.status_code == 200, screen
+            assert f'<h1 class="screen-title">{meta["title"]}</h1>' in response.text, screen
+            assert f'"X-2Walks-UI": "v2:{screen}"' in response.text, screen
+
+
+def test_old_v2_addresses_redirect_to_new_ones():
+    """Старые закладки и ярлык на телефоне продолжают работать."""
+    _setup_state()
+    with TestClient(app) as client:
+        home = client.get("/v2", follow_redirects=False)
+        bank = client.get("/v2/bank", follow_redirects=False)
+        unknown = client.get("/v2/nope", follow_redirects=False)
+        followed = client.get("/v2/gym")
+    assert home.status_code == 302 and home.headers["location"] == "/"
+    assert bank.status_code == 302 and bank.headers["location"] == "/bank"
+    assert unknown.status_code == 404
+    assert followed.status_code == 200 and '<h1 class="screen-title">Спортзал</h1>' in followed.text
+
+
+def test_screen_routes_do_not_shadow_other_top_level_routes():
+    _setup_state()
+    with TestClient(app) as client:
+        assert client.get("/healthz").json()["status"] == "ok"
+        assert client.get("/status").status_code == 200
+        assert client.get("/no-such-page").status_code == 404
+
+
+def test_new_interface_links_use_short_addresses():
+    """В шаблонах нового интерфейса не осталось ссылок на /v2."""
+    import re as _re
+    folder = Path(__file__).resolve().parent.parent / "web" / "templates" / "v2"
+    for path in folder.glob("*.html"):
+        text = path.read_text(encoding="utf-8")
+        assert not _re.search(r'href="/v2(/|")', text), path.name
+    _setup_state()
+    with TestClient(app) as client:
+        home = client.get("/status", headers=_V2_HEADERS).text
+        bank = client.get("/status", headers={"X-2Walks-UI": "v2:bank"}).text
+    assert 'class="tile tile-bank" href="/bank"' in home and 'class="tab is-active" href="/"' in home
+    assert '<a class="back" href="/"' in bank
+
+
+def test_classic_keeps_inventory_sort():
+    _setup_state()
+    with TestClient(app) as client:
+        body = client.get("/classic?sort=grade").text
+    assert 'hx-get="/reload?sort=grade"' in body or 'sort=grade' in body
+    _setup_state(_state_for_inventory())          # форма сортировки — когда есть предметы
+    with TestClient(app) as client:
+        fragment = client.get("/status").text
+    assert '<form method="get" action="/classic"' in fragment
+
+
+def test_screen_keys_do_not_clash_with_top_level_routes():
+    """Маршрут экрана `/<ключ>` регистрируется раньше `/status`, `/reload` и
+    прочих — ключ, совпавший с ними, молча перехватил бы чужой адрес."""
+    from web.main import _V2_SCREENS
+    reserved = {"status", "reload", "classic", "healthz", "static", "web", "api", "v2"}
+    assert not reserved & set(_V2_SCREENS)

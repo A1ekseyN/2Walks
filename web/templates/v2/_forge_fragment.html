@@ -1,4 +1,4 @@
-{# Экран «Кузница» нового интерфейса (/v2/forge). Рендерится в #status-bar: при
+{# Экран «Кузница» нового интерфейса (/forge). Рендерится в #status-bar: при
    загрузке страницы и как ответ на действие, пришедшее с этого экрана
    (заголовок X-2Walks-UI: v2:forge). Данные — `v2.forge` (_build_v2_forge_view)
    поверх того же `_build_forge_view`, что у секции «Кузница» старого интерфейса.
@@ -31,7 +31,7 @@
         <span class="bank-rate bank-rate-off"><span aria-hidden="true">🔒</span> закрыта</span>
     </div>
     <p class="hint">Кузница чинит предметы и объединяет два одинаковых в один грейдом выше. Откроется, когда прокачаешь любой из навыков: <b>Forge Steps Saving</b>, <b>Forge Money Saving</b>, <b>Forge Repair Quality</b> или <b>Forge Speed</b>.</p>
-    <a href="/v2/gym" class="btn btn-ghost btn-wide bank-gym" data-remember-set="gym-group" data-remember-value="forge">В Спортзал</a>
+    <a href="/gym" class="btn btn-ghost btn-wide bank-gym" data-remember-set="gym-group" data-remember-value="forge">В Спортзал</a>
 </section>
 {% else %}
 
@@ -184,7 +184,7 @@
         {% elif p.short %}
         <p class="hint hint-warn">Не хватает ресурсов.</p>
         {% elif p.no_room %}
-        <p class="hint hint-warn">Новый предмет некуда положить: инвентарь полон. <a href="/v2/inventory">Освободить место</a></p>
+        <p class="hint hint-warn">Новый предмет некуда положить: инвентарь полон. <a href="/inventory">Освободить место</a></p>
         {% endif %}
         <div class="item-actions">
             {% if p.can_afford %}

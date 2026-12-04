@@ -1,4 +1,4 @@
-{# Главный экран нового интерфейса (/v2). Рендерится в #status-bar: при первом
+{# Главный экран нового интерфейса (/). Рендерится в #status-bar: при первом
    GET /v2, через GET /reload и как ответ ЛЮБОГО mutation-endpoint'а, если
    запрос пришёл с заголовком X-2Walks-UI: v2 (см. _render_dashboard_or_stale).
    Контекст — тот же, что у _status_fragment.html, плюс `v2` (_build_v2_view).
@@ -7,7 +7,7 @@
 {% import "v2/_macros.html" as ui with context %}
 
 <header class="topbar">
-    <a class="logo" href="/v2" aria-label="2Walks">
+    <a class="logo" href="/" aria-label="2Walks">
         {% if v2.logo %}<img src="{{ v2.logo }}" alt="2Walks">{% else %}<span class="logo-2">2</span><span class="logo-w">Walks</span> <span class="logo-shoe" aria-hidden="true">👟</span>{% endif %}
     </a>
     {% if triumphs_view.title %}
@@ -28,7 +28,7 @@
         {# Сначала посмотреть, что собираешь, — сбор на экране достижений
            (решение владельца): ссылка открывает его на вкладке «Несобранные». #}
         <div class="btn-row">
-            <a href="/v2/triumphs#unclaimed" class="btn">Посмотреть и собрать</a>
+            <a href="/triumphs#unclaimed" class="btn">Посмотреть и собрать</a>
         </div>
     </div>
 </section>
@@ -92,7 +92,7 @@
                 <div class="stat-ico">{{ ui.icon(v2.icons.level, '⭐') }}</div>
                 <div class="stat-body">
                     <div class="stat-line">
-                        <span class="stat-name">Уровень{% if char_level_up_skills > 0 %} <a class="chip" href="/v2/character">+{{ char_level_up_skills }} очк.</a>{% endif %}</span>
+                        <span class="stat-name">Уровень{% if char_level_up_skills > 0 %} <a class="chip" href="/character">+{{ char_level_up_skills }} очк.</a>{% endif %}</span>
                         <span class="stat-val">{{ char_level }}</span>
                     </div>
                     <div class="bar-with-pct">
@@ -127,7 +127,7 @@
             </div>
 
             {% if low_quality_warning.broken or low_quality_warning.low %}
-            <a class="stats-warn" href="/v2/forge">
+            <a class="stats-warn" href="/forge">
                 {% if low_quality_warning.broken %}<span class="err">🔨 Сломано: {{ low_quality_warning.broken|length }}</span>{% endif %}
                 {% if low_quality_warning.low %}<span>⚠ Требует ремонта: {{ low_quality_warning.low|length }}</span>{% endif %}
             </a>

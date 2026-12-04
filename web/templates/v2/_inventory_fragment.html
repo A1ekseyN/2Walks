@@ -1,4 +1,4 @@
-{# Экран «Инвентарь» нового интерфейса (/v2/inventory). Рендерится в
+{# Экран «Инвентарь» нового интерфейса (/inventory). Рендерится в
    #status-bar: при загрузке страницы и как ответ на действие, пришедшее с этого
    экрана (заголовок X-2Walks-UI: v2:inventory). Данные — `v2.inventory`
    (_build_v2_inventory_view) поверх того же `inventory_view`, что у секции
@@ -76,12 +76,12 @@
         </summary>
         <div class="vac-open item-open">
             {% if it.broken %}
-            <p class="hint hint-warn">Сломанный предмет не даёт бонуса. <a href="/v2/forge">Починить в Кузнице</a></p>
+            <p class="hint hint-warn">Сломанный предмет не даёт бонуса. <a href="/forge">Починить в Кузнице</a></p>
             {% endif %}
             {% if it.duplicate %}
             <p class="item-dup"><b>Дубль.</b> Есть не хуже: {{ it.duplicate }}.{% if it.broken %} Он не понадобится и после ремонта.{% endif %}</p>
             {% elif it.craft_pair %}
-            <p class="item-craft"><b>Пара для крафта:</b> два таких предмета дают один грейдом выше. <a href="/v2/forge#craft">В Кузницу</a></p>
+            <p class="item-craft"><b>Пара для крафта:</b> два таких предмета дают один грейдом выше. <a href="/forge#craft">В Кузницу</a></p>
             {% endif %}
             {% for c in it.compare %}
             <p class="item-compare">
@@ -115,7 +115,7 @@
 {% else %}
 <section class="card panel">
     <p class="hint">Инвентарь пуст. Предметы находят в приключениях.</p>
-    <a href="/v2/adventure" class="btn btn-wide inv-empty-link">В Приключение</a>
+    <a href="/adventure" class="btn btn-wide inv-empty-link">В Приключение</a>
 </section>
 {% endif %}
 

@@ -203,11 +203,54 @@ def test_find_optimal_loadout_legs_always_none():
     assert 'legs' in result  # ключ присутствует
 
 
-def test_find_optimal_loadout_includes_all_seven_slots():
+def test_find_optimal_loadout_includes_all_slots_with_backpack():
+    """С 0.2.7y подбор заполняет и слот «Спина» (лучший рюкзак)."""
     s = _state_with_items()
     result = find_optimal_loadout(s, 'stamina')
     assert set(result.keys()) == {'head', 'neck', 'torso', 'finger_01',
-                                   'finger_02', 'legs', 'foots'}
+                                   'finger_02', 'legs', 'foots', 'back'}
+
+
+def _backpack(grade, quality=50.0):
+    return {'item_name': ['backpack'], 'item_type': ['backpack'], 'grade': [grade],
+            'characteristic': ['backpack_capacity'], 'bonus': [2], 'quality': [quality], 'price': [10]}
+
+
+def test_optimizer_puts_on_best_backpack_for_any_characteristic():
+    """Решение владельца 04.12.2026: подбор надевает лучший рюкзак."""
+    from loadout import apply_loadout
+    s = GameState.default_new_game()
+    worn = _backpack('c-grade')                     # +2 слота
+    better = _backpack('a-grade')                   # +6 слотов
+    best_broken = _backpack('s+grade', quality=0)   # сломанный — 0 слотов
+    s.equipment.back = worn
+    s.inventory = [better, best_broken]
+    for characteristic in ('stamina', 'energy_max', 'speed_skill', 'luck'):
+        assert find_optimal_loadout(s, characteristic)['back'] is better
+    success, _ = apply_loadout(s, find_optimal_loadout(s, 'luck'))
+    assert success and s.equipment.back is better and worn in s.inventory
+
+
+def test_optimizer_keeps_backpack_when_nothing_better():
+    s = GameState.default_new_game()
+    worn = _backpack('a-grade', quality=20.0)
+    s.equipment.back = worn
+    s.inventory = [_backpack('a-grade', quality=90.0), _backpack('c-grade')]
+    assert find_optimal_loadout(s, 'stamina')['back'] is worn       # равные слоты — не меняем
+    s.equipment.back = None
+    s.inventory = [_backpack('b-grade', quality=40.0), _backpack('b-grade', quality=80.0)]
+    assert find_optimal_loadout(s, 'stamina')['back'] is s.inventory[1]   # пустой слот — лучший из равных
+    s.inventory = []
+    assert find_optimal_loadout(s, 'stamina')['back'] is None
+
+
+def test_preset_does_not_touch_backpack():
+    from loadout import resolve_preset_to_loadout, save_preset
+    s = GameState.default_new_game()
+    s.equipment.back = _backpack('c-grade')
+    save_preset(s, 'p')
+    target, _ = resolve_preset_to_loadout(s, 'p')
+    assert 'back' not in target
 
 
 def test_find_optimal_loadout_raises_on_unsupported_characteristic():

@@ -1054,7 +1054,7 @@
         {% if inventory_view['items'] %}
         {# 4.48.6 — Sort dropdown. Server-side reorder через onchange submit
            (без JS-сортировки чтобы сохранить orig_index связь с state.inventory). #}
-        <form method="get" action="/" style="margin: 0.5rem 0;">
+        <form method="get" action="/classic" style="margin: 0.5rem 0;">
             <label style="display: inline-block; margin-right: 0.5rem; font-size: 0.85em;">Сортировка:</label>
             <select name="sort" onchange="this.form.submit()"
                     style="display: inline-block; width: auto; padding: 0.2rem 0.4rem; font-size: 0.85em;">

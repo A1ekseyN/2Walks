@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import RedirectResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
@@ -320,7 +320,7 @@ def _render_dashboard_or_stale(request: Request, template_name: str,
         if template_name == "_status_fragment.html":
             return _stale_response()
         return _stale_response_full_page()
-    # Новый интерфейс (/v2): его HTMX-запросы помечены заголовком, и все
+    # Новый интерфейс: его HTMX-запросы помечены заголовком, и все
     # существующие endpoint'ы отдают ему свой фрагмент вместо старого.
     # Заголовок называет и экран (`v2` — главный, `v2:work` — «Работа»): ответ
     # на действие перерисовывает тот экран, с которого оно пришло.
@@ -1327,7 +1327,7 @@ def _build_low_quality_warning(state) -> dict:
 
 
 # ----------------------------------------------------------------------------
-# Новый интерфейс — /v2 (4.69). Живёт РЯДОМ со старым (GET /), на тех же
+# Новый интерфейс (4.69; по умолчанию с 0.2.7z — `/`, старый — `/classic`). На тех же
 # endpoint'ах и том же `_dashboard_context`: отличается только шаблонами.
 #
 # Как фрагмент попадает в нужный интерфейс: страница помечает все свои
@@ -1336,7 +1336,7 @@ def _build_low_quality_warning(state) -> dict:
 # точка рендера — подменяет `_status_fragment.html` на фрагмент этого экрана
 # (`_V2_SCREENS`). Поэтому ни один mutation-endpoint про v2 не знает.
 #
-# Экраны — отдельные страницы (`/v2`, `/v2/work`, …), переход между ними —
+# Экраны — отдельные страницы (`/`, `/work`, …), переход между ними —
 # обычная ссылка. Чтобы каждый переход не запускал синхронизацию с Sheets
 # (2–5 сек overlay), страница после загрузки зовёт дешёвый `GET /status`, если
 # последний успешный reload был меньше `_V2_SYNC_FRESH_SEC` назад, и полный
@@ -1352,7 +1352,7 @@ _V2_IMG_DIR = Path(__file__).parent / "static" / "v2" / "img"
 _V2_IMG_EXTENSIONS = ("webp", "png", "jpg")
 
 
-# Экраны нового интерфейса: ключ — имя в адресе (`/v2/<ключ>`) и в заголовке
+# Экраны нового интерфейса: ключ — имя в адресе (`/<ключ>`) и в заголовке
 # (`v2:<ключ>`). Новый экран = запись здесь + фрагмент + ветка в `_build_v2_view`.
 _V2_SCREENS: dict[str, dict[str, str]] = {
     "home": {"fragment": "v2/_home_fragment.html", "title": "2Walks"},
@@ -2730,7 +2730,7 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
     в секцию старого интерфейса (`/#gym`).
     """
     def link(key: str) -> str:
-        return f"/v2/{key}" if key in _V2_SCREENS else f"/#{key}"
+        return _v2_path(key) if key in _V2_SCREENS else f"/classic#{key}"
 
     def tile(key: str, label: str, emoji: str, badge: str = "", debt: str = "") -> dict:
         # `debt` — второй значок, красный, в нижнем углу (долг по кредиту).
@@ -2765,7 +2765,7 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
     # Экраны локаций открываются «из» главного — подсвечена вкладка «Главная»;
     # у экрана-вкладки («Инвентарь») подсвечена своя.
     tabs: list[dict] = [
-        {"key": "home", "label": "Главная", "emoji": "🏠", "href": "/v2"},
+        {"key": "home", "label": "Главная", "emoji": "🏠", "href": "/"},
         {"key": "character", "label": "Персонаж", "emoji": "👤", "href": link("character")},
         {"key": "inventory", "label": "Инвентарь", "emoji": "🎒", "href": link("inventory")},
         {"key": "triumphs", "label": "Достижения", "emoji": "🏆", "href": link("triumphs")},
@@ -2863,18 +2863,52 @@ def _v2_shell(request: Request, screen: str):
     return _render_dashboard_or_stale(request, "v2/shell.html", context)
 
 
-@app.get("/v2", response_class=HTMLResponse)
+# 4.69.3 (0.2.7z) — новый интерфейс по умолчанию. Адреса: `/` — главный экран,
+# `/<экран>` (`/bank`, `/gym`, …) — экраны, `/classic` — старый интерфейс.
+# Прежние адреса `/v2` и `/v2/<экран>` перенаправляют на новые: старые
+# закладки и ярлык на телефоне продолжают работать. Перенаправление временное
+# (302) — браузер его не запоминает навсегда, если адреса поменяются снова.
+
+
+def _v2_path(screen: str) -> str:
+    """Адрес экрана нового интерфейса: главный — `/`, остальные — `/<экран>`."""
+    return "/" if screen == "home" else f"/{screen}"
+
+
+@app.get("/", response_class=HTMLResponse)
 async def dashboard_v2(request: Request):
-    """Главный экран нового интерфейса."""
+    """Главный экран (новый интерфейс; с 0.2.7z — по умолчанию)."""
     return _v2_shell(request, "home")
 
 
-@app.get("/v2/{screen}", response_class=HTMLResponse)
-async def screen_v2(request: Request, screen: str):
-    """Экран локации нового интерфейса (`/v2/work`). Неизвестный экран — 404."""
+def _make_screen_route(screen: str):
+    async def screen_page(request: Request):
+        return _v2_shell(request, screen)
+    screen_page.__name__ = f"screen_{screen}"
+    screen_page.__doc__ = f"Экран «{_V2_SCREENS[screen]['title']}» нового интерфейса."
+    return screen_page
+
+
+# По маршруту на каждый экран — явно, а не `/{screen}`: такой шаблон перехватил
+# бы любые адреса верхнего уровня, объявленные ниже (`/status`, `/reload`, …).
+for _screen in _V2_SCREENS:
+    if _screen != "home":
+        app.add_api_route(_v2_path(_screen), _make_screen_route(_screen),
+                          methods=["GET"], response_class=HTMLResponse)
+
+
+@app.get("/v2")
+async def legacy_v2_home():
+    """Прежний адрес нового интерфейса → `/`."""
+    return RedirectResponse("/", status_code=302)
+
+
+@app.get("/v2/{screen}")
+async def legacy_v2_screen(screen: str):
+    """Прежний адрес экрана (`/bank`) → `/bank`. Неизвестный экран — 404."""
     if screen not in _V2_SCREENS or screen == "home":
         raise HTTPException(status_code=404, detail="Нет такого экрана")
-    return _v2_shell(request, screen)
+    return RedirectResponse(_v2_path(screen), status_code=302)
 
 
 @app.get("/healthz")
@@ -2887,9 +2921,10 @@ async def healthz():
     })
 
 
-@app.get("/", response_class=HTMLResponse)
+@app.get("/classic", response_class=HTMLResponse)
 async def dashboard(request: Request, sort: str = 'default'):
-    """Главная страница — лёгкий shell, мгновенный рендер (4.48.5.5 / async-reload).
+    """Старый интерфейс (до 0.2.7z жил на `/`) — лёгкий shell, мгновенный рендер
+    (4.48.5.5 / async-reload).
 
     **Раньше** GET / синхронно блокировался на `try_reload_state()` (2-5 Sheets
     round-trip'ов, особенно на смене дня → persist), и страница «зависала» с
@@ -5046,7 +5081,7 @@ def _forge_item_key(state, item: dict, slot_attr: Optional[str]) -> Optional[str
 def _build_forge_view(state, include_lists_when_active: bool = False) -> dict:
     """Pre-compute UI данные для секции Кузницы.
 
-    `include_lists_when_active` — для экрана `/v2/forge`: при идущей операции
+    `include_lists_when_active` — для экрана `/forge`: при идущей операции
     тоже отдать списки ремонта и крафта (планировать следующую), а не пустые,
     как в старом интерфейсе. `active` / `active_session` при этом те же.
 

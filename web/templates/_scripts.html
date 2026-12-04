@@ -196,7 +196,7 @@
            сохраняет серверный текст спиннера ("новый день" / "синхронизация"). */
         const cfg = e.detail && e.detail.requestConfig;
         const isReload = cfg && typeof cfg.path === "string" && cfg.path.indexOf("/reload") === 0;
-        /* GET /status — дешёвый рендер из памяти (переход между экранами /v2,
+        /* GET /status — дешёвый рендер из памяти (переход между экранами нового интерфейса,
            кнопки «Отмена»): ничего не сохраняется, overlay не показываем. */
         const verb = cfg && typeof cfg.verb === "string" ? cfg.verb.toLowerCase() : "get";
         const isQuiet = verb === "get" && cfg && typeof cfg.path === "string" && cfg.path.indexOf("/status") === 0;
@@ -221,7 +221,7 @@
     window.addEventListener("pageshow", (e) => {
         if (!e.persisted) return;
         releaseMutationGuard();
-        /* Между старым и новым (/v2) интерфейсом игрок ходит ссылками: уходя,
+        /* Между старым (/classic) и новым интерфейсом игрок ходит ссылками: уходя,
            beforeunload вешает body.navigating; при возврате «Назад» страница
            восстанавливается из bfcache с этим классом — снимаем overlay. */
         document.body.classList.remove("navigating", "htmx-saving");
@@ -231,7 +231,7 @@
            устаревшей строке попало бы в другой предмет. Подтягиваем свежий
            фрагмент. Путь берём у load-триггера страницы (у старого интерфейса
            в нём ?sort=; у /v2 — data-reload-path: его load-запрос может быть
-           дешёвым /status, а после bfcache нужна полная синхронизация), заголовки — из hx-headers на <body> (метка /v2). */
+           дешёвым /status, а после bfcache нужна полная синхронизация), заголовки — из hx-headers на <body> (метка нового интерфейса). */
         const trigger = document.querySelector('[hx-trigger="load"][hx-get]');
         let headers = {};
         try { headers = JSON.parse(document.body.getAttribute("hx-headers") || "{}"); } catch (err) { headers = {}; }
@@ -338,7 +338,7 @@
         }
     });
 
-    /* Переход из нового интерфейса (/v2) по ссылке вида /#work: раскрываем
+    /* Переход в старый интерфейс по ссылке вида /classic#work: раскрываем
        нужную секцию ОДИН раз. Сначала на загрузке (контент из памяти), затем
        после первого swap'а GET /reload — он перерисовывает #status-bar и
        секция снова свёрнута; тогда же прокручиваем к ней. Дальше не трогаем:
