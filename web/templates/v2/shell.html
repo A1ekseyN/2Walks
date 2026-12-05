@@ -26,6 +26,9 @@
     {% if away_report and away_report.has_events %}
     <section id="away-report" class="notes">
         <div class="note" style="--note: #3b82f6;">
+            {# Закрыть отчёт: блок просто убирается со страницы (app.js) — он
+               одноразовый, сервер его уже не покажет до следующего запуска. #}
+            <span class="note-close"><button type="button" data-away-close aria-label="Закрыть">×</button></span>
             <strong>🕒 Пока тебя не было</strong>
             <small>Последний вход: {{ away_report.since_dt }} · прошло {{ away_report.elapsed_label }}</small>
             <ul>

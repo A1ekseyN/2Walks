@@ -264,7 +264,8 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
     position: relative;
     padding: 12px 40px 12px 16px;
     border-radius: 16px;
-    border-left: 6px solid var(--note);
+    /* Цветной полосы слева нет (0.2.9a, просьба владельца): на синем фоне
+       страницы она терялась. Предупреждения и ошибки отличаются фоном. */
     background: #fff;
     /* Как у карточек и плиток: плотная «подставка» снизу + мягкая тень. Одной
        мягкой тени на синем фоне почти не видно. */
@@ -1093,6 +1094,70 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 .tr-backfill { margin: 14px 0 0; text-align: center; }
 
 /* ====================== Экран «Приключение» ====================== */
+/* Карта приключений: фон + точки прогулок поверх (координаты в процентах). */
+.adv-map { padding: 6px; overflow: hidden; margin-bottom: var(--gap); }
+.adv-map-view {
+    /* Пропорция — как у картинки карты (360×514): на iPhone карта занимает экран
+       от полоски ресурсов почти до вкладок. Менять только вместе с картинкой. */
+    position: relative; aspect-ratio: 360 / 514; border-radius: 16px; overflow: hidden;
+    background: linear-gradient(#9fdcff, #8fd96a) center / cover no-repeat;
+}
+.map-home, .map-node { position: absolute; transform: translate(-50%, -50%); }
+.map-home {
+    font-size: 24px; line-height: 1; text-decoration: none; z-index: 1;
+    padding: 6px; -webkit-tap-highlight-color: transparent;      /* зона нажатия крупнее значка */
+    filter: drop-shadow(0 1px 0 rgba(0, 0, 0, 0.25));
+}
+.map-home:active { transform: translate(-50%, -46%); }
+.map-node { display: grid; justify-items: center; gap: 1px; text-decoration: none; color: var(--navy); }
+button.map-node { margin: 0; padding: 0; border: 0; background: none; font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.map-dot {
+    width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+    background: #fff; border: 2.5px solid var(--navy); font-size: 21px; line-height: 1;
+    box-shadow: 0 2px 0 var(--navy), 0 4px 8px rgba(20, 36, 74, 0.25); overflow: hidden;
+}
+.map-dot img { width: 100%; height: 100%; object-fit: cover; }
+.map-label {
+    padding: 0 5px; border-radius: 999px; background: rgba(255, 255, 255, 0.88);
+    font-size: 11.5px; font-weight: 900; line-height: 1.35; white-space: nowrap;
+}
+.map-node.is-locked .map-dot { background: #d9dde6; border-color: #7c879c; box-shadow: 0 2px 0 #7c879c; font-size: 15px; }
+.map-node.is-locked .map-label { color: #5c6880; background: rgba(255, 255, 255, 0.7); }
+.map-node.is-current .map-dot { background: var(--gold); box-shadow: 0 2px 0 var(--navy), 0 0 0 4px rgba(255, 201, 40, 0.55); }
+button.map-node:active .map-dot { transform: translateY(2px); box-shadow: 0 0 0 var(--navy); }
+/* Выбранная на карте точка — синее кольцо (жёлтое занято идущей прогулкой). */
+.map-node.is-picked .map-dot { box-shadow: 0 2px 0 var(--navy), 0 0 0 4px rgba(30, 134, 240, 0.75); }
+.map-node.is-picked .map-label { background: var(--blue); color: #fff; }
+/* Карточка выбранной прогулки под картой. */
+/* Карточка лежит поверх карты: у нижнего края (по умолчанию) или у верхнего
+   (.is-top — когда выбрана точка из нижней половины). */
+.adv-pick {
+    position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 3; margin: 0;
+    display: grid; gap: 10px; max-height: calc(100% - 16px); overflow-y: auto;
+    box-shadow: 0 5px 0 rgba(12, 40, 95, 0.25), 0 12px 24px rgba(12, 40, 95, 0.3);
+}
+.adv-pick.is-top { bottom: auto; top: 8px; }
+.adv-pick[hidden] { display: none; }
+/* Шапка карточки: ‹ счётчик › … × */
+/* Стрелки и счётчик — по центру карточки; крестик — отдельно в правом углу. */
+.adv-nav { position: relative; display: flex; align-items: center; justify-content: center; gap: 8px; margin: -4px 0 0; }
+.adv-step {
+    width: 40px; height: 36px; margin: 0; border: 0; border-radius: 12px; cursor: pointer;
+    background: #fff; color: var(--navy); font: inherit; font-size: 24px; font-weight: 900; line-height: 1;
+    box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12);
+}
+.adv-step:not(:disabled):active { transform: translateY(1px); box-shadow: 0 1px 0 #d3c8ab; }
+.adv-step:disabled { opacity: 0.35; box-shadow: none; cursor: default; }
+.adv-count { min-width: 56px; text-align: center; font-size: 13px; font-weight: 800; color: var(--muted); font-variant-numeric: tabular-nums; }
+.adv-pick-close {
+    position: absolute; right: -8px; top: 0; width: 40px; height: 36px; margin: 0;
+    border: 0; background: none; color: var(--muted); font-size: 26px; line-height: 1; cursor: pointer;
+}
+/* Свайп по карточке — горизонтальный жест наш, вертикальная прокрутка остаётся. */
+.adv-pick { touch-action: pan-y; }
+.adv-pick > *, .adv-pane > * { margin: 0; }
+.adv-pane { display: grid; gap: 10px; }
+.adv-pane[hidden] { display: none; }
 .vac-art-walk { background: linear-gradient(160deg, #6ec6f3, #a7e19a); }
 .walk-locked {
     display: flex;
@@ -1110,7 +1175,7 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 .rate-short { color: var(--danger); }
 .walk-done { margin: 10px 0; }
 /* Шансы на находку: по плашке на грейд, в ряд сколько влезет. */
-.odds { display: grid; grid-template-columns: repeat(auto-fit, minmax(54px, 1fr)); gap: 6px; }
+.odds { display: grid; grid-template-columns: repeat(auto-fit, minmax(54px, 1fr)); gap: 6px; padding-bottom: 3px; }
 .odd {
     min-width: 0;
     display: flex;
@@ -1121,7 +1186,24 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
     border-radius: 12px;
     background: #efe7d3;
     font-variant-numeric: tabular-nums;
+    /* Тень-«подставка», как у плашки цены в «Кузнице» (0.2.9b, просьба владельца). */
+    box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12);
 }
+/* Шансы находки строками: грейд слева, процент справа («было → стало» при бонусе). */
+.odds-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; padding-bottom: 3px; }
+.odds-row {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+    padding: 7px 12px; border-radius: 12px; background: #efe7d3;
+    box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12);
+}
+.odds-name { font-size: 14px; font-weight: 800; color: var(--muted); white-space: nowrap; }
+.odds-val { font-size: clamp(14px, 4vw, 16px); font-weight: 900; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.odds-base { font-weight: 800; color: var(--muted); }
+.odds-total { background: #e6dcc0; }
+.odds-total .odds-name { color: var(--ink); }
+.odds-note { margin: 0; font-size: 12.5px; }
+.adv-odds { display: grid; gap: 10px; }
+.adv-odds > * { margin: 0; }
 .odd b { font-size: 11px; font-weight: 800; color: var(--muted); white-space: nowrap; }
 .odd span { font-size: clamp(13px, 3.7vw, 15px); font-weight: 900; }
 

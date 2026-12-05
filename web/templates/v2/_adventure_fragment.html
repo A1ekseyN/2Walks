@@ -6,11 +6,103 @@
    Действие — тот же endpoint: POST /web/adventure/start. #}
 {% import "v2/_macros.html" as ui with context %}
 
+{# Шансы находки строками: слева грейд, справа процент. Если есть бонус за
+   пустые заходы — «было → стало»: первая цифра с учётом удачи, вторая (зелёная)
+   с учётом прошлых попыток; под строками — откуда прибавка. Последняя строка —
+   шанс найти хоть что-нибудь. #}
+{% macro odds_rows(w) -%}
+{% if w.odds %}
+<ul class="odds-rows">
+    {% for r in w.odds.rows %}
+    <li class="odds-row{% if r.total %} odds-total{% endif %}">
+        <span class="odds-name">{{ r.label }}</span>
+        <span class="odds-val">{% if r.boosted %}<span class="odds-base">{{ r.base }}</span> <span aria-hidden="true">→</span><span class="sr-only"> с бонусом </span> <b class="cmp-up">{{ r.now }}</b>{% else %}<b>{{ r.now }}</b>{% endif %}</span>
+    </li>
+    {% endfor %}
+</ul>
+{% if w.odds.note %}<p class="hint odds-note">{{ w.odds.note }}</p>{% endif %}
+{% endif %}
+{%- endmacro %}
+
 {{ ui.screen_header(v2.title) }}
 
 {% include "v2/_notices.html" %}
 
 {% set a = v2.adventure %}
+
+{% set map_block %}
+{# Карта приключений: фон-картинка и точки прогулок поверх (координаты в
+   процентах — `_V2_ADVENTURE_MAP`). Нажатие на точку показывает карточку этой
+   прогулки прямо под картой (app.js: data-map-pick → data-map-pane), страница
+   не прокручивается. Закрытая точка тоже нажимается — в карточке условие
+   открытия. Идущая подсвечена; пока идёт прогулка, точки не нажимаются.
+   Карта высокая (3:4) — занимает экран между шапкой и вкладками; список
+   прогулок — ниже, прокруткой. При открытии экрана ничего не выбрано и
+   карточки нет (решение владельца). Карточка выезжает ПОВЕРХ карты: сверху,
+   если выбрана точка из нижней половины, и снизу — если из верхней
+   (data-map-card), так выбранная точка остаётся видна. Закрыть — крестик или
+   повторное нажатие на точку. #}
+<section class="card adv-map" aria-label="Карта приключений">
+    <div class="adv-map-view"{% if a.map.img %} style="background-image: url('{{ a.map.img }}')"{% endif %}>
+        {# Дом в начале тропы — ссылка на главный экран. #}
+        <a class="map-home" href="/" style="left: {{ a.map.home.x }}%; top: {{ a.map.home.y }}%" aria-label="На главный экран"><span aria-hidden="true">🏠</span></a>
+        {% for n in a.map.nodes %}
+        {% set cls = 'is-locked' if n.locked else ('is-current' if n.current else 'is-open') %}
+        {% if a.active %}
+        <span class="map-node {{ cls }}" style="left: {{ n.x }}%; top: {{ n.y }}%"
+              title="{{ n.title }}{% if n.locked %} — закрыто{% endif %}">
+            <span class="map-dot">{% if n.locked %}<span aria-hidden="true">🔒</span>{% elif n.img %}<img src="{{ n.img }}" alt="">{% else %}<span aria-hidden="true">{{ n.emoji }}</span>{% endif %}</span>
+            <span class="map-label">{{ n.label }}</span>
+        </span>
+        {% else %}
+        <button type="button" class="map-node {{ cls }}" data-map-pick="{{ n.name }}" data-map-card="{{ n.card_at }}" aria-pressed="false"
+                style="left: {{ n.x }}%; top: {{ n.y }}%" aria-label="{{ n.title }}{% if n.locked %} — закрыто{% endif %}">
+            <span class="map-dot">{% if n.locked %}<span aria-hidden="true">🔒</span>{% elif n.img %}<img src="{{ n.img }}" alt="">{% else %}<span aria-hidden="true">{{ n.emoji }}</span>{% endif %}</span>
+            <span class="map-label">{{ n.label }}</span>
+        </button>
+        {% endif %}
+        {% endfor %}
+        {% if not a.active %}
+        {# Карточка выбранной прогулки. Все семь готовит сервер, показывается одна —
+           без запроса. Без JS карточки скрыты, работает список ниже. #}
+        <div class="card panel adv-pick" data-map-panes hidden>
+            {# Шапка карточки: листание прогулок стрелками (и свайпом по карточке —
+               app.js), счётчик «N из M», крестик. На краях стрелка гаснет. #}
+            <div class="adv-nav">
+                <button type="button" class="adv-step" data-map-step="-1" aria-label="Предыдущая прогулка">‹</button>
+                <span class="adv-count" data-map-count aria-live="polite"></span>
+                <button type="button" class="adv-step" data-map-step="1" aria-label="Следующая прогулка">›</button>
+                <button type="button" class="adv-pick-close" data-map-close aria-label="Закрыть карточку прогулки">×</button>
+            </div>
+            {% for w in a.walks %}
+            <div class="adv-pane" data-map-pane="{{ w.name }}" hidden>
+                <h2 class="panel-title">{% if w.locked %}<span aria-hidden="true">🔒</span> {% endif %}{{ w.label }}</h2>
+                {% if w.locked %}
+                <p class="hint">{% if w.unlock_bar %}<span class="walk-bar">{{ w.unlock_bar }}</span> {% endif %}{{ w.unlock_hint }}</p>
+                {% else %}
+                <span class="vac-rates walk-rates">
+                    <span{% if w.missing.steps > 0 %} class="rate-short"{% endif %}>{{ ui.mini("🏃") }} {{ ui.num(w.cost_steps) }}</span>
+                    <span{% if w.missing.energy > 0 %} class="rate-short"{% endif %}>{{ ui.mini("🔋") }} {{ w.cost_energy }}</span>
+                    <span>🕑 {{ format_minutes(w.cost_time_min) }}</span>
+                </span>
+                {{ odds_rows(w) }}
+                <p class="hint walk-done">Пройдено раз: <b>{{ w.done_count }}</b></p>
+                {% if w.can_afford %}
+                <form hx-post="/web/adventure/start" hx-target="#status-bar" hx-swap="innerHTML" class="walk-form">
+                    <input type="hidden" name="adv_name" value="{{ w.name }}">
+                    {{ ui.price_button("Начать", steps=w.cost_steps, energy=w.cost_energy, time=format_minutes(w.cost_time_min)) }}
+                </form>
+                {% else %}
+                <p class="hint hint-warn">Не хватает:{% if w.missing.steps > 0 %} 🏃 {{ ui.num(w.missing.steps) }}{% endif %}{% if w.missing.energy > 0 %} 🔋 {{ w.missing.energy }}{% endif %}</p>
+                {% endif %}
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+        {% endif %}
+    </div>
+</section>
+{% endset %}
 
 {% if a.active %}
     {# Прогулка идёт: карточка с таймером (нажатие — подробности) и дорожка
@@ -51,19 +143,18 @@
                 {% if not j.finished %}hidden{% endif %}>Посмотреть, что нашли</button>
     </section>
 
-    {% if a.current and a.current.probabilities %}
-    <section class="card panel">
+    {% if a.current and a.current.odds %}
+    <section class="card panel adv-odds">
         <h2 class="panel-title">Шансы на находку</h2>
-        <div class="odds">
-            {% for grade, pct in a.current.probabilities %}
-            <span class="odd"><b>{{ grade }}</b><span>{{ pct }}</span></span>
-            {% endfor %}
-        </div>
+        {{ odds_rows(a.current) }}
     </section>
     {% endif %}
 
     <p class="hint hint-center">Новую прогулку можно начать после возвращения.</p>
+    {# Пока идёт прогулка, главное — таймер и дорожка; карта с жёлтой точкой ниже. #}
+    {{ map_block }}
 {% else %}
+    {{ map_block }}
     {# Прогулки нет: список. Раскрыта одна за раз (как вакансии на «Работе»);
        в раскрытой — шансы на находку и кнопка с ценой. Запертые не раскрываются. #}
     <section class="vacancies">
@@ -80,7 +171,7 @@
             </span>
         </div>
         {% else %}
-        <details class="card vacancy" name="vacancy">
+        <details class="card vacancy" name="vacancy" id="walk-{{ w.name }}">
             <summary>
                 <span class="vac-art vac-art-walk">
                     {% if w.img %}<img src="{{ w.img }}" alt="">{% else %}<span aria-hidden="true">{{ w.emoji }}</span>{% endif %}
@@ -96,13 +187,7 @@
                 </span>
             </summary>
             <div class="vac-open">
-                {% if w.probabilities %}
-                <div class="odds">
-                    {% for grade, pct in w.probabilities %}
-                    <span class="odd"><b>{{ grade }}</b><span>{{ pct }}</span></span>
-                    {% endfor %}
-                </div>
-                {% endif %}
+                {{ odds_rows(w) }}
                 <p class="hint walk-done">Пройдено раз: <b>{{ w.done_count }}</b></p>
                 {% if w.can_afford %}
                 <form hx-post="/web/adventure/start" hx-target="#status-bar" hx-swap="innerHTML" class="walk-form">

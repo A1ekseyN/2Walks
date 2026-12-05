@@ -41,6 +41,11 @@
 | `session-adventure` | карточка приключения | квадрат |
 | `session-forge` | карточка ремонта / крафта | квадрат |
 | `adventure-walk_easy`, `adventure-walk_normal`, `adventure-walk_hard`, `adventure-walk_15k`, `adventure-walk_20k`, `adventure-walk_25k`, `adventure-walk_30k` | экран «Приключение»: значок прогулки в списке и место назначения на дорожке | квадрат, ~400×400 |
+| `adventure-map` | фон карты на экране «Приключение» (0.2.9b) | вертикальный, **360×514** — пропорция обязана совпадать с блоком карты в CSS; пейзаж — там же, где точки (координаты в `_V2_ADVENTURE_MAP`) |
+| `item-helmet`, `item-necklace`, `item-t-shirt`, `item-ring`, `item-shoes`, `item-backpack` | значок типа предмета в Инвентаре, Экипировке и Кузнице (0.2.9a) | квадрат, прозрачный фон |
+| `slot-legs` | слот «Ноги» в Экипировке (типа предметов для него нет) | квадрат, прозрачный фон |
+| `cat-adventures`, `cat-drops`, `cat-gym`, `cat-work`, `cat-bank`, `cat-forge` | символ раздела в медали на экране «Достижения» (остальные разделы берут `icon-*` / `item-backpack`) | квадрат, прозрачный фон |
+| `icon-speed`, `icon-luck` | значки Speed и Luck в тексте (сводка и подбор Экипировки) | квадрат, прозрачный фон |
 | `adventure-walker` | человечек на дорожке «туда и обратно» | квадрат, прозрачный фон, ~128×128, **смотрит влево** (по пути туда интерфейс разворачивает его сам) |
 | `icon-steps`, `icon-energy`, `icon-money`, `icon-level`, `icon-streak` | значки в карточке статистики | квадрат, прозрачный фон, ~128×128 |
 | `tab-home`, `tab-character`, `tab-inventory`, `tab-triumphs` | значки нижних вкладок | квадрат, прозрачный фон, ~96×96 |

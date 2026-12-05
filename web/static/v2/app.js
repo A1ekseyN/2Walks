@@ -150,6 +150,111 @@
         });
     }, true);
 
+    /* Отчёт «Пока тебя не было»: крестик убирает блок со страницы. */
+    document.body.addEventListener("click", function (e) {
+        var close = e.target.closest ? e.target.closest("[data-away-close]") : null;
+        if (!close) return;
+        var block = document.getElementById("away-report");
+        if (block) block.remove();
+    });
+
+    /* Карта приключений: нажатие на точку показывает карточку этой прогулки под
+       картой (data-map-pick → data-map-pane) и подсвечивает точку; страница не
+       прокручивается. Закрыть — крестик (data-map-close) или повторное нажатие
+       на ту же точку; без выбора блока карточки нет вовсе. Листание — стрелки
+       (data-map-step) и свайп по карточке. Выбор держится, пока открыт экран (переживает ответ
+       сервера — например, отказ «не хватает»); при новом заходе ничего не
+       выбрано — так решил владелец. */
+    var mapPicked = null;
+    var mapCardAt = null;        // сторона карточки; при листании не меняется
+    function mapNames(panes) {
+        return Array.prototype.map.call(panes.querySelectorAll("[data-map-pane]"), function (pane) {
+            return pane.getAttribute("data-map-pane");
+        });
+    }
+    function applyMapPick() {
+        var panes = document.querySelector("[data-map-panes]");
+        if (!panes) return;
+        var found = false;
+        panes.querySelectorAll("[data-map-pane]").forEach(function (pane) {
+            var on = pane.getAttribute("data-map-pane") === mapPicked;
+            pane.hidden = !on;
+            if (on) found = true;
+        });
+        panes.hidden = !found;                 // ничего не выбрано — блока нет
+        var nodeSide = "bottom";
+        document.querySelectorAll("[data-map-pick]").forEach(function (node) {
+            var on = found && node.getAttribute("data-map-pick") === mapPicked;
+            node.classList.toggle("is-picked", on);
+            if (on) nodeSide = node.getAttribute("data-map-card") || "bottom";
+            node.setAttribute("aria-pressed", on ? "true" : "false");
+        });
+        if (!found) mapCardAt = null;
+        // Карточка — с той стороны карты, где нет выбранной точки. При листании
+        // стрелками / свайпом остаётся там, где открылась (иначе стрелки уезжали
+        // бы из-под пальца) — так решил владелец.
+        if (found && !mapCardAt) mapCardAt = nodeSide;
+        panes.classList.toggle("is-top", mapCardAt === "top");
+        // Счётчик «N из M» и стрелки: на краях стрелка гаснет, по кругу не листаем.
+        var names = mapNames(panes);
+        var index = names.indexOf(mapPicked);
+        var count = panes.querySelector("[data-map-count]");
+        if (count) count.textContent = found ? (index + 1) + " из " + names.length : "";
+        panes.querySelectorAll("[data-map-step]").forEach(function (btn) {
+            var next = index + parseInt(btn.getAttribute("data-map-step"), 10);
+            btn.disabled = !found || next < 0 || next >= names.length;
+        });
+    }
+    function stepMapPick(delta) {
+        var panes = document.querySelector("[data-map-panes]");
+        if (!panes || !mapPicked) return;
+        var names = mapNames(panes);
+        var next = names.indexOf(mapPicked) + delta;
+        if (next < 0 || next >= names.length) return;
+        mapPicked = names[next];               // сторона карточки (mapCardAt) сохраняется
+        applyMapPick();
+    }
+    document.body.addEventListener("click", function (e) {
+        if (!e.target.closest) return;
+        if (e.target.closest("[data-map-close]")) {      // крестик на карточке
+            mapPicked = null;
+            applyMapPick();
+            return;
+        }
+        var step = e.target.closest("[data-map-step]");
+        if (step) {
+            stepMapPick(parseInt(step.getAttribute("data-map-step"), 10));
+            return;
+        }
+        var node = e.target.closest("[data-map-pick]");
+        if (!node) return;
+        var name = node.getAttribute("data-map-pick");
+        mapPicked = mapPicked === name ? null : name;    // повторное нажатие закрывает
+        mapCardAt = null;                                // выбор точкой — сторона по точке
+        applyMapPick();
+    });
+    /* Свайп по карточке влево / вправо листает прогулки (то же, что стрелки).
+       Жест засчитывается, если палец прошёл по горизонтали 40+ px и заметно
+       больше, чем по вертикали (чтобы не мешать прокрутке страницы). */
+    var mapSwipe = null;
+    document.body.addEventListener("touchstart", function (e) {
+        var card = e.target.closest ? e.target.closest("[data-map-panes]") : null;
+        var t = e.touches && e.touches[0];
+        mapSwipe = card && t ? { x: t.clientX, y: t.clientY } : null;
+    }, { passive: true });
+    document.body.addEventListener("touchend", function (e) {
+        if (!mapSwipe) return;
+        var t = e.changedTouches && e.changedTouches[0];
+        var start = mapSwipe;
+        mapSwipe = null;
+        if (!t) return;
+        var dx = t.clientX - start.x, dy = t.clientY - start.y;
+        if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+        stepMapPick(dx < 0 ? 1 : -1);          // влево — следующая, вправо — предыдущая
+    }, { passive: true });
+    document.addEventListener("DOMContentLoaded", applyMapPick);
+    document.body.addEventListener("htmx:afterSwap", applyMapPick);
+
     /* Запоминание раскрытой группы (экран «Спортзал»): <details data-remember="ключ"
        data-remember-id="значение">. После действия экран перерисовывается
        свёрнутым — раскрываем ту же группу снова. Запоминается надолго (и при

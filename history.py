@@ -40,9 +40,24 @@ from config import DEFAULT_USER_ID, HISTORY_FILE
 EVENT_SCHEMA_VERSION = 1
 
 
+# Из какого интерфейса пишет этот процесс: 'cli' (по умолчанию) или 'web' (ставит
+# web/main.py при старте). Попадает в payload события ключом `_client` (0.2.9b):
+# отчёт «Пока тебя не было» показывает только то, что произошло в ДРУГОМ
+# интерфейсе, — своё игрок видел сам (плашки «Смена завершена» и т.п.). Раньше
+# веб после каждого перезапуска заново сообщал о смене, завершённой в вебе же:
+# финализатор сначала сохраняет (отметка «последнее сохранение»), потом пишет
+# событие — оно всегда оказывалось «после отметки».
+CLIENT: str = 'cli'
+CLIENT_KEY = '_client'
+
+
 def _build_event(event_type: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Собирает event-dict с метаданными. Pure function (unit-testable)."""
     now = time.time()
+    # Копия: исходный payload уходит ещё и в triumphs.register_event — метка
+    # интерфейса ему не нужна.
+    payload = dict(payload)
+    payload.setdefault(CLIENT_KEY, CLIENT)
     dt = datetime.fromtimestamp(now)
     # Lazy import чтобы избежать циклических зависимостей (version.py
     # импортируется отдельно, не тянет state / sheets).

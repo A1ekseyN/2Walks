@@ -48,7 +48,9 @@ def test_build_event_game_version_from_version_module():
 def test_build_event_payload_passed_through():
     payload = {'salary': 40, 'hours': 4, 'vacancy': 'watchman'}
     event = _build_event('work_done', payload)
-    assert event['payload'] == payload
+    # 0.2.9b: к payload добавляется метка интерфейса; исходный dict не меняется.
+    assert event['payload'] == dict(payload, _client='cli')
+    assert '_client' not in payload
 
 
 def test_build_event_type_set():
@@ -149,13 +151,13 @@ def test_log_event_writes_local_and_sheets(tmp_path, monkeypatch):
     line = log_file.read_text(encoding='utf-8').strip()
     parsed = json.loads(line)
     assert parsed['type'] == 'work_done'
-    assert parsed['payload'] == {'salary': 40, 'hours': 4, 'vacancy': 'watchman'}
+    assert parsed['payload'] == {'salary': 40, 'hours': 4, 'vacancy': 'watchman', '_client': 'cli'}
 
     # Sheets: append вызван 1 раз с тем же event.
     mock_repo.append.assert_called_once()
     sheets_event = mock_repo.append.call_args.args[0]
     assert sheets_event['type'] == 'work_done'
-    assert sheets_event['payload'] == {'salary': 40, 'hours': 4, 'vacancy': 'watchman'}
+    assert sheets_event['payload'] == {'salary': 40, 'hours': 4, 'vacancy': 'watchman', '_client': 'cli'}
 
 
 def test_log_event_local_works_even_if_sheets_fails(tmp_path, monkeypatch):
@@ -172,7 +174,7 @@ def test_log_event_local_works_even_if_sheets_fails(tmp_path, monkeypatch):
     line = log_file.read_text(encoding='utf-8').strip()
     parsed = json.loads(line)
     assert parsed['type'] == 'test_event'
-    assert parsed['payload'] == {'x': 1}
+    assert parsed['payload'] == {'x': 1, '_client': 'cli'}
 
 
 def test_log_event_with_no_payload(tmp_path, monkeypatch):
@@ -185,7 +187,7 @@ def test_log_event_with_no_payload(tmp_path, monkeypatch):
     line = log_file.read_text(encoding='utf-8').strip()
     parsed = json.loads(line)
     assert parsed['type'] == 'save'
-    assert parsed['payload'] == {}
+    assert parsed['payload'] == {'_client': 'cli'}
 
 
 # ---------- 4.54.0.3 — dry-run: log_event no-op ----------
@@ -200,3 +202,18 @@ def test_dry_run_log_event_skips_local_and_sheets(monkeypatch):
     log_event('work_done', hours=4)
     local.assert_not_called()
     sheets.assert_not_called()
+
+
+# --- 0.2.9b: метка интерфейса в событии ---
+
+@pytest.fixture(autouse=True)
+def _history_client_is_cli(monkeypatch):
+    """Тесты веба переключают history.CLIENT на 'web' — здесь всегда 'cli'."""
+    import history
+    monkeypatch.setattr(history, 'CLIENT', 'cli')
+
+
+def test_build_event_tags_current_client(monkeypatch):
+    import history
+    monkeypatch.setattr(history, 'CLIENT', 'web')
+    assert _build_event('work_done', {'hours': 4})['payload'] == {'hours': 4, '_client': 'web'}

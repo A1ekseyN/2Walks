@@ -764,6 +764,11 @@ templates.env.globals["format_shift_length"] = format_shift_length
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Этот процесс — веб: метка уходит в каждое событие истории и убирает
+    # «свои» события из отчёта «Пока тебя не было» (ставить ДО init_game_state —
+    # отчёт строится в нём).
+    import history
+    history.CLIENT = "web"
     init_game_state()
     yield
 
@@ -1660,6 +1665,68 @@ def _v2_journey(progress_pct: float) -> tuple[float, str]:
     return round((1.0 - p) / (1.0 - _V2_JOURNEY_BACK), 4), "back"
 
 
+# Карта приключений (0.2.9b): прогулка → (x %, y %, короткая подпись). Координаты —
+# в процентах от фона `adventure-map` (вертикальный, 360×514 — та же пропорция
+# задана блоку карты в CSS, иначе точки съедут с тропы); тропа
+# на фоне проходит через те же точки — менять вместе с картинкой. Порядок прогулок —
+# цепочка разблокировки, маршрут идёт снизу вверх. Подписи дальних прогулок — как
+# в их названиях («15к» … «30к»): так решил владелец.
+_V2_ADVENTURE_MAP: dict[str, tuple[float, float, str]] = {
+    "walk_easy":   (36.7, 80.2, "Озеро"),
+    "walk_normal": (71.7, 74.7, "Район"),
+    "walk_hard":   (83.3, 61.5, "Лес"),
+    "walk_15k":    (48.9, 55.6, "15к"),
+    "walk_20k":    (20.0, 46.3, "20к"),
+    "walk_25k":    (42.2, 33.9, "25к"),
+    "walk_30k":    (54.4, 14.0, "30к"),
+}
+_V2_ADVENTURE_MAP_HOME: tuple[float, float] = (12.8, 86.8)
+
+
+def _ru_plural(n: int, one: str, few: str, many: str) -> str:
+    """Русское склонение по числу: 1 заход, 2 захода, 5 заходов (11–14 — «заходов»)."""
+    n = abs(int(n))
+    if 11 <= n % 100 <= 14:
+        return many
+    if n % 10 == 1:
+        return one
+    return few if 2 <= n % 10 <= 4 else many
+
+
+def _v2_adventure_odds(state, name: str) -> Optional[dict]:
+    """Шансы находки строками (0.2.9b): по строке на грейд и итог «Любой предмет».
+
+    У строки два числа: `base` — шанс с учётом удачи, `now` — с учётом ещё и
+    бонуса за пустые заходы (на экране «26.05% → 40.48%», вторая цифра зелёная).
+    Если бонуса нет, `boosted` ложно и показывается одно число. Счётчик бонуса:
+    пустой заход → +1, находка → 0; при счётчике N игра делает N+1 попыток
+    (см. `drop.py`). None — прогулка неизвестна или шансов нет."""
+    from drop import apply_pity_to_probabilities, compute_grade_probabilities
+    try:
+        plain = compute_grade_probabilities(name, state)
+    except Exception:  # noqa: BLE001 — неизвестная прогулка
+        return None
+    count = max(0, int(state.adventure.pity.get(name, 0) or 0))
+    current = apply_pity_to_probabilities(plain, count)
+    boosted = count > 0
+
+    def row(label: str, before: float, after: float, total: bool = False) -> dict:
+        return {"label": label, "base": f"{before * 100:.2f}%", "now": f"{after * 100:.2f}%",
+                # Прибавку показываем, только если она видна в двух знаках.
+                "boosted": boosted and f"{before * 100:.2f}" != f"{after * 100:.2f}", "total": total}
+
+    rows = [row(_GRADE_LABELS.get(grade, grade.upper()), float(plain.get(grade, 0.0)), p)
+            for grade, p in current.items() if grade != "nothing" and p >= 0.0001]
+    if not rows:
+        return None
+    rows.append(row("Любой предмет", 1.0 - float(plain.get("nothing", 0.0)),
+                    1.0 - float(current.get("nothing", 0.0)), total=True))
+    note = ""
+    if any(r["boosted"] for r in rows):
+        note = f'бонус за {count} {_ru_plural(count, "пустой заход", "пустых захода", "пустых заходов")}'
+    return {"rows": rows, "note": note}
+
+
 def _build_v2_adventure_view(state, context: dict) -> dict:
     """Экран «Приключение»: список прогулок либо идущая прогулка с дорожкой
     «туда и обратно». Цифры — из готового `adventure_view` (тот же билдер, что
@@ -1671,11 +1738,29 @@ def _build_v2_adventure_view(state, context: dict) -> dict:
         walks.append(dict(
             adv,
             emoji=place["emoji"],
+            odds=None if adv["locked"] else _v2_adventure_odds(state, adv["name"]),
             # Имя — из фиксированного списка `_ADVENTURE_DISPLAY`, не из сейва.
             img=_v2_asset(f'adventure-{adv["name"]}'),
             done_count=state.adventure.counters.get(adv["name"], 0),
         ))
-    view: dict = {"active": bool(base["active"]), "walks": walks, "journey": None, "current": None}
+    # Карта: точка на каждую прогулку. Состояние — открыта / закрыта / идёт.
+    active_name = (state.adventure.name or "") if base["active"] else ""
+    nodes = []
+    for w in walks:
+        spot = _V2_ADVENTURE_MAP.get(w["name"])
+        if not spot:
+            continue
+        nodes.append({
+            "name": w["name"], "x": spot[0], "y": spot[1], "label": spot[2],
+            # Карточка выезжает с той стороны карты, где нет выбранной точки.
+            "card_at": "top" if spot[1] >= 50 else "bottom",
+            "title": w["label"], "emoji": w["emoji"], "img": w["img"],
+            "locked": bool(w["locked"]), "current": w["name"] == active_name,
+            "done_count": w["done_count"],
+        })
+    view: dict = {"active": bool(base["active"]), "walks": walks, "journey": None, "current": None,
+                  "map": {"img": _v2_asset("adventure-map"), "nodes": nodes,
+                          "home": {"x": _V2_ADVENTURE_MAP_HOME[0], "y": _V2_ADVENTURE_MAP_HOME[1]}}}
     if base["active"]:
         name = state.adventure.name or ""
         known = name in _V2_ADVENTURE_PLACES

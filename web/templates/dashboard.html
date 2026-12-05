@@ -219,6 +219,8 @@
     <section id="away-report" style="margin-bottom: 1rem;">
         <article style="border-left: 4px solid var(--pico-color-azure-500, #3b82f6); background: var(--pico-color-azure-50, #eff6ff);">
             <header style="margin-bottom: 0.5rem;">
+                <button type="button" aria-label="Закрыть" onclick="this.closest('section').remove()"
+                        style="float: right; margin: 0; padding: 0 0.5rem; width: auto; background: none; border: 0; color: var(--pico-muted-color); font-size: 1.4rem; line-height: 1;">×</button>
                 <strong>🕒 Пока тебя не было</strong>
                 <small style="display: block; color: var(--pico-muted-color);">
                     Последний вход: {{ away_report.since_dt }} · прошло {{ away_report.elapsed_label }}

@@ -160,16 +160,23 @@ def _format_event_cli(event: dict) -> str:
 
 
 def build_away_report(since_ts: float) -> list[dict]:
-    """Читает Sheets history с `ts >= since_ts`, фильтрует interesting types.
+    """Читает Sheets history с `ts >= since_ts`, фильтрует interesting types и
+    убирает события этого же интерфейса (`history.CLIENT`).
 
     Returns list dicts со схемой HistoryLogRepo.since. Пустой список если
     Sheets unavailable или нет interesting events.
     """
     if since_ts <= 0:
         return []  # legacy save без timestamp — не показываем report
+    import history
     from google_sheets_db import HistoryLogRepo
     events = HistoryLogRepo().since(since_ts)
-    return [e for e in events if e['type'] in INTERESTING_EVENT_TYPES]
+    # 0.2.9b: только события ДРУГОГО интерфейса. Своё игрок видел сам; без этого
+    # веб после перезапуска повторно показывал смену, завершённую в вебе же.
+    # События без метки (записаны до 0.2.9b) показываем как раньше.
+    return [e for e in events
+            if e['type'] in INTERESTING_EVENT_TYPES
+            and (e.get('payload') or {}).get(history.CLIENT_KEY) != history.CLIENT]
 
 
 def format_report_cli(events: list[dict], since_ts: float) -> str:

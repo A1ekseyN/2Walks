@@ -7447,7 +7447,7 @@ def test_v2_adventure_screen_renders_walk_list():
     for _, label in __import__("web.main", fromlist=["x"])._ADVENTURE_DISPLAY:
         assert f'<span class="vac-title">{label}</span>' in body
     # Открыта одна прогулка (первая), остальные шесть заперты и не раскрываются.
-    assert body.count('<details class="card vacancy" name="vacancy">') == 1
+    assert body.count('<details class="card vacancy" name="vacancy" id="walk-') == 1
     assert body.count('class="card walk-locked"') == 6
     assert 'data-journey' not in body
     assert 'class="tiles"' not in body and 'id="stats"' not in body
@@ -7470,7 +7470,8 @@ def test_v2_adventure_open_walk_shows_cost_odds_and_price_button():
     from functions_02 import format_minutes
     assert f'<span>🕑 {format_minutes(easy["cost_time_min"])}</span>' in cost
     for grade, pct in easy["probabilities"]:
-        assert f'<span class="odd"><b>{grade}</b><span>{pct}</span></span>' in body
+        # 0.2.9b: шансы — строками (грейд слева, процент справа); без бонуса — одно число.
+        assert re.search(rf'<span class="odds-name">{re.escape(grade)}</span>\s*<span class="odds-val"><b>{re.escape(pct)}</b></span>', body)
     assert 'Пройдено раз: <b>0</b>' in body
     # Первая запертая — с прогрессом разблокировки, глубже — просто «заблокировано».
     assert '0/3 (0%) прохождений' in body
@@ -7483,7 +7484,7 @@ def test_v2_adventure_unlocked_walks_follow_counters():
     _setup_state(state)
     with TestClient(app) as client:
         body = client.get("/status", headers=_V2_ADV).text
-    assert body.count('<details class="card vacancy" name="vacancy">') == 2
+    assert body.count('<details class="card vacancy" name="vacancy" id="walk-') == 2
     assert body.count('class="card walk-locked"') == 5
     assert 'Пройдено раз: <b>3</b>' in body and 'Пройдено раз: <b>1</b>' in body
 
@@ -11019,3 +11020,134 @@ def test_v2_triumphs_section_order_follows_catalog():
     assert names('drops') == ['C-Grade Collector', 'B-Grade Collector', 'A-Grade Collector',
                               'S-Grade Collector', 'S+ Grade Collector', 'Collector']
     assert names('energy') == ['Workhorse', 'Disciplined', 'Pathfinder', 'Endurance']
+
+
+def test_v2_adventure_map_nodes(tmp_path, monkeypatch):
+    """0.2.9b: на экране «Приключение» — карта: точка на каждую прогулку (кнопка),
+    под картой — карточки прогулок (показывается выбранная); фон — картинка."""
+    import web.main as wm
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    state.adventure.counters['walk_easy'] = 3            # открыта вторая прогулка
+    _setup_state(state)
+    hdr = {"X-2Walks-UI": "v2:adventure"}
+    with TestClient(app) as client:
+        body = client.get("/status", headers=hdr).text
+        assert body.count('class="map-node') == 7 == len(wm._V2_ADVENTURE_MAP)
+        assert body.count('map-node is-open') == 2 and body.count('map-node is-locked') == 5
+        # Все точки — кнопки (и закрытые), у каждой своя скрытая карточка под картой.
+        assert body.count('<button type="button" class="map-node') == 7
+        panes = body.split('data-map-panes', 1)[1].split('</section>', 1)[0]
+        # Пока ничего не выбрано, блока карточки нет (скрыт целиком), подсказки нет;
+        # закрыть выбранную — крестик.
+        assert 'data-map-panes hidden' in body and 'Нажми на точку' not in body
+        assert 'data-map-close' in panes
+        # Листание прогулок: стрелки, счётчик и свайп по карточке.
+        assert 'data-map-step="-1"' in panes and 'data-map-step="1"' in panes and 'data-map-count' in panes
+        # Дом в начале тропы — ссылка на главный экран.
+        assert re.search(r'<a class="map-home" href="/"[^>]*aria-label="На главный экран"', body)
+        # Высокая карта (3:4): карточка лежит ВНУТРИ карты и выезжает с той стороны,
+        # где нет выбранной точки — нижние точки → сверху, верхние → снизу.
+        view = body.split('class="adv-map-view"', 1)[1]
+        assert view.index('data-map-panes') < view.index('</section>')
+        assert 'data-map-pick="walk_easy" data-map-card="top"' in body
+        assert 'data-map-pick="walk_30k" data-map-card="bottom"' in body
+        for name, (x, y, label) in wm._V2_ADVENTURE_MAP.items():
+            assert 0 < x < 100 and 0 < y < 100, name
+        assert [v[2] for v in wm._V2_ADVENTURE_MAP.values()] == ['Озеро', 'Район', 'Лес', '15к', '20к', '25к', '30к']
+        css = (Path(__file__).resolve().parent.parent / "web" / "static" / "v2" / "app.css").read_text(encoding="utf-8")
+        # Пропорция блока = пропорции картинки карты (иначе точки съедут с тропы).
+        assert 'aspect-ratio: 360 / 514' in css.split('.adv-map-view {', 1)[1].split('}', 1)[0]
+        svg = (Path(__file__).resolve().parent.parent / "web" / "static" / "v2" / "img" / "adventure-map.svg").read_text(encoding="utf-8")
+        assert 'viewBox="0 0 360 514"' in svg
+        assert 'margin-bottom: var(--gap)' in css.split('.adv-map {', 1)[1].split('}', 1)[0]   # отступ до списка
+        assert '.adv-pick.is-top' in css
+        for name in wm._V2_ADVENTURE_MAP:
+            assert f'data-map-pick="{name}"' in body and f'data-map-pane="{name}" hidden' in panes
+        easy = panes.split('data-map-pane="walk_easy"', 1)[1].split('data-map-pane="', 1)[0]
+        assert 'name="adv_name" value="walk_easy"' in easy or 'Не хватает' in easy
+        locked = panes.split('data-map-pane="walk_hard"', 1)[1].split('data-map-pane="', 1)[0]
+        assert '🔒' in locked and 'adv_name' not in locked          # закрытая: условие, без старта
+        assert 'background-image' not in body.split('class="adv-map-view"', 1)[1].split('>', 1)[0]
+        monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+        (tmp_path / "adventure-map.svg").write_text("<svg/>", encoding="utf-8")
+        body = client.get("/status", headers=hdr).text
+    assert "background-image: url('/static/v2/img/adventure-map.svg" in body
+    js = (Path(__file__).resolve().parent.parent / "web" / "static" / "v2" / "app.js").read_text(encoding="utf-8")
+    assert 'data-map-close' in js and 'mapPicked === name ? null : name' in js
+    assert 'function stepMapPick' in js and '"touchend"' in js and '" из "' in js
+    assert 'btn.disabled = !found || next < 0 || next >= names.length' in js      # края — стрелка гаснет
+    assert 'data-map-pick' in js and 'data-map-pane' in js and 'scrollIntoView' not in js.split('applyMapPick', 1)[1].split('Запоминание раскрытой группы', 1)[0]
+
+
+def test_v2_adventure_map_marks_running_walk():
+    state = _state_for_adventure()
+    _setup_state(state)
+    hdr = {"X-2Walks-UI": "v2:adventure"}
+    with TestClient(app) as client:
+        client.post("/web/adventure/start", data={"adv_name": "walk_easy"}, headers=hdr)
+        body = client.get("/status", headers=hdr).text
+    assert body.count('map-node is-current') == 1
+    # Пока идёт прогулка, карта — ниже таймера и дорожки «туда и обратно».
+    assert body.index('data-journey') < body.index('class="card adv-map"')
+    assert 'data-map-pick' not in body and 'data-map-panes' not in body   # идёт прогулка — точки не нажимаются
+
+
+def test_v2_adventure_odds_rows_show_bonus():
+    """0.2.9b: шансы находки — строками; при бонусе за пустые заходы «было → стало»
+    (вторая цифра зелёная) у каждого грейда и у итога, под строками — откуда прибавка."""
+    from drop import compute_grade_probabilities, compute_grade_probabilities_with_pity
+    from web.main import _v2_adventure_odds
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    plain_view = _v2_adventure_odds(state, 'walk_easy')
+    assert plain_view['note'] == '' and not any(r['boosted'] for r in plain_view['rows'])
+    assert plain_view['rows'][-1]['label'] == 'Любой предмет' and plain_view['rows'][-1]['total']
+    state.adventure.pity['walk_easy'] = 2
+    view = _v2_adventure_odds(state, 'walk_easy')
+    base = compute_grade_probabilities('walk_easy', state)
+    now = compute_grade_probabilities_with_pity('walk_easy', state)
+    total = view['rows'][-1]
+    assert total['base'] == f"{(1 - base['nothing']) * 100:.2f}%" and total['now'] == f"{(1 - now['nothing']) * 100:.2f}%"
+    assert total['boosted'] and view['note'] == 'бонус за 2 пустых захода'
+    grade_rows = view['rows'][:-1]
+    assert grade_rows and all(r['boosted'] for r in grade_rows)
+    for r in grade_rows:                                   # числа — из расчёта самой игры
+        key = next(k for k in now if now[k] >= 0.0001 and f"{now[k] * 100:.2f}%" == r['now'] and k != 'nothing')
+        assert r['base'] == f"{base[key] * 100:.2f}%"
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers={"X-2Walks-UI": "v2:adventure"}).text
+    pane = body.split('data-map-pane="walk_easy"', 1)[1].split('data-map-pane="', 1)[0]
+    assert f'<span class="odds-base">{total["base"]}</span>' in pane
+    assert f'<b class="cmp-up">{total["now"]}</b>' in pane and 'бонус за 2 пустых захода' in pane
+    other = body.split('data-map-pane="walk_normal"', 1)[1].split('data-map-pane="', 1)[0]
+    assert 'cmp-up' not in other and 'odds-note' not in other     # без бонуса — одно число
+    assert 'class="odds"' not in body                              # прежних блоков в ряд больше нет
+
+
+def test_ru_plural_runs():
+    from web.main import _ru_plural
+    f = lambda n: _ru_plural(n, 'пустой заход', 'пустых захода', 'пустых заходов')
+    assert [f(n) for n in (1, 2, 4, 5, 11, 12, 21, 22, 25)] == [
+        'пустой заход', 'пустых захода', 'пустых захода', 'пустых заходов', 'пустых заходов',
+        'пустых заходов', 'пустой заход', 'пустых захода', 'пустых заходов']
+
+
+def test_v2_away_report_has_close_button_and_web_tags_events():
+    """0.2.9b: у отчёта «Пока тебя не было» есть крестик; веб помечает события как 'web'."""
+    import history
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    _setup_state(state)
+    state.startup_report = [{'ts': 1.0, 'type': 'work_done', 'payload': {'vacancy': 'factory', 'hours': 55, 'salary': 308.0}}]
+    state.startup_report_since_ts = time.time() - 3600
+    with TestClient(app) as client:
+        assert history.CLIENT == 'web'
+        page = client.get("/").text
+        again = client.get("/").text
+    block = page.split('id="away-report"', 1)[1].split('</section>', 1)[0]
+    assert 'data-away-close' in block and 'Пока тебя не было' in block
+    assert 'id="away-report"' not in again                    # одноразовый
+    js = (Path(__file__).resolve().parent.parent / "web" / "static" / "v2" / "app.js").read_text(encoding="utf-8")
+    assert 'data-away-close' in js

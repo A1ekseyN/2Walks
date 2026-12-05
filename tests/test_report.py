@@ -368,3 +368,22 @@ def test_history_viewer_last_page_more_noop(monkeypatch, capsys):
     open_history_viewer(None)
     out = capsys.readouterr().out
     assert 'последняя страница' in out
+
+
+# --- 0.2.9b: в отчёте только события другого интерфейса ---
+
+def test_build_away_report_hides_events_of_same_client(monkeypatch):
+    """Веб не сообщает о том, что произошло в вебе же (и CLI — о своём);
+    события без метки (до 0.2.9b) показываются как раньше."""
+    import history
+    from google_sheets_db import HistoryLogRepo
+    events = [
+        {'ts': 10.0, 'type': 'work_done', 'payload': {'hours': 55, '_client': 'web'}},
+        {'ts': 11.0, 'type': 'work_done', 'payload': {'hours': 4, '_client': 'cli'}},
+        {'ts': 12.0, 'type': 'skill_upgraded', 'payload': {'skill': 'stamina'}},          # старое, без метки
+    ]
+    monkeypatch.setattr(HistoryLogRepo, 'since', lambda self, ts: list(events))
+    monkeypatch.setattr(history, 'CLIENT', 'web')
+    assert [e['ts'] for e in build_away_report(5.0)] == [11.0, 12.0]
+    monkeypatch.setattr(history, 'CLIENT', 'cli')
+    assert [e['ts'] for e in build_away_report(5.0)] == [10.0, 12.0]
