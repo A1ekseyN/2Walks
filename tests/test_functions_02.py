@@ -10,6 +10,7 @@ shift, training, adventure).
 """
 
 import re
+import pytest
 from datetime import timedelta
 
 from functions_02 import format_hours, format_money, format_shift_hours, format_timedelta, time as time_fmt
@@ -468,3 +469,14 @@ def test_shortfall_no_ansi_codes():
                                     energy_need=5, energy_have=0,
                                     money_need=5, money_have=0)
     assert '\x1b' not in out
+
+
+# ----- format_shift_length: «Время в смене» (0.2.9) -----
+
+@pytest.mark.parametrize("hours,expected", [
+    (8, "8ч"), (23, "23ч"), (24, "1д [24ч]"), (25, "1д 1ч [25ч]"),
+    (55, "2д 7ч [55ч]"), (72, "3д [72ч]"), (264, "11д [264ч]"), (None, "0ч"),
+])
+def test_format_shift_length(hours, expected):
+    from functions_02 import format_shift_length
+    assert format_shift_length(hours) == expected

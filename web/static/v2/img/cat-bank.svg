@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- 2Walks: значок «Банк» — здание с колоннами. Стиль v2 (0.2.9a). -->
+  <defs>
+    <linearGradient id="cb-stone" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cfd8ea"/>
+    </linearGradient>
+    <linearGradient id="cb-roof" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6fb4ff"/><stop offset="1" stop-color="#2a70d0"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="50" width="52" height="8" rx="2.5" fill="url(#cb-stone)" stroke="#4a5a7a" stroke-width="3"/>
+  <rect x="11" y="27" width="8" height="24" rx="1.5" fill="url(#cb-stone)" stroke="#4a5a7a" stroke-width="2.8"/>
+  <rect x="28" y="27" width="8" height="24" rx="1.5" fill="url(#cb-stone)" stroke="#4a5a7a" stroke-width="2.8"/>
+  <rect x="45" y="27" width="8" height="24" rx="1.5" fill="url(#cb-stone)" stroke="#4a5a7a" stroke-width="2.8"/>
+  <path d="M32 5 L59 21 V27 H5 V21 Z" fill="url(#cb-roof)" stroke="#164f9a" stroke-width="3" stroke-linejoin="round"/>
+  <circle cx="32" cy="18" r="5.2" fill="#ffd23a" stroke="#8a5200" stroke-width="2.2"/>
+  <path d="M13 20 L24 13.5" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" opacity=".75"/>
+</svg>

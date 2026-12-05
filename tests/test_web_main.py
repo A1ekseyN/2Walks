@@ -87,6 +87,15 @@ def patch_sheets_load(monkeypatch):
     web_sync._reset_for_tests()
 
 
+@pytest.fixture(autouse=True)
+def _empty_v2_img_dir(tmp_path_factory, monkeypatch):
+    """Тесты не зависят от того, какие картинки нарисованы (0.2.9a): по умолчанию
+    папка картинок нового интерфейса пуста → в разметке эмодзи-заглушки. Тест,
+    которому нужны картинки, кладёт их в свою папку и подменяет `_V2_IMG_DIR`."""
+    import web.main as _wm
+    monkeypatch.setattr(_wm, "_V2_IMG_DIR", tmp_path_factory.mktemp("v2img"))
+
+
 def _setup_state(state=None):
     """Сбросить container и заполнить дефолтным state — так lifespan не пойдёт в Sheets.
 
@@ -573,7 +582,7 @@ def test_work_session_detail_modal_rendered():
     assert 'data-abs-ts=' in body            # Начато / Завершится
     assert 'Прошло' in body
     assert 'Ставка/час' in body
-    assert 'Часов в смене' in body
+    assert 'Время в смене' in body
 
 
 def test_session_modal_js_present():
@@ -6766,7 +6775,13 @@ def test_v2_active_work_session_card_and_modal():
     assert 'id="modal-work-session"' in body          # общая модалка подключена
     assert 'class="session session-work"' in body      # сама карточка, не модалка
     assert 'class="bar bar-blue" data-progress-start-ts=' in body
-    assert body.count('<span class="tile-badge">идёт</span>') == 1   # плитка «Работа»
+    # Плитка «Работа» — процент идущей смены с сотыми, обновляется общим JS (0.2.9a).
+    # Значок — ещё и полоса: заливка `--pct` равна проценту (её же обновляет JS).
+    badges = re.findall(r'<span class="tile-badge tile-badge-pct" data-progress-fill style="--pct: (\d+\.\d\d)%">'
+                        r'<span data-progress-start-ts="[\d.]+" data-progress-end-ts="[\d.]+">(\d+\.\d\d)</span>%</span>', body)
+    assert len(badges) == 1 and badges[0][0] == badges[0][1] and 'идёт</span>' not in body
+    scripts = (Path(__file__).resolve().parent.parent / "web" / "templates" / "_scripts.html").read_text(encoding="utf-8")
+    assert 'closest("[data-progress-fill]")' in scripts and 'setProperty("--pct"' in scripts
 
 
 def test_v2_no_sessions_block_when_idle():
@@ -6774,7 +6789,7 @@ def test_v2_no_sessions_block_when_idle():
     with TestClient(app) as client:
         body = client.get("/status", headers=_V2_HEADERS).text
     assert 'id="active-sessions"' not in body
-    assert '<span class="tile-badge">идёт</span>' not in body
+    assert 'tile-badge-pct' not in body and 'идёт</span>' not in body
 
 
 def test_v2_locked_tiles_have_lock_badge():
@@ -6881,7 +6896,7 @@ def test_v2_training_adventure_forge_session_cards():
         assert f'class="session session-{kind}"' in body
         assert f'data-open-session-modal="modal-{kind}-session"' in body
         assert f'id="modal-{kind}-session"' in body
-    assert body.count('<span class="tile-badge">идёт</span>') == 3
+    assert body.count('class="tile-badge tile-badge-pct"') == 3     # Спортзал, Приключение, Кузница
     # Банк закрыт (замок), Кузница открыта и занята («идёт», без замка).
     assert body.count('<span class="tile-badge">🔒</span>') == 1
 
@@ -7178,7 +7193,7 @@ def test_v2_work_start_from_work_screen_shows_active_shift():
     assert 'id="modal-work-session"' in body
     assert 'hx-post="/web/work/add_hours"' in body
     assert 'class="vacancies"' not in body          # вакансию сменить нельзя до конца смены
-    assert 'Часов в смене' in body
+    assert 'Время в смене' in body
     assert '<span>+1</span>' in body                # чипы добавления часов с «+»
 
 
@@ -7286,7 +7301,7 @@ def test_v2_work_active_facts_use_effective_salary():
     rate = round(game.state.work.salary * 1.5, 2)
     assert rate != game.state.work.salary
     assert f'<span>Ставка</span><b>{_v2_money(rate)} $/ч</b>' in body
-    assert '<span>Часов в смене</span><b>2</b>' in body
+    assert '<span>Время в смене</span><b>2ч</b>' in body
     assert f'<span>Итог за смену</span><b>{_v2_money(round(rate * 2, 2))} $</b>' in body
 
 
@@ -10001,7 +10016,9 @@ def test_v2_character_tab_badge_only_on_home():
     tab = home.split('class="tab" href="/character"', 1)[1].split('</a>', 1)[0]
     assert 'class="tab-badge"' in tab and 'нераспределённых очков навыков' in tab
     # Не внутри значка: у неактивной вкладки он приглушён фильтром.
-    assert tab.index('class="tab-badge"') > tab.index('</span></span>')   # после закрытия .tab-ico
+    # Счётчик — после закрытия .tab-ico (внутри неё эмодзи-<span> или картинка-<img>).
+    ico = re.search(r'<span class="tab-ico">(?:<img[^>]*>|<span[^>]*>.*?</span>)</span>', tab, re.S)
+    assert ico and tab.index('class="tab-badge"') > ico.end() - 1
     assert 'tab-badge' not in bank and 'tab-badge' not in character
     from web.main import _V2_SCREENS
     with TestClient(app) as client:
@@ -10835,3 +10852,170 @@ def test_bank_repay_all_forgives_less_than_a_cent():
     _setup_state(state)
     assert _validate_and_apply_bank_op(state, 'repay_all') is None
     assert state.bank.loan_amount == 0.0 and state.money == 0.0
+
+
+def test_v2_work_active_long_shift_hours_in_days():
+    """«Время в смене» от суток — дни и часы с точным числом: 55 → «2д 7ч [55ч]»
+    (и в окне подробностей смены)."""
+    state = _state_for_work()
+    state.work.active = True
+    state.work.work_type = 'watchman'
+    state.work.salary = 5.6
+    state.work.hours = 55
+    state.work.start = datetime.now()
+    state.work.end = datetime.now() + timedelta(hours=55)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_WORK).text
+    assert '<span>Время в смене</span><b>2д 7ч [55ч]</b>' in body
+    assert '<strong>2д 7ч [55ч]</strong>' in body
+
+
+def test_v2_asset_picks_svg_and_prefers_raster(tmp_path, monkeypatch):
+    """0.2.9a: значки можно класть SVG; растр с тем же именем — в приоритете."""
+    import web.main as wm
+    monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+    (tmp_path / "icon-steps.svg").write_text("<svg/>", encoding="utf-8")
+    assert wm._v2_asset("icon-steps").startswith("/static/v2/img/icon-steps.svg?m=")
+    (tmp_path / "icon-steps.png").write_bytes(b"x")
+    assert wm._v2_asset("icon-steps").startswith("/static/v2/img/icon-steps.png?m=")
+
+
+def test_v2_item_rows_use_item_pictures(tmp_path, monkeypatch):
+    """0.2.9a: строки Инвентаря, слоты Экипировки и Кузница показывают картинку
+    типа предмета (`item-<тип>`), а без файла — эмодзи."""
+    import web.main as wm
+    monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+    state = _state_for_equipment()
+    state.gym.forge_steps_saving = 1
+    _setup_state(state)
+    with TestClient(app) as client:
+        inv = client.get("/status", headers=_V2_INV).text
+        assert 'class="art-img"' not in inv and 'class="vac-art item-art"><span aria-hidden="true">' in inv
+        (tmp_path / "item-helmet.svg").write_text("<svg/>", encoding="utf-8")
+        (tmp_path / "item-ring.svg").write_text("<svg/>", encoding="utf-8")
+        pages = {h["X-2Walks-UI"]: client.get("/status", headers=h).text
+                 for h in (_V2_INV, _V2_EQ, {"X-2Walks-UI": "v2:forge"})}
+    for name, body in pages.items():
+        assert 'class="art-img"' in body and '/static/v2/img/item-' in body, name
+    # Слот «Голова» берёт картинку шлема, «Ноги» (типа предметов нет) — эмодзи.
+    eq = pages["v2:equipment"]
+    assert '/static/v2/img/item-helmet.svg' in eq and '👖' in eq
+    # Своя картинка слота без типов предметов: slot-legs.
+    (tmp_path / "slot-legs.svg").write_text("<svg/>", encoding="utf-8")
+    with TestClient(app) as client:
+        eq = client.get("/status", headers=_V2_EQ).text
+    assert '/static/v2/img/slot-legs.svg' in eq and '👖' not in eq
+
+
+def test_v2_equipment_summary_uses_drawn_icons(tmp_path, monkeypatch):
+    """0.2.9a: сводка Экипировки («Надето», бонусы) показывает нарисованные значки
+    вместо эмодзи; без файла — эмодзи."""
+    import web.main as wm
+    state = _state_for_equipment()
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_EQ).text
+        assert 'class="mini-ico"' not in body and '<span>Надето <b>' in body   # у «Надето» значка нет
+        monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+        for name in ("icon-steps", "icon-luck"):
+            (tmp_path / f"{name}.svg").write_text("<svg/>", encoding="utf-8")
+        body = client.get("/status", headers=_V2_EQ).text
+    summary = body.split('class="eq-bonuses"', 1)[1].split('</div>', 1)[0]
+    assert '/static/v2/img/icon-steps.svg' in summary and '/static/v2/img/icon-luck.svg' in summary
+    assert '🏃' not in summary and '🍀' not in summary
+    assert '⚡' in summary                                    # файла нет — эмодзи
+    assert '🧥' not in body
+    # Значок стоит в строке с подписью, а не отдельной строкой (общее `img {display:block}`).
+    css = (Path(__file__).resolve().parent.parent / "web" / "static" / "v2" / "app.css").read_text(encoding="utf-8")
+    assert 'display: inline-block' in css.split('\n.mini-ico {', 1)[1].split('}', 1)[0]
+
+
+def test_v2_equipment_optimizer_marks_maxed_characteristic():
+    """Кнопка характеристики, собранной на максимум, помечена `eq-opt-max` (тень)."""
+    state = _state_for_equipment()
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_EQ).text
+    buttons = re.findall(r'<button type="submit" class="btn btn-ghost btn-wide eq-opt-btn([^"]*)"[^>]*>(.*?)</button>', body, re.S)
+    assert buttons
+    for classes, inner in buttons:
+        assert ('eq-opt-max' in classes) == ('✓ максимум' in inner)
+    css = (Path(__file__).resolve().parent.parent / "web" / "static" / "v2" / "app.css").read_text(encoding="utf-8")
+    assert 'box-shadow: 0 3px 0' in css.split('.btn.eq-opt-max:disabled {', 1)[1].split('}', 1)[0]
+
+
+def test_v2_screen_header_resources_use_drawn_icons(tmp_path, monkeypatch):
+    """0.2.9a: полоска ресурсов в шапке экранов — нарисованные значки вместо
+    эмодзи (шаги, энергия, деньги); счётчик энергии сохраняет data-атрибуты."""
+    import web.main as wm
+    _setup_state(_state_for_work())
+    with TestClient(app) as client:
+        plain = client.get("/status", headers=_V2_WORK).text
+        monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+        for name in ("icon-steps", "icon-energy", "icon-money"):
+            (tmp_path / f"{name}.svg").write_text("<svg/>", encoding="utf-8")
+        drawn = client.get("/status", headers=_V2_WORK).text
+    bar = lambda body: body.split('class="resbar"', 1)[1].split('</div>', 1)[0]
+    assert '🏃' in bar(plain) and '💰' in bar(plain) and 'mini-ico' not in bar(plain)
+    for name in ("icon-steps", "icon-energy", "icon-money"):
+        assert f'/static/v2/img/{name}.svg' in bar(drawn)
+    assert '🏃' not in bar(drawn) and '🔋' not in bar(drawn) and '💰' not in bar(drawn)
+    assert 'data-energy=' in bar(drawn) and 'data-energy-interval=' in bar(drawn)
+
+
+def test_v2_medal_rim_thresholds():
+    from web.main import _v2_medal_rim
+    assert [_v2_medal_rim(c, 10) for c in (0, 1, 4, 5, 9, 10)] == \
+        ['grey', 'bronze', 'bronze', 'silver', 'silver', 'gold']
+    assert _v2_medal_rim(0, 0) == 'grey' and _v2_medal_rim(3, 0) == 'grey'
+
+
+def test_v2_triumphs_categories_show_progress_medals(tmp_path, monkeypatch):
+    """0.2.9a: у категории — медаль с ободом по прогрессу; без картинки — эмодзи."""
+    import web.main as wm
+    from triumphs_data import TRIUMPHS
+    state = _state_for_triumphs()
+    state.unclaimed_unlocks = []
+    for tid, spec in TRIUMPHS.items():                     # категория «Шаги» закрыта полностью
+        if spec.get('category') == 'steps':
+            state.triumphs[tid] = {'tier': len(spec['tiers']), 'count': 0, 'unlocked_at': 1.0}
+    _setup_state(state)
+    with TestClient(app) as client:
+        plain = client.get("/status", headers=_V2_TR).text
+        assert 'class="tr-medal' not in plain and 'vac-art-gym' in plain
+        monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+        (tmp_path / "icon-steps.svg").write_text("<svg/>", encoding="utf-8")
+        (tmp_path / "cat-drops.svg").write_text("<svg/>", encoding="utf-8")
+        body = client.get("/status", headers=_V2_TR).text
+    steps = body.split('data-remember-id="steps"', 1)[1].split('</summary>', 1)[0]
+    assert 'tr-medal tr-medal-gold' in steps and 'icon-steps.svg' in steps
+    drops = body.split('data-remember-id="drops"', 1)[1].split('</summary>', 1)[0]
+    assert 'tr-medal tr-medal-grey' in drops and 'cat-drops.svg' in drops
+    gym = body.split('data-remember-id="gym"', 1)[1].split('</summary>', 1)[0]
+    assert 'tr-medal' not in gym and 'vac-art-gym' in gym          # картинки нет — эмодзи
+    # Таблица медалей покрывает все категории, у которых есть достижения.
+    with_triumphs = {spec.get('category') for spec in TRIUMPHS.values()}
+    assert with_triumphs <= set(wm._V2_TRIUMPH_MEDALS)
+
+
+def test_v2_triumph_rows_show_description():
+    """0.2.9a: под названием достижения — короткое описание, что оно считает."""
+    body = _tr_body(_state_for_triumphs())
+    row = _tr_pane(body, "all").split('<span class="tr-name">Wayfarer</span>', 1)[1].split('</li>', 1)[0]
+    assert '<p class="tr-desc">Проходи шаги — считается всё, что введено с браслета</p>' in row
+    assert body.count('class="tr-desc"') >= 61
+
+
+def test_v2_triumphs_section_order_follows_catalog():
+    """0.2.9a: достижения раздела идут в порядке каталога — части от простого к
+    сложному, общие в конце (раньше экран сортировал по id)."""
+    body = _tr_pane(_tr_body(_state_for_triumphs()), "all")
+    def names(cat):
+        block = body.split(f'data-remember-id="{cat}"', 1)[1].split('</details>', 1)[0]
+        return re.findall(r'class="tr-name">([^<]*)<', block)
+    assert names('work') == ['Сторож', 'Заводчанин', 'Курьер', 'Экспедитор', 'Hard Worker', 'Iron Worker']
+    assert names('adventures')[-1] == 'Adventurer' and names('adventures')[0] == 'Stroller'
+    assert names('drops') == ['C-Grade Collector', 'B-Grade Collector', 'A-Grade Collector',
+                              'S-Grade Collector', 'S+ Grade Collector', 'Collector']
+    assert names('energy') == ['Workhorse', 'Disciplined', 'Pathfinder', 'Endurance']

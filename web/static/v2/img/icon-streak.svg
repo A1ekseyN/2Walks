@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- 2Walks: значок «Серия» — огонь. Стиль v2 (0.2.9a). -->
+  <defs>
+    <linearGradient id="f-out" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffa03a"/><stop offset=".5" stop-color="#ff5a2a"/><stop offset="1" stop-color="#d62a1a"/>
+    </linearGradient>
+    <linearGradient id="f-mid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd23a"/><stop offset="1" stop-color="#ff8a1a"/>
+    </linearGradient>
+    <linearGradient id="f-in" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fffbe0"/><stop offset="1" stop-color="#ffe066"/>
+    </linearGradient>
+  </defs>
+  <path d="M33 3.5 C36.5 14 50 21 50 38 C50 51 42 59.5 32 59.5 C22 59.5 14 51.5 14 41 C14 31.5 19.5 26.5 22.5 17.5 C25 22.5 27 25.5 29.5 26.5 C29 18.5 29.5 10.5 33 3.5 Z"
+        fill="url(#f-out)" stroke="#8e1f10" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M33 23 C36.5 30.5 44 34 44 44 C44 52 38.5 57 32 57 C25.5 57 20.5 52.5 20.5 46 C20.5 40 25 37.5 27.5 31.5 C28.5 35 30 36.5 31.5 36.5 C31.5 31.5 31.5 27 33 23 Z"
+        fill="url(#f-mid)"/>
+  <path d="M32.5 40 C34.5 44 38 46 38 50.5 C38 54.5 35.3 56.5 32 56.5 C28.7 56.5 26 54.3 26 51 C26 47.5 29 46 30 42.5 C31 44.5 31.5 45 32 45 C32 43 32 41.5 32.5 40 Z"
+        fill="url(#f-in)"/>
+  <path d="M19.5 40 C19.5 34.5 22 31 24 27.5" stroke="#ffffff" stroke-width="3" stroke-linecap="round" fill="none" opacity=".65"/>
+</svg>

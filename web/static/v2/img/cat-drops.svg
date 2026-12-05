@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- 2Walks: значок «Дропы» — кристалл. Стиль v2 (0.2.9a). -->
+  <defs>
+    <linearGradient id="cd-gem" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#c8f4ff"/><stop offset=".45" stop-color="#4fc0f5"/><stop offset="1" stop-color="#1a6fd0"/>
+    </linearGradient>
+  </defs>
+  <path d="M18 10 H46 L58 25 L32 57 L6 25 Z" fill="url(#cd-gem)" stroke="#0f4a96" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M6 25 H58 M18 10 L24 25 L32 57 L40 25 L46 10 M24 25 L32 10 L40 25" fill="none" stroke="#0f4a96" stroke-width="1.8" stroke-linejoin="round" opacity=".65"/>
+  <path d="M18 10 L24 25 H6 Z" fill="#ffffff" opacity=".35"/>
+  <path d="M40 25 H58 L32 57 Z" fill="#0f4a96" opacity=".22"/>
+  <path d="M14.5 20.5 L19.5 14" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" opacity=".9"/>
+</svg>

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- 2Walks: вкладка «Инвентарь» — рюкзак. v2 (0.2.9a). -->
+  <defs>
+    <radialGradient id="b-body" cx=".3" cy=".2" r="1">
+      <stop offset="0" stop-color="#ffc06a"/><stop offset=".55" stop-color="#f08a2a"/><stop offset="1" stop-color="#c8601a"/>
+    </radialGradient>
+    <linearGradient id="b-pocket" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e3792a"/><stop offset="1" stop-color="#b8541a"/>
+    </linearGradient>
+  </defs>
+  <path d="M23.5 15 C23.5 5.5 40.5 5.5 40.5 15" fill="none" stroke="#7a3606" stroke-width="7.5" stroke-linecap="round"/>
+  <path d="M23.5 15 C23.5 5.5 40.5 5.5 40.5 15" fill="none" stroke="#d9772a" stroke-width="3" stroke-linecap="round"/>
+  <rect x="8" y="27" width="7" height="22" rx="3.5" fill="#c8601a" stroke="#7a3606" stroke-width="3"/>
+  <rect x="49" y="27" width="7" height="22" rx="3.5" fill="#c8601a" stroke="#7a3606" stroke-width="3"/>
+  <rect x="13" y="13" width="38" height="46" rx="13" fill="url(#b-body)" stroke="#7a3606" stroke-width="3"/>
+  <path d="M13.5 26 Q32 34 50.5 26 V20 Q32 28 13.5 20 Z" fill="#c8601a" opacity=".55"/>
+  <path d="M14 26 Q32 34 50 26" fill="none" stroke="#7a3606" stroke-width="3" stroke-linecap="round"/>
+  <rect x="18.5" y="36" width="27" height="18" rx="6" fill="url(#b-pocket)" stroke="#7a3606" stroke-width="3"/>
+  <rect x="28" y="31" width="8" height="10" rx="2.5" fill="#ffd84a" stroke="#8a5a00" stroke-width="2.5"/>
+  <path d="M18 21 Q20 16.5 25 15.5" stroke="#ffffff" stroke-width="3" stroke-linecap="round" fill="none" opacity=".75"/>
+</svg>

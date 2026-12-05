@@ -240,6 +240,23 @@ def format_hours(hours: int) -> str:
     return f"{y} г. {mo} мес. {d} дн. {h} ч."
 
 
+def format_shift_length(total_hours) -> str:
+    """Длина смены для «Время в смене» (web, 0.2.9a — по просьбе владельца).
+
+    < 24 ч — часы («8ч»). От суток — коротко дни и часы плюс точное число
+    часов в скобках: 55 → «2д 7ч [55ч]», 72 → «3д [72ч]». Коротко — чтобы
+    помещалось в плашку на телефоне (словами не влезало)."""
+    try:
+        total = int(total_hours)
+    except (TypeError, ValueError):
+        total = 0
+    if total < _HOURS_PER_DAY:
+        return f"{total}ч"
+    days, hours = divmod(total, _HOURS_PER_DAY)
+    text = f"{days}д" + (f" {hours}ч" if hours else "")
+    return f"{text} [{total}ч]"
+
+
 def format_shift_hours(total_hours) -> str:
     """Отработанное время для сообщения о завершённой смене (CLI + web).
 

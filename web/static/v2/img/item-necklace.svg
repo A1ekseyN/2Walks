@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- 2Walks: предмет «Ожерелье». Стиль v2 (0.2.9a). -->
+  <defs>
+    <radialGradient id="in-gem" cx=".35" cy=".3" r=".85">
+      <stop offset="0" stop-color="#b8f0ff"/><stop offset=".5" stop-color="#3fb4f0"/><stop offset="1" stop-color="#1a6fc4"/>
+    </radialGradient>
+    <linearGradient id="in-gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe680"/><stop offset="1" stop-color="#e08a0a"/>
+    </linearGradient>
+  </defs>
+  <path d="M11 7 C8 26 20 39 32 39 C44 39 56 26 53 7" fill="none" stroke="#8a5200" stroke-width="7" stroke-linecap="round"/>
+  <path d="M11 7 C8 26 20 39 32 39 C44 39 56 26 53 7" fill="none" stroke="url(#in-gold)" stroke-width="3" stroke-linecap="round" stroke-dasharray="1 5.2"/>
+  <path d="M32 33 L43 46 L32 60 L21 46 Z" fill="url(#in-gold)" stroke="#8a5200" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M32 38.5 L38.5 46 L32 54.5 L25.5 46 Z" fill="url(#in-gem)" stroke="#0f4a96" stroke-width="2.2" stroke-linejoin="round"/>
+  <path d="M29 44 L31.5 41.2" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" opacity=".9"/>
+</svg>

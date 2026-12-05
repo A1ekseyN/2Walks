@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- 2Walks: значок «Уровень» — золотая звезда. Стиль v2 (0.2.9a). Точки звезды
+       посчитаны (правильная пятиконечная, центр 32;33.5) — без теней-заплаток и
+       искорки: они делали верх «кривым» (замечание владельца). -->
+  <defs>
+    <radialGradient id="l-star" cx=".38" cy=".3" r=".8">
+      <stop offset="0" stop-color="#fff6b8"/><stop offset=".45" stop-color="#ffcf2e"/><stop offset="1" stop-color="#e58f08"/>
+    </radialGradient>
+  </defs>
+  <polygon points="32.00,6.00 39.17,23.63 58.15,25.00 43.60,37.27 48.16,55.75 32.00,45.70 15.84,55.75 20.40,37.27 5.85,25.00 24.83,23.63"
+           fill="url(#l-star)" stroke="#9a5800" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M18.5 28.2 L24.5 28.8" stroke="#ffffff" stroke-width="3" stroke-linecap="round" opacity=".75"/>
+</svg>

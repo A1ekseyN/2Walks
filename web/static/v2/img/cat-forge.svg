@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- 2Walks: значок «Кузница» — удар молота по наковальне. Стиль v2 (0.2.9a).
+       Наковальня: рог слева, ровная рабочая поверхность, пятка справа, талия, основание.
+       Молот: ручка сбоку, головка поперёк ручки, бьёт торцом (бойком) по поверхности. -->
+  <defs>
+    <linearGradient id="cf-steel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#b8c4da"/><stop offset=".5" stop-color="#6f7f9e"/><stop offset="1" stop-color="#3f4c6a"/>
+    </linearGradient>
+    <linearGradient id="cf-head" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#eef2f9"/><stop offset=".5" stop-color="#9aa9c4"/><stop offset="1" stop-color="#5a6a8c"/>
+    </linearGradient>
+    <linearGradient id="cf-wood" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e0a868"/><stop offset="1" stop-color="#8a5320"/>
+    </linearGradient>
+  </defs>
+  <path d="M3 37 L14 33.5 H52 V41 H43 C40 43.5 38 46 38 49 H46 Q49 49 49 52 V58.5 H15 V52 Q15 49 18 49 H26 C26 46 24 43.5 20.5 42 C13 41 7 39.5 3 37 Z"
+        fill="url(#cf-steel)" stroke="#1f2942" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M15.5 36 H49.5" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" opacity=".65"/>
+  <g transform="translate(22 18.5) rotate(-20)">
+    <rect x="5" y="-3" width="33" height="6" rx="2.6" fill="url(#cf-wood)" stroke="#4a2a0c" stroke-width="2.6"/>
+    <rect x="-7.5" y="-13" width="15" height="26" rx="3" fill="url(#cf-head)" stroke="#1f2942" stroke-width="3"/>
+    <path d="M-3.6 -8.5 V2" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" opacity=".85"/>
+  </g>
+  <path d="M15.5 29.5 L10 25.5 M37.5 30 L43.5 26.5 M33.5 27.5 L36 21.5" stroke="#ffb23a" stroke-width="2.8" stroke-linecap="round"/>
+</svg>

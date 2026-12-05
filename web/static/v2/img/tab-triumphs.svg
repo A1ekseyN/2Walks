@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- 2Walks: вкладка «Достижения» — золотой кубок. v2 (0.2.9a): весь кубок золотой —
+       насыщенный металлический градиент с бликами, подставка тоже золото. -->
+  <defs>
+    <linearGradient id="t-cup" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffd23a"/><stop offset=".22" stop-color="#fff4b0"/>
+      <stop offset=".45" stop-color="#ffc21a"/><stop offset=".8" stop-color="#e99a00"/>
+      <stop offset="1" stop-color="#c77a00"/>
+    </linearGradient>
+    <linearGradient id="t-base" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffcf2e"/><stop offset=".5" stop-color="#e89a00"/><stop offset="1" stop-color="#b86f00"/>
+    </linearGradient>
+    <linearGradient id="t-handle" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe066"/><stop offset="1" stop-color="#e99a00"/>
+    </linearGradient>
+  </defs>
+  <path d="M18 14 C7 13 7 30 20 30" fill="none" stroke="#8a5200" stroke-width="8" stroke-linecap="round"/>
+  <path d="M46 14 C57 13 57 30 44 30" fill="none" stroke="#8a5200" stroke-width="8" stroke-linecap="round"/>
+  <path d="M18 14 C7 13 7 30 20 30" fill="none" stroke="url(#t-handle)" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M46 14 C57 13 57 30 44 30" fill="none" stroke="url(#t-handle)" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M27 38 H37 L38.5 47 H25.5 Z" fill="url(#t-cup)" stroke="#8a5200" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M15 7 H49 V20 C49 32 41 40 32 40 C23 40 15 32 15 20 Z" fill="url(#t-cup)" stroke="#8a5200" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M15.5 7.5 H48.5 V11 H15.5 Z" fill="#fff1a0" opacity=".55"/>
+  <rect x="16" y="46" width="32" height="12" rx="4" fill="url(#t-base)" stroke="#8a5200" stroke-width="3"/>
+  <rect x="24" y="49.5" width="16" height="5" rx="1.5" fill="#fff1a0" stroke="#b86f00" stroke-width="1.5"/>
+  <polygon points="32,13 34.5,19 41,19.5 36,23.6 37.6,30 32,26.5 26.4,30 28,23.6 23,19.5 29.5,19"
+           fill="#ffe680" stroke="#a86400" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M20 12 V20 Q20 25 22.5 29" stroke="#ffffff" stroke-width="3" stroke-linecap="round" fill="none" opacity=".85"/>
+  <path d="M51 5 L52 8 L55 9 L52 10 L51 13 L50 10 L47 9 L50 8 Z" fill="#ffffff"/>
+</svg>

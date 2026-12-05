@@ -59,7 +59,7 @@
              data-inv-bonus="{{ it.bonus_value }}" data-inv-quality="{{ it.quality_value }}"
              {% if it.duplicate %}data-inv-dup{% endif %}>
         <summary>
-            <span class="vac-art item-art"><span aria-hidden="true">{{ it.emoji }}</span></span>
+            <span class="vac-art item-art">{{ ui.art(it.img, it.emoji) }}</span>
             <span class="vac-body">
                 <span class="item-top">
                     <span class="vac-title">{{ it.name }}</span>

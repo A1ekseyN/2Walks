@@ -54,6 +54,7 @@ from equipment_bonus import (
 from functions import bonus_percentage, energy_time_charge, save_game_date_last_enter, total_bonus_steps
 from functions_02 import (
     format_hours, format_minutes, format_money, format_resource_shortfall,
+    format_shift_length,
 )
 from skill_bonus import speed_skill_equipment_and_level_bonus
 from google_sheets_db import StepsLogRepo
@@ -758,6 +759,7 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 templates.env.globals["format_hours"] = format_hours
 templates.env.globals["format_money"] = format_money
 templates.env.globals["format_minutes"] = format_minutes
+templates.env.globals["format_shift_length"] = format_shift_length
 
 
 @asynccontextmanager
@@ -1425,7 +1427,10 @@ def _build_low_quality_warning(state) -> dict:
 
 _V2_UI_HEADER = "x-2walks-ui"
 _V2_IMG_DIR = Path(__file__).parent / "static" / "v2" / "img"
-_V2_IMG_EXTENSIONS = ("webp", "png", "jpg")
+# svg — векторные иконки, нарисованные кодом (0.2.9a): чёткие на любом
+# размере, 1–3 КБ. Растр в приоритете — если положить .webp с тем же именем,
+# возьмётся он.
+_V2_IMG_EXTENSIONS = ("webp", "png", "jpg", "svg")
 
 
 # Экраны нового интерфейса: ключ — имя в адресе (`/<ключ>`) и в заголовке
@@ -2105,6 +2110,7 @@ def _build_v2_inventory_view(state, context: dict) -> dict:
             "type": item_type,
             "type_rank": rank,
             "emoji": emoji,
+            "img": _v2_item_img(item_type),
             "name": name,
             # У расходников грейда нет — плашку не рисуем.
             "grade": grade_short(grade) if grade in _V2_GRADE_CLASSES else "",
@@ -2155,6 +2161,22 @@ _V2_SLOT_EMOJI: dict[str, str] = {
     "head": "🪖", "neck": "📿", "torso": "👕", "finger_01": "💍",
     "finger_02": "💍", "legs": "👖", "foots": "👟", "back": "🎒",
 }
+
+
+def _v2_item_img(item_type: Optional[str]) -> Optional[str]:
+    """Картинка типа предмета (`item-helmet.svg` и т.д.) или None — тогда эмодзи.
+    Для строк Инвентаря, слотов Экипировки и списков Кузницы (0.2.9a)."""
+    return _v2_asset(f"item-{item_type}") if item_type else None
+
+
+def _v2_slot_img(slot: str) -> Optional[str]:
+    """Картинка слота экипировки — по типу предмета, который в него надевается;
+    у слота без типов предметов — `slot-<слот>` (например, `slot-legs`)."""
+    types = _SLOT_TO_ITEM_TYPES.get(slot) or ()
+    if types:
+        return _v2_item_img(types[0])
+    # У слота без типов предметов («Ноги») — своя картинка: slot-<слот>.
+    return _v2_asset(f"slot-{slot}")
 
 
 def _v2_item_row(item: dict) -> dict:
@@ -2247,6 +2269,7 @@ def _build_v2_equipment_view(state, context: dict) -> dict:
             "key": slot,
             "label": slot_view["slot_label"],
             "emoji": _V2_SLOT_EMOJI.get(slot, "📦"),
+            "img": _v2_slot_img(slot),
             "item": row,
             "candidates": candidates,
             # Слот без типов предметов (сейчас «Ноги») — заложен на будущее. Если в
@@ -2470,6 +2493,7 @@ def _build_v2_forge_view(state, context: dict) -> dict:
         repair.append(dict(
             row,
             emoji=_V2_SLOT_EMOJI.get((_ITEM_TYPE_TO_SLOTS.get(item_type) or [""])[0], "📦"),
+            img=_v2_item_img(item_type),
             key=entry["key"],
             worn=worn,
             where=_EQUIPMENT_SLOT_LABELS.get(slot, slot) if worn else "инвентарь",
@@ -2516,6 +2540,7 @@ def _build_v2_forge_view(state, context: dict) -> dict:
             to_label = f"+{group['target_bonus']} {char_name}"
         craft.append({
             "emoji": _V2_SLOT_EMOJI.get((_ITEM_TYPE_TO_SLOTS.get(group["item_type"]) or [""])[0], "📦"),
+            "img": _v2_item_img(group["item_type"]),
             "name": type_name,
             "char": char_name,
             "count": len(candidates),
@@ -2696,6 +2721,28 @@ def _build_v2_character_view(state, context: dict) -> dict:
 import math
 
 
+# Медали категорий на экране «Достижения» (0.2.9a): категория → (файл символа,
+# цвет диска). Часть символов — общие значки интерфейса, часть — свои `cat-*`.
+_V2_TRIUMPH_MEDALS: dict[str, tuple[str, str]] = {
+    "steps": ("icon-steps", "#cfe9ff"), "adventures": ("cat-adventures", "#d6f2c4"),
+    "drops": ("cat-drops", "#e6dcff"), "gym": ("cat-gym", "#dfe6f4"),
+    "work": ("cat-work", "#f4e2c4"), "energy": ("icon-energy", "#fff3bf"),
+    "progression": ("icon-level", "#d9e4ff"), "streak": ("icon-streak", "#ffe6c2"),
+    "bank": ("cat-bank", "#d8f0ea"), "forge": ("cat-forge", "#ffe0cc"),
+    "money": ("icon-money", "#e2f4c8"), "collection": ("item-backpack", "#d7ecff"),
+}
+
+
+def _v2_medal_rim(claimed: int, total: int) -> str:
+    """Обод медали по доле СОБРАННЫХ ступеней категории: `grey` — ничего,
+    `bronze` — меньше половины, `silver` — от половины, `gold` — всё собрано."""
+    if total <= 0 or claimed <= 0:
+        return "grey"
+    if claimed >= total:
+        return "gold"
+    return "silver" if claimed * 2 >= total else "bronze"
+
+
 def _v2_triumph_number(value) -> str:
     """Значение счётчика достижения: целые — с разрядами («1 204 000»), дробные
     (часы, деньги) — с одним знаком."""
@@ -2718,6 +2765,7 @@ def _build_v2_triumphs_view(state, context: dict) -> dict:
     не собрана / впереди) и метка «есть что собрать» у печатей.
     """
     from triumphs import get_unclaimed_for
+    from triumphs_data import TRIUMPHS as _TRIUMPH_CATALOG
 
     tv = context["triumphs_view"]
     unclaimed_seals = {entry.get("triumph_id") for entry in (state.unclaimed_unlocks or [])
@@ -2735,6 +2783,7 @@ def _build_v2_triumphs_view(state, context: dict) -> dict:
         return {
             "id": t["id"],
             "name": t["name"],
+            "desc": _TRIUMPH_CATALOG.get(t["id"], {}).get("description", ""),
             "tier": tier,
             "total": total,
             "dots": dots,
@@ -2754,8 +2803,13 @@ def _build_v2_triumphs_view(state, context: dict) -> dict:
         if not title:
             emoji, title = "🏆", str(cat["label"])
         rows = [triumph_row(t) for t in cat["triumphs"]]
+        symbol, medal_bg = _V2_TRIUMPH_MEDALS.get(cat["key"], (None, "#e9edf4"))
         categories.append({
             "key": cat["key"], "emoji": emoji, "title": title,
+            # Медаль категории (0.2.9a): символ + обод по доле собранных ступеней.
+            "img": _v2_asset(symbol) if symbol else None,
+            "rim": _v2_medal_rim(int(cat["unlocked_tiers"]), int(cat["total_tiers"])),
+            "medal_bg": medal_bg,
             "claimed": int(cat["unlocked_tiers"]), "total": int(cat["total_tiers"]),
             "unclaimed": sum(r["unclaimed"] for r in rows),
             "rows": rows,
@@ -2806,17 +2860,26 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
     def link(key: str) -> str:
         return _v2_path(key) if key in _V2_SCREENS else f"/classic#{key}"
 
-    def tile(key: str, label: str, emoji: str, badge: str = "", debt: str = "") -> dict:
+    # Идущая сессия на плитке — процент с сотыми, как на карточке сессии
+    # (0.2.9a, просьба владельца; раньше — слово «идёт»). `progress` в плитке —
+    # данные для живого обновления (общий JS по data-progress-*-ts).
+    sessions = _build_v2_sessions(state, context)
+    by_kind = {s["kind"]: s for s in sessions}
+
+    def tile(key: str, label: str, emoji: str, badge: str = "", debt: str = "",
+             session: Optional[dict] = None) -> dict:
         # `debt` — второй значок, красный, в нижнем углу (долг по кредиту).
+        progress = None
+        if session is not None:
+            progress = {"pct": float(session["progress"]),
+                        "start_ts": session["start_ts"], "end_ts": session["end_ts"]}
+            badge = f'{progress["pct"]:.2f}%'
         return {"key": key, "label": label, "emoji": emoji, "badge": badge, "debt": debt,
+                "progress": progress,
                 "href": link(key), "img": _v2_asset(f"tile-{key}")}
 
-    running = "идёт"
     forge_view = context["forge_view"]
-    if forge_view.get("locked"):
-        forge_badge = "🔒"
-    else:
-        forge_badge = running if state.forge.active else ""
+    forge_badge = "🔒" if forge_view.get("locked") else ""
     # Банк: сверху — сколько на депозите, снизу красным — долг; суммы меньше
     # цента не показываем («0.00 $» ничего не сообщает).
     bank_view = context["bank_view"]
@@ -2829,11 +2892,11 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
     bank_debt = f"−{_v2_tile_money(bank_loan)}" if bank_loan >= 0.005 else ""
     worn = f'{context["equipment_worn"]}/{context["equipment_total_slots"]}'
     tiles = [
-        tile("work", "Работа", "💼", running if state.work.active else ""),
-        tile("adventure", "Приключение", "🏞", running if state.adventure.active else ""),
-        tile("gym", "Спортзал", "🏋", running if state.training.active else ""),
+        tile("work", "Работа", "💼", session=by_kind.get("work")),
+        tile("adventure", "Приключение", "🏞", session=by_kind.get("adventure")),
+        tile("gym", "Спортзал", "🏋", session=by_kind.get("training")),
         tile("bank", "Банк", "🏦", bank_badge, bank_debt),
-        tile("forge", "Кузница", "🔨", forge_badge),
+        tile("forge", "Кузница", "🔨", forge_badge, session=by_kind.get("forge")),
         tile("equipment", "Экипировка", "🧥", worn),
     ]
     # Экраны локаций открываются «из» главного — подсвечена вкладка «Главная»;
@@ -2857,7 +2920,6 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
             if tab["key"] == "character":
                 tab["badge"] = str(int(state.char_level.up_skills))
                 tab["badge_label"] = "нераспределённых очков навыков"
-    sessions = _build_v2_sessions(state, context)
     view = {
         "screen": screen,
         "title": _V2_SCREENS[screen]["title"],
@@ -2872,6 +2934,14 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
         "sessions": sessions,
         "tiles": tiles,
         "tabs": tabs,
+        # Эмодзи → нарисованный значок (0.2.9a): макрос `ui.mini` ставит картинку
+        # вместо эмодзи в строках текста (бонусы экипировки и т.п.). Нет файла —
+        # остаётся эмодзи.
+        "emoji_img": {emoji: url for emoji, url in (
+            ("🏃", _v2_asset("icon-steps")), ("🔋", _v2_asset("icon-energy")),
+            ("⚡", _v2_asset("icon-speed")), ("🍀", _v2_asset("icon-luck")),
+            ("🎒", _v2_asset("item-backpack")), ("💰", _v2_asset("icon-money")),
+        ) if url},
         "bg": _v2_asset("bg"),
         "logo": _v2_asset("logo"),
         "icons": {name: _v2_asset(f"icon-{name}")
@@ -5744,10 +5814,12 @@ def _build_triumphs_view(state) -> dict:
     categories_view = []
     for cat_key in ordered_cats:
         cat_meta = CATEGORIES.get(cat_key, {})
-        triumph_ids = sorted([
+        # Порядок — как в каталоге (0.2.9a): он выстроен по смыслу — части от
+        # простого к сложному, общие в конце. Раньше сортировали по id.
+        triumph_ids = [
             tid for tid, spec in TRIUMPHS.items()
             if spec.get('category') == cat_key
-        ])
+        ]
         triumphs_list = []
         unlocked_count = 0
         # 4.62.7.2 — Tier-level counts (vs triumph-level в `unlocked`/`total`).

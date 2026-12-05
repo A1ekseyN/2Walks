@@ -6,6 +6,17 @@
 {% if img %}<img src="{{ img }}" alt="" class="ico-img">{% else %}<span class="ico-emoji" aria-hidden="true">{{ emoji }}</span>{% endif %}
 {%- endmacro %}
 
+{# Картинка в квадрате строки (предмет, слот): файл, если есть, иначе эмодзи. #}
+{% macro art(img, emoji) -%}
+{% if img %}<img src="{{ img }}" alt="" class="art-img">{% else %}<span aria-hidden="true">{{ emoji }}</span>{% endif %}
+{%- endmacro %}
+
+{# Значок в строке текста: нарисованная картинка для этого эмодзи (если есть
+   в v2.emoji_img), иначе сам эмодзи. #}
+{% macro mini(emoji) -%}
+{% set img = v2.emoji_img.get(emoji) %}{% if img %}<img src="{{ img }}" alt="" class="mini-ico">{% else %}<span aria-hidden="true">{{ emoji }}</span>{% endif %}
+{%- endmacro %}
+
 {# Шапка экрана локации: «Назад» на главный, название и полоска ресурсов
    (шаги «осталось / всего», энергия, деньги — то, чем платят на любом экране). Счётчик энергии
    несёт те же data-атрибуты, что на главном: его двигает общий tickEnergy(). #}
@@ -15,13 +26,13 @@
     <h1 class="screen-title">{{ title }}</h1>
 </header>
 <div class="resbar" aria-label="Ресурсы">
-    <span class="res"><span aria-hidden="true">🏃</span> {{ "{:,}".format(state.steps.can_use).replace(",", " ") }} / {{ "{:,}".format(max_steps).replace(",", " ") }}</span>
-    <span class="res"><span aria-hidden="true">🔋</span>
+    <span class="res">{{ mini("🏃") }} {{ "{:,}".format(state.steps.can_use).replace(",", " ") }} / {{ "{:,}".format(max_steps).replace(",", " ") }}</span>
+    <span class="res">{{ mini("🔋") }}
         <span data-energy="{{ state.energy }}"
               data-energy-max="{{ energy_max_now }}"
               data-energy-stamp="{{ energy_time_stamp }}"
               data-energy-interval="{{ energy_interval_sec }}">{{ state.energy }}</span> / {{ energy_max_now }}</span>
-    <span class="res"><span aria-hidden="true">💰</span> {{ state.money|v2money }} $</span>
+    <span class="res">{{ mini("💰") }} {{ state.money|v2money }} $</span>
 </div>
 {%- endmacro %}
 

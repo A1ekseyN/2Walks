@@ -544,6 +544,8 @@ Event-based accumulator. Суммирует `cost_money` из `skill_train_start
 
 ## 12. Как добавить новый triumph (recipe)
 
+**Описание обязательно (0.2.9a):** каждому достижению — короткая строка в `triumphs_data.TRIUMPH_DESCRIPTIONS` (что именно считается; без чисел, без точки в конце, до 70 символов). Она попадает в `TRIUMPHS[id]['description']` и показывается под названием в новом интерфейсе (`.tr-desc`) и в окне подробностей CLI. Тест `test_every_triumph_has_a_short_description` падает, если описания нет.
+
 ### Metric-based (счётчик уже в state)
 
 Простейший случай. Backfill не нужен — auto-unlock через `init_metric_check`.

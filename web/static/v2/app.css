@@ -129,6 +129,10 @@ img { display: block; max-width: 100%; }
 }
 .ico-emoji { font-size: 27px; line-height: 1; }
 .ico-img { width: 36px; height: 36px; object-fit: contain; }
+/* Значок в строке текста (вместо эмодзи): по высоте строки. */
+/* display: inline-block обязателен: общее правило `img { display: block }` иначе
+   ставит значок отдельной строкой, а подпись уходит под него. */
+.mini-ico { display: inline-block; width: 1.35em; height: 1.35em; vertical-align: -0.32em; object-fit: contain; }
 .stat-body { flex: 1; min-width: 0; }
 .stat-line {
     display: flex;
@@ -422,6 +426,14 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
     line-height: 1.4;
     box-shadow: 0 2px 0 rgba(0, 0, 0, 0.25);
 }
+/* Процент идущей сессии: цифры одной ширины, чтобы значок не «дышал» при тике. */
+/* Значок сам — полоса прогресса (0.2.9a, идея владельца): фон светлый, как у
+   дорожки полос шагов и энергии, и слева заливается жёлтым на --pct. Значение
+   --pct ставит сервер и обновляет общий JS (data-progress-fill). */
+.tile-badge-pct {
+    font-variant-numeric: tabular-nums;
+    background: linear-gradient(to right, var(--gold) var(--pct, 0%), var(--track) var(--pct, 0%));
+}
 /* Долг по кредиту — второй значок, красный, в нижнем углу. */
 .tile-badge-debt { top: auto; bottom: 6px; background: var(--danger); color: #fff; }
 /* Суммы на плитке Банка длиннее прочих значков: шрифт чуть мельче на узких
@@ -492,11 +504,16 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
 .panel { padding: 14px 16px; margin-top: 12px; }
 .panel-title { margin: 0 0 10px; font-size: 17px; font-weight: 800; }
 .facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.fact { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+/* Три факта активной смены: каждая колонка по центру (раньше текст был
+   прижат влево и строка выглядела сдвинутой — замечание владельца, 0.2.9a).
+   Число на узком экране чуть уменьшается, чтобы «2д 7ч [55]» и «1 234.56 $»
+   помещались без многоточия. */
+.fact { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; text-align: center; }
 .fact span { font-size: 12px; font-weight: 800; color: var(--muted); }
-.fact b { font-size: 17px; font-weight: 900; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fact b { max-width: 100%; font-size: clamp(13px, 3.9vw, 17px); font-weight: 900; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hint { margin: 0; font-size: 14px; font-weight: 700; color: var(--muted); }
-.hint-warn { padding: 10px 12px; border-radius: 12px; background: #fdecc0; color: #7a4a00; }
+/* Жёлтая плашка-предупреждение — с тенью-«подставкой» в тон (0.2.9a, просьба владельца). */
+.hint-warn { padding: 10px 12px; border-radius: 12px; background: #fdecc0; color: #7a4a00; box-shadow: 0 2px 0 #e8c56f, 0 4px 10px rgba(122, 74, 0, 0.15); }
 .hint-center { margin-top: 14px; text-align: center; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
 .btn-wide { width: 100%; }
 
@@ -563,6 +580,8 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
     overflow: hidden;
 }
 .vac-art img { width: 100%; height: 100%; object-fit: cover; }
+/* Значок предмета (SVG с прозрачным фоном) — не во весь квадрат, а с полями. */
+.vac-art img.art-img { width: 78%; height: 78%; object-fit: contain; }
 .vac-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .vac-title { font-size: 18px; font-weight: 900; line-height: 1.15; }
 .vac-rates { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 13px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -895,6 +914,12 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 .eq-opt-ok { color: #1c7a1c; }
 /* Нажимать незачем (уже максимум / нет предметов) — приглушена, но читается. */
 .btn.eq-opt-idle:disabled { opacity: 1; background: #f1ebdc; color: var(--muted); box-shadow: none; }
+/* Характеристика, по которой экипировка уже собрана на максимум, — «выбранная»:
+   зелёный фон (темнее первой пробы #e7f6dc — та на кремовой карточке почти не
+   читалась) и тень-«подставка» в тон (просьба владельца, 0.2.9a). */
+.btn.eq-opt-max:disabled { background: #c6e6ae; color: var(--ink); box-shadow: 0 3px 0 #8cbf72, 0 5px 12px rgba(40, 110, 30, 0.2); }
+.btn.eq-opt-max:disabled .eq-opt-now { color: #2b4a1e; }
+.btn.eq-opt-max:disabled .eq-opt-ok { color: #14601a; }
 .eq-preset { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; border-radius: 12px; background: #fff; box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12); }
 .eq-preset-info { flex: 1 1 auto; min-width: 0; display: grid; gap: 2px; }
 .eq-preset-name { font-weight: 900; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1011,11 +1036,32 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 [data-tr-pane][hidden] { display: none; }
 [data-tr-pane] > .panel:first-child, [data-tr-pane] > .tr-cats { margin-top: 12px; }
 .tr-list { list-style: none; margin: 0; padding: 0; display: grid; }
+/* Медаль категории: круг с ободом (цвет обода — прогресс) и диском с символом. */
+.tr-medal {
+    --rim-a: #e6e9f0; --rim-b: #b8c0d0; --rim-c: #8a93a8; --rim-line: #5c6880;
+    flex: 0 0 56px; width: 56px; height: 56px; border-radius: 50%;
+    display: grid; place-items: center;
+    background: linear-gradient(135deg, var(--rim-a), var(--rim-b) 50%, var(--rim-c));
+    border: 2.5px solid var(--rim-line);
+    box-shadow: 0 2px 0 var(--rim-line), 0 4px 10px rgba(36, 48, 79, 0.18);
+}
+.tr-medal-bronze { --rim-a: #ffd0a0; --rim-b: #e0935a; --rim-c: #a85a24; --rim-line: #6a3410; }
+.tr-medal-silver { --rim-a: #ffffff; --rim-b: #d5dcea; --rim-c: #8f9cb5; --rim-line: #55617a; }
+.tr-medal-gold   { --rim-a: #fff0a0; --rim-b: #ffc21a; --rim-c: #d98200; --rim-line: #8a5200; }
+.tr-medal-disc {
+    width: 40px; height: 40px; border-radius: 50%;
+    display: grid; place-items: center;
+    background: radial-gradient(circle at 35% 28%, #ffffff, var(--medal-bg, #e9edf4));
+    border: 2px solid var(--rim-line);
+}
+.tr-medal-disc img { width: 28px; height: 28px; object-fit: contain; }
 .tr-cat-list { padding: 4px 14px 10px; border-top: 2px solid var(--card-line); background: #fffaf0; }
 .tr-row { display: grid; gap: 6px; padding: 10px 0; border-top: 2px solid var(--card-line); min-width: 0; }
 .tr-row:first-child { border-top: 0; }
 .tr-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
 .tr-name { min-width: 0; font-weight: 900; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Описание достижения — мелко, серым, может занять две строки. */
+.tr-desc { margin: 0; font-size: 13px; font-weight: 700; line-height: 1.3; color: var(--muted); }
 .tr-row .pct { margin-top: 0; }
 /* Ступени точками: собрана — золотая, взята, но не собрана — зелёная с ободком, впереди — серая. */
 .tr-dots { flex: 0 0 auto; display: flex; gap: 4px; }

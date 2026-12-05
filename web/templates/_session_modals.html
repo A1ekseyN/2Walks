@@ -15,7 +15,7 @@
             <hr>
             <div class="session-row"><span>💰 Ставка/час</span><strong>{{ format_money(work_effective_salary) }} $</strong></div>
             <div class="session-row"><span>💰 Итог за смену</span><strong>{{ format_money(work_effective_total) }} $</strong></div>
-            <div class="session-row"><span>⏲ Часов в смене</span><strong>{{ state.work.hours }}</strong></div>
+            <div class="session-row"><span>⏲ Время в смене</span><strong>{{ format_shift_length(state.work.hours) }}</strong></div>
             <footer><button data-close-modal class="outline" style="width: auto;">Закрыть</button></footer>
         </article>
     </dialog>

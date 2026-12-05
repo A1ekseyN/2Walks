@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- 2Walks: значок «Работа» — портфель. Стиль v2 (0.2.9a). -->
+  <defs>
+    <radialGradient id="cw-case" cx=".3" cy=".2" r="1">
+      <stop offset="0" stop-color="#d79a5a"/><stop offset=".55" stop-color="#a86a2c"/><stop offset="1" stop-color="#7a4718"/>
+    </radialGradient>
+  </defs>
+  <path d="M23 20 V14 Q23 9 28 9 H36 Q41 9 41 14 V20" fill="none" stroke="#4a2a0c" stroke-width="7" stroke-linecap="round"/>
+  <path d="M23 20 V14 Q23 9 28 9 H36 Q41 9 41 14 V20" fill="none" stroke="#b97a3a" stroke-width="2.8" stroke-linecap="round"/>
+  <rect x="5.5" y="19" width="53" height="36" rx="7" fill="url(#cw-case)" stroke="#4a2a0c" stroke-width="3"/>
+  <path d="M6.5 26 V33 Q32 43 57.5 33 V26 Q57.5 20 52 20 H12 Q6.5 20 6.5 26 Z" fill="#c2843f" opacity=".75"/>
+  <path d="M6 33 Q32 43 58 33" fill="none" stroke="#4a2a0c" stroke-width="2.8" stroke-linecap="round"/>
+  <rect x="27" y="32" width="10" height="10" rx="2.5" fill="#ffd84a" stroke="#8a5a00" stroke-width="2.5"/>
+  <path d="M11 26 Q13 23 17 22.5" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" fill="none" opacity=".7"/>
+</svg>

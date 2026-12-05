@@ -4669,7 +4669,7 @@ def log_event(event_type, **payload):
 - **Phase 1 — Foundation:** 4.62.0.1 / 4.62.0.2 / 4.62.0.3 (state schema + engine + menu). Должны идти строго по порядку.
 - **Phase 2 — Catalog categories** (по одной за раз, в любом порядке, балансируется локально): 4.62.1.1 … 4.62.1.14.
 - **Phase 3 — Meta features:** 4.62.3 Seals + Titles, 4.62.4 Pinned/Tracked.
-- **Phase 4 — Bonuses:** 4.62.2.1 постоянные, 4.62.2.2 active skill rewards (blocked by 4.58).
+- **Phase 4 — Bonuses:** 4.62.2.1 постоянные, 4.62.2.2 active skill rewards (blocked by 4.58). **Идеи наград, обсуждённые с владельцем 05.12.2026 (деньги за ступень, подарки за общий счёт, предметы на выбор, постоянные бонусы, ремкомплекты, +1 к рюкзаку, симулятор) — `docs/triumph_rewards_ideas.md`; только обсуждение, решений по числам нет.**
 - **Phase 5 — Web UI:** 4.62.7.
 - **Phase 6 — Optional:** 4.62.5 Hidden / Secret.
 

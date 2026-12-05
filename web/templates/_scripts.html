@@ -99,6 +99,9 @@
                 el.value = value;
             } else {
                 el.textContent = value;
+                // Значок-«полоса» (плитка главного экрана): заливка растёт с процентом.
+                const fill = el.closest("[data-progress-fill]");
+                if (fill) fill.style.setProperty("--pct", value + "%");
             }
         });
 

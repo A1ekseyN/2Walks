@@ -52,6 +52,8 @@
             {%- for d in t.dots %}<span class="tr-dot tr-dot-{{ d }}"></span>{% endfor -%}
         </span>
     </div>
+    {# Что считает достижение — по названию это не понять. #}
+    {% if t.desc %}<p class="tr-desc">{{ t.desc }}</p>{% endif %}
     <div class="bar-with-pct">
         <progress class="bar {% if t.capstone %}bar-green{% else %}bar-blue{% endif %}" value="{{ '%.2f' % t.pct }}" max="100"></progress>
         <span class="pct">{% if t.capstone %}все ступени{% else %}{{ t.value }} / {{ t.next }}{% endif %}</span>
@@ -146,7 +148,10 @@
     {% for cat in tr.categories %}
     <details class="card vacancy gym-group tr-cat" name="tr-cat" data-remember="tr-cat" data-remember-id="{{ cat.key }}">
         <summary>
-            <span class="vac-art vac-art-gym"><span aria-hidden="true">{{ cat.emoji }}</span></span>
+            {# Медаль категории: обод — по доле собранных ступеней (серый → бронза →
+               серебро → золото). Нет картинки символа — прежний квадрат с эмодзи. #}
+            {% if cat.img %}<span class="tr-medal tr-medal-{{ cat.rim }}" style="--medal-bg: {{ cat.medal_bg }}"><span class="tr-medal-disc"><img src="{{ cat.img }}" alt=""></span></span>
+            {% else %}<span class="vac-art vac-art-gym"><span aria-hidden="true">{{ cat.emoji }}</span></span>{% endif %}
             <span class="vac-body">
                 <span class="vac-title">{{ cat.title }}</span>
                 <span class="vac-rates"><span>ступеней: {{ cat.claimed }} из {{ cat.total }}</span></span>

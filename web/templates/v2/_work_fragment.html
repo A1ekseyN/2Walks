@@ -26,7 +26,7 @@
     <section class="card panel">
         <div class="facts">
             <div class="fact"><span>Ставка</span><b>{{ w.salary_per_hour|v2money }} $/ч</b></div>
-            <div class="fact"><span>Часов в смене</span><b>{{ w.hours }}</b></div>
+            <div class="fact"><span>Время в смене</span><b>{{ format_shift_length(w.hours) }}</b></div>
             <div class="fact"><span>Итог за смену</span><b>{{ w.total|v2money }} $</b></div>
         </div>
     </section>

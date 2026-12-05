@@ -87,7 +87,7 @@
                  data-fg-item data-fg-quality="{{ it.quality_raw }}" data-fg-grade-rank="{{ it.grade_rank }}"
                  {% if it.worn %}data-fg-is-worn{% endif %}>
             <summary>
-                <span class="vac-art item-art"><span aria-hidden="true">{{ it.emoji }}</span></span>
+                <span class="vac-art item-art">{{ ui.art(it.img, it.emoji) }}</span>
                 <span class="vac-body">
                     <span class="item-top">
                         <span class="vac-title">{{ it.name }}</span>
@@ -207,7 +207,7 @@
         {% for g in fg.craft %}
         <details class="card item fg-craft" name="fg-craft">
             <summary>
-                <span class="vac-art item-art"><span aria-hidden="true">{{ g.emoji }}</span></span>
+                <span class="vac-art item-art">{{ ui.art(g.img, g.emoji) }}</span>
                 <span class="vac-body">
                     <span class="item-top">
                         <span class="vac-title">{{ g.name }}</span>

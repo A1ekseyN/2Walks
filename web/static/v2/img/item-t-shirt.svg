@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- 2Walks: предмет «Футболка» — синяя. Стиль v2 (0.2.9a). -->
+  <defs>
+    <radialGradient id="it-body" cx=".3" cy=".2" r="1">
+      <stop offset="0" stop-color="#7ad0ff"/><stop offset=".55" stop-color="#2d8bf0"/><stop offset="1" stop-color="#1a62c4"/>
+    </radialGradient>
+  </defs>
+  <path d="M23 9 Q32 16.5 41 9 L46 10.5 L59 19 L53.5 29.5 L46.5 26.5 V55 Q46.5 58 43.5 58 H20.5 Q17.5 58 17.5 55 V26.5 L10.5 29.5 L5 19 L18 10.5 Z" fill="url(#it-body)" stroke="#0f4a96" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M5.6 19.4 L8.6 17.4 L13.6 27.6 L10.8 28.8 Z M58.4 19.4 L55.4 17.4 L50.4 27.6 L53.2 28.8 Z" fill="#ffffff"/>
+  <path d="M18.5 52 H45.5 V55 Q45.5 57 43.5 57 H20.5 Q18.5 57 18.5 55 Z" fill="#1a62c4" opacity=".45"/>
+  <path d="M18.5 29 Q22 32.5 21 38 M45.5 29 Q42 32.5 43 38" fill="none" stroke="#0f4a96" stroke-width="2" stroke-linecap="round" opacity=".35"/>
+  <path d="M23 9 Q32 16.5 41 9" fill="none" stroke="#0f4a96" stroke-width="7" stroke-linecap="round"/>
+  <path d="M23 9 Q32 16.5 41 9" fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M22.5 21 V33" stroke="#ffffff" stroke-width="3" stroke-linecap="round" opacity=".6"/>
+</svg>

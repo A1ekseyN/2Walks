@@ -1277,3 +1277,26 @@ class TestCollection:
         from triumphs_data import CATEGORIES, SEALS
         assert 'collection' in CATEGORIES
         assert 'collection' not in SEALS
+
+
+# --- Описания достижений (0.2.9a) ---
+
+def test_every_triumph_has_a_short_description():
+    from triumphs_data import TRIUMPH_DESCRIPTIONS, TRIUMPHS
+    assert set(TRIUMPH_DESCRIPTIONS) == set(TRIUMPHS)          # ни пропусков, ни лишних ключей
+    for tid, spec in TRIUMPHS.items():
+        text = spec.get('description', '')
+        assert text and text == TRIUMPH_DESCRIPTIONS[tid], tid
+        assert len(text) <= 70 and not text.endswith('.'), (tid, text)
+
+
+def test_section_order_parts_first_general_last():
+    """0.2.9a: в разделе — сначала части от простого к сложному, общие в конце."""
+    from triumphs_data import TRIUMPHS
+    def section(cat):
+        return [tid for tid, spec in TRIUMPHS.items() if spec['category'] == cat]
+    assert section('work') == ['watchman', 'factory', 'courier_foot', 'forwarder', 'hard_worker', 'iron_worker']
+    assert section('adventures') == ['stroller', 'hiker', 'trekker', 'roamer', 'voyager', 'explorer',
+                                     'conqueror', 'adventurer']
+    assert section('drops') == ['drops_c', 'drops_b', 'drops_a', 'drops_s', 'drops_s_plus', 'collector']
+    assert section('energy') == ['workhorse', 'disciplined', 'pathfinder', 'endurance']

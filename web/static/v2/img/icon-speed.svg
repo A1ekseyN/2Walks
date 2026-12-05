@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- 2Walks: значок «Speed» — молния. Стиль v2 (0.2.9a). -->
+  <defs>
+    <linearGradient id="sp-bolt" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff8a8"/><stop offset=".45" stop-color="#ffd23a"/><stop offset="1" stop-color="#f09a0a"/>
+    </linearGradient>
+  </defs>
+  <path d="M38 4 L13 35 H28 L22 60 L51 26 H35 Z" fill="url(#sp-bolt)" stroke="#a86400" stroke-width="3.2" stroke-linejoin="round"/>
+  <path d="M33.5 12 L21 28.5" stroke="#ffffff" stroke-width="3" stroke-linecap="round" opacity=".85"/>
+</svg>

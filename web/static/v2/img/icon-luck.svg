@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- 2Walks: значок «Luck» — четырёхлистный клевер. Стиль v2 (0.2.9a).
+       Четыре одинаковых листа-сердечка, повёрнутых вокруг центра (32;29). -->
+  <defs>
+    <radialGradient id="lk-leaf" cx=".5" cy=".3" r=".8">
+      <stop offset="0" stop-color="#a8f08a"/><stop offset=".6" stop-color="#3fbf4a"/><stop offset="1" stop-color="#218a34"/>
+    </radialGradient>
+    <path id="lk-shape" d="M32 29 C23.5 27 19.5 21 19.5 16 C19.5 11.5 22.8 8.5 26.4 8.5 C29 8.5 31 10 32 12.6 C33 10 35 8.5 37.6 8.5 C41.2 8.5 44.5 11.5 44.5 16 C44.5 21 40.5 27 32 29 Z"/>
+  </defs>
+  <path d="M32 31 C31.5 42 33 51 37.5 59.5" fill="none" stroke="#136326" stroke-width="6.5" stroke-linecap="round"/>
+  <path d="M32 31 C31.5 42 33 51 37.5 59.5" fill="none" stroke="#3fbf4a" stroke-width="2.6" stroke-linecap="round"/>
+  <g fill="url(#lk-leaf)" stroke="#136326" stroke-width="3" stroke-linejoin="round">
+    <use href="#lk-shape" transform="rotate(135 32 29)"/>
+    <use href="#lk-shape" transform="rotate(-135 32 29)"/>
+    <use href="#lk-shape" transform="rotate(45 32 29)"/>
+    <use href="#lk-shape" transform="rotate(-45 32 29)"/>
+  </g>
+  <path d="M16.5 20.5 C16.5 18 18 16 20.5 15.5" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" fill="none" opacity=".85"/>
+</svg>

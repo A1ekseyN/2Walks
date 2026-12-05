@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- 2Walks: значок «Приключения» — карта с маршрутом. Стиль v2 (0.2.9a). -->
+  <defs>
+    <linearGradient id="ca-map" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff6d8"/><stop offset="1" stop-color="#ecd29a"/>
+    </linearGradient>
+  </defs>
+  <path d="M7 17 L23 11 L41 17 L57 11 V47 L41 53 L23 47 L7 53 Z" fill="url(#ca-map)" stroke="#8a5a2b" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M23 11 V47 L7 53 V17 Z" fill="#a8e08a" opacity=".55"/>
+  <path d="M41 17 L57 11 V47 L41 53 Z" fill="#8fd0ff" opacity=".5"/>
+  <path d="M23 11 V47 M41 17 V53" stroke="#8a5a2b" stroke-width="2.4" stroke-linecap="round" opacity=".7"/>
+  <path d="M13 43 C18 36 22 40 27 34 S35 30 40 27" fill="none" stroke="#d63a22" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="1 5.5"/>
+  <path d="M45 30 C40 23.5 38.5 20.5 38.5 17.5 C38.5 13.5 41.5 11 45 11 C48.5 11 51.5 13.5 51.5 17.5 C51.5 20.5 50 23.5 45 30 Z" fill="#f04a2a" stroke="#8e1f10" stroke-width="2.6" stroke-linejoin="round"/>
+  <circle cx="45" cy="17.5" r="2.4" fill="#ffffff"/>
+  <path d="M11 22 L18 19.4" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" opacity=".8"/>
+</svg>

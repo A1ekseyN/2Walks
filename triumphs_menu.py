@@ -413,6 +413,8 @@ def _open_detail_view(state, triumph_id: str) -> None:
         cat_label = CATEGORIES.get(cat_key, {}).get('label', cat_key.title())
         print(f'\n{_SEP}')
         print(f'{cat_label}  ›  {Fore.LIGHTCYAN_EX}{progress["name"]}{Style.RESET_ALL}')
+        if spec.get('description'):
+            print(f'{Fore.LIGHTBLACK_EX}{spec["description"]}{Style.RESET_ALL}')
         print(_SEP)
 
         # Progress.
@@ -467,11 +469,12 @@ def _open_category_view(state, cat_key: str) -> None:
     cat_label = CATEGORIES.get(cat_key, {}).get('label', cat_key.title())
 
     while True:
-        # Triumphs sorted by id (stable order).
-        triumph_ids = sorted([
+        # Порядок — как в каталоге (0.2.9a): части от простого к сложному,
+        # общие в конце. Раньше сортировали по id.
+        triumph_ids = [
             tid for tid, spec in TRIUMPHS.items()
             if spec.get('category') == cat_key
-        ])
+        ]
 
         print(f'\n{_SEP}')
         print(f'{cat_label}')
