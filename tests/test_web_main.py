@@ -7493,7 +7493,7 @@ def test_v2_adventure_without_resources_shows_shortfall_and_no_button():
     _setup_state(_state_for_adventure(can_use_steps=100, energy=1))
     with TestClient(app) as client:
         body = client.get("/status", headers=_V2_ADV).text
-    assert '<span class="rate-short">🏃 2 500</span>' in body   # нехватка — красным в строке цены
+    assert '<span class="rate-short"><span aria-hidden="true">🏃</span> 2 500</span>' in body   # нехватка — красным в строке цены
     # Энергию к моменту рендера восполняет регенерация — проверяем шаги.
     assert 'Не хватает: 🏃 2 400' in body
     assert 'hx-post="/web/adventure/start"' not in body
@@ -11151,3 +11151,68 @@ def test_v2_away_report_has_close_button_and_web_tags_events():
     assert 'id="away-report"' not in again                    # одноразовый
     js = (Path(__file__).resolve().parent.parent / "web" / "static" / "v2" / "app.js").read_text(encoding="utf-8")
     assert 'data-away-close' in js
+
+
+# ----- 0.2.9c: порог открытия у каждой прогулки свой + отметки на карте -----
+
+def test_unlock_need_short_three_long_one():
+    from adventure_data import ADVENTURE_PREREQ, unlock_need
+    assert [unlock_need(n) for n in ('walk_easy', 'walk_normal', 'walk_hard')] == [3, 3, 3]
+    assert [unlock_need(n) for n in ('walk_15k', 'walk_20k', 'walk_25k', 'walk_30k')] == [1, 1, 1, 1]
+    assert unlock_need('unknown_walk') == 3                          # по умолчанию
+    assert set(ADVENTURE_PREREQ.values()) <= {'walk_easy', 'walk_normal', 'walk_hard', 'walk_15k', 'walk_20k', 'walk_25k'}
+
+
+def test_long_walk_opens_next_after_first_completion():
+    """15к пройдена один раз → 20к открыта; короткой по-прежнему нужно три."""
+    from web.main import _build_adventure_view, _validate_and_apply_adventure
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    state.adventure.counters.update({'walk_easy': 3, 'walk_normal': 3, 'walk_hard': 2})
+    locked = {a['name']: a['locked'] for a in _build_adventure_view(state)['adventures']}
+    assert locked['walk_hard'] is False and locked['walk_15k'] is True     # лес пройден 2 из 3
+    err = _validate_and_apply_adventure(state, 'walk_15k')
+    assert 'нужно ещё 1 прохождение «Прогулка в лес»' in err
+    state.adventure.counters.update({'walk_hard': 3, 'walk_15k': 1})
+    view = {a['name']: a for a in _build_adventure_view(state)['adventures']}
+    assert view['walk_15k']['locked'] is False and view['walk_20k']['locked'] is False
+    assert view['walk_25k']['locked'] is True
+    assert '0/1 (0%) прохождений «Прогулка 20к шагов»' in view['walk_25k']['unlock_hint']
+
+
+def test_cli_adventure_menu_uses_per_walk_need(capsys):
+    from adventure import Adventure
+    from adventure_data import adventure_data_table
+    state = GameState.default_new_game()
+    state.adventure.counters.update({'walk_easy': 3, 'walk_normal': 3, 'walk_hard': 3, 'walk_15k': 1})
+    Adventure(adventure_data_table, state)._render_adventure_menu()
+    out = capsys.readouterr().out
+    assert '🔒 Прогулка 20к шагов' not in out                          # открыта с первого прохождения 15к
+    assert '🔒 Прогулка 25к шагов' in out and '0/1' in out
+
+
+def test_v2_adventure_map_check_marks():
+    """Зелёная галочка — прогулка закрыта (3 раза у коротких, 1 у дальних);
+    жёлтая — короткая начата; у непройденной и закрытой замком отметки нет."""
+    from web.main import _v2_walk_check
+    assert _v2_walk_check('walk_easy', 0, False) is None
+    assert _v2_walk_check('walk_easy', 2, False) == {'kind': 'part', 'text': 'пройдено 2 из 3'}
+    assert _v2_walk_check('walk_easy', 3, False)['kind'] == 'done'
+    assert _v2_walk_check('walk_20k', 1, False)['kind'] == 'done'
+    assert _v2_walk_check('walk_30k', 1, False)['kind'] == 'done'
+    assert _v2_walk_check('walk_20k', 5, True) is None
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    state.adventure.counters.update({'walk_easy': 3, 'walk_normal': 1})
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers={"X-2Walks-UI": "v2:adventure"}).text
+    def node(name):
+        return body.split(f'data-map-pick="{name}"', 1)[1].split('</button>', 1)[0]
+    assert 'map-check map-check-done' in node('walk_easy') and 'пройдено' in node('walk_easy')
+    assert 'map-check map-check-part' in node('walk_normal') and 'пройдено 1 из 3' in node('walk_normal')
+    assert 'map-check' not in node('walk_hard')
+    # Те же отметки — на значках прогулок в списке под картой.
+    def row(name):
+        return body.split(f'id="walk-{name}"', 1)[1].split('</summary>', 1)[0]
+    assert 'map-check-done walk-check' in row('walk_easy') and 'map-check-part walk-check' in row('walk_normal')

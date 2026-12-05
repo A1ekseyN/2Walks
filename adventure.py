@@ -131,18 +131,17 @@ class Adventure:
         # 4.34 — data-driven рендер цепочки разблокировки. Прогресс-бар (как в
         # Triumphs, глифы ▰▱) показывается только у ПЕРВОЙ запертой прогулки
         # (реально прокачиваемой); более глубокие — просто «🔒 заблокировано».
-        from adventure_data import (
-            ADVENTURE_PREREQ, ADVENTURE_RU_LABELS, ADVENTURE_UNLOCK_THRESHOLD,
-        )
+        from adventure_data import ADVENTURE_PREREQ, ADVENTURE_RU_LABELS, unlock_need
         from triumphs import _format_progress_bar
 
         counters = state.adventure.counters
-        threshold = ADVENTURE_UNLOCK_THRESHOLD
         first_locked_shown = False
         for key, adv in self.adventures.items():
             adv_name = adv['name']
             label = ADVENTURE_RU_LABELS[adv_name]
             prereq = ADVENTURE_PREREQ.get(adv_name)
+            # Порог свой у каждой прогулки (0.2.9c): короткие — 3, дальние — 1.
+            threshold = unlock_need(prereq) if prereq else 0
             unlocked = prereq is None or counters.get(prereq, 0) >= threshold
             if unlocked:
                 print(f'\t{key}. {label}: {self.get_adventure_requirement(adv_name)} '

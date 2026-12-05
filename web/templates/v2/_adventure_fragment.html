@@ -52,12 +52,14 @@
         <span class="map-node {{ cls }}" style="left: {{ n.x }}%; top: {{ n.y }}%"
               title="{{ n.title }}{% if n.locked %} — закрыто{% endif %}">
             <span class="map-dot">{% if n.locked %}<span aria-hidden="true">🔒</span>{% elif n.img %}<img src="{{ n.img }}" alt="">{% else %}<span aria-hidden="true">{{ n.emoji }}</span>{% endif %}</span>
+            {% if n.check %}<span class="map-check map-check-{{ n.check.kind }}" aria-hidden="true">✓</span>{% endif %}
             <span class="map-label">{{ n.label }}</span>
         </span>
         {% else %}
         <button type="button" class="map-node {{ cls }}" data-map-pick="{{ n.name }}" data-map-card="{{ n.card_at }}" aria-pressed="false"
-                style="left: {{ n.x }}%; top: {{ n.y }}%" aria-label="{{ n.title }}{% if n.locked %} — закрыто{% endif %}">
+                style="left: {{ n.x }}%; top: {{ n.y }}%" aria-label="{{ n.title }}{% if n.locked %} — закрыто{% elif n.check %} — {{ n.check.text }}{% endif %}">
             <span class="map-dot">{% if n.locked %}<span aria-hidden="true">🔒</span>{% elif n.img %}<img src="{{ n.img }}" alt="">{% else %}<span aria-hidden="true">{{ n.emoji }}</span>{% endif %}</span>
+            {% if n.check %}<span class="map-check map-check-{{ n.check.kind }}" aria-hidden="true">✓</span>{% endif %}
             <span class="map-label">{{ n.label }}</span>
         </button>
         {% endif %}
@@ -173,15 +175,19 @@
         {% else %}
         <details class="card vacancy" name="vacancy" id="walk-{{ w.name }}">
             <summary>
-                <span class="vac-art vac-art-walk">
-                    {% if w.img %}<img src="{{ w.img }}" alt="">{% else %}<span aria-hidden="true">{{ w.emoji }}</span>{% endif %}
+                {# Значок прогулки с той же отметкой, что у точки на карте. #}
+                <span class="walk-art">
+                    <span class="vac-art vac-art-walk">
+                        {% if w.img %}<img src="{{ w.img }}" alt="">{% else %}<span aria-hidden="true">{{ w.emoji }}</span>{% endif %}
+                    </span>
+                    {% if w.check %}<span class="map-check map-check-{{ w.check.kind }} walk-check" title="{{ w.check.text }}"><span aria-hidden="true">✓</span><span class="sr-only">{{ w.check.text }}</span></span>{% endif %}
                 </span>
                 <span class="vac-body">
                     <span class="vac-title">{{ w.label }}</span>
                     {# Цена — всегда одной строкой; чего не хватает — красным. #}
                     <span class="vac-rates walk-rates">
-                        <span{% if w.missing.steps > 0 %} class="rate-short"{% endif %}>🏃 {{ ui.num(w.cost_steps) }}</span>
-                        <span{% if w.missing.energy > 0 %} class="rate-short"{% endif %}>🔋 {{ w.cost_energy }}</span>
+                        <span{% if w.missing.steps > 0 %} class="rate-short"{% endif %}>{{ ui.mini("🏃") }} {{ ui.num(w.cost_steps) }}</span>
+                        <span{% if w.missing.energy > 0 %} class="rate-short"{% endif %}>{{ ui.mini("🔋") }} {{ w.cost_energy }}</span>
                         <span>🕑 {{ format_minutes(w.cost_time_min) }}</span>
                     </span>
                 </span>

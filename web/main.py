@@ -1693,6 +1693,18 @@ def _ru_plural(n: int, one: str, few: str, many: str) -> str:
     return few if 2 <= n % 10 <= 4 else many
 
 
+def _v2_walk_check(name: str, done: int, locked: bool) -> Optional[dict]:
+    """Отметка прогулки на карте: None — закрыта замком или ещё не пройдена;
+    `done` — пройдена нужное число раз (зелёная); `part` — начата (жёлтая)."""
+    from adventure_data import unlock_need
+    need = unlock_need(name)
+    if locked or done <= 0:
+        return None
+    if done >= need:
+        return {"kind": "done", "text": "пройдено"}
+    return {"kind": "part", "text": f"пройдено {done} из {need}"}
+
+
 def _v2_adventure_odds(state, name: str) -> Optional[dict]:
     """Шансы находки строками (0.2.9b): по строке на грейд и итог «Любой предмет».
 
@@ -1739,6 +1751,8 @@ def _build_v2_adventure_view(state, context: dict) -> dict:
             adv,
             emoji=place["emoji"],
             odds=None if adv["locked"] else _v2_adventure_odds(state, adv["name"]),
+            # Та же отметка, что у точки на карте: зелёная — закрыта, жёлтая — начата.
+            check=_v2_walk_check(adv["name"], state.adventure.counters.get(adv["name"], 0), bool(adv["locked"])),
             # Имя — из фиксированного списка `_ADVENTURE_DISPLAY`, не из сейва.
             img=_v2_asset(f'adventure-{adv["name"]}'),
             done_count=state.adventure.counters.get(adv["name"], 0),
@@ -1757,6 +1771,10 @@ def _build_v2_adventure_view(state, context: dict) -> dict:
             "title": w["label"], "emoji": w["emoji"], "img": w["img"],
             "locked": bool(w["locked"]), "current": w["name"] == active_name,
             "done_count": w["done_count"],
+            # Отметка в углу точки (0.2.9c): зелёная галочка — прогулка закрыта
+            # (пройдена столько раз, сколько нужно для следующей); жёлтая —
+            # начата, но ещё не закрыта (только у коротких, где нужно три раза).
+            "check": _v2_walk_check(w["name"], w["done_count"], bool(w["locked"])),
         })
     view: dict = {"active": bool(base["active"]), "walks": walks, "journey": None, "current": None,
                   "map": {"img": _v2_asset("adventure-map"), "nodes": nodes,
@@ -3678,7 +3696,7 @@ def _build_adventure_view(state) -> dict:
 
     # 4.34 — единый источник цепочки разблокировки + порога.
     from adventure_data import (
-        ADVENTURE_PREREQ, ADVENTURE_RU_LABELS, ADVENTURE_UNLOCK_THRESHOLD,
+        ADVENTURE_PREREQ, ADVENTURE_RU_LABELS, unlock_need,
     )
     from triumphs import _format_progress_bar
 
@@ -3692,15 +3710,15 @@ def _build_adventure_view(state) -> dict:
         prereq_key = ADVENTURE_PREREQ.get(name)
         if prereq_key is not None:
             current_count = state.adventure.counters.get(prereq_key, 0)
-            if current_count < ADVENTURE_UNLOCK_THRESHOLD:
+            need = unlock_need(prereq_key)              # 0.2.9c: свой порог у прогулки
+            if current_count < need:
                 locked = True
-                cur = min(current_count, ADVENTURE_UNLOCK_THRESHOLD)
+                cur = min(current_count, need)
                 if not first_locked_shown:
                     # Первая запертая (реально прокачиваемая) — глиф-бар + прогресс.
-                    unlock_bar = _format_progress_bar(
-                        cur, ADVENTURE_UNLOCK_THRESHOLD, width=ADVENTURE_UNLOCK_THRESHOLD)
-                    pct = round(cur / ADVENTURE_UNLOCK_THRESHOLD * 100)
-                    unlock_hint = (f'{cur}/{ADVENTURE_UNLOCK_THRESHOLD} ({pct}%) прохождений '
+                    unlock_bar = _format_progress_bar(cur, need, width=need)
+                    pct = round(cur / need * 100)
+                    unlock_hint = (f'{cur}/{need} ({pct}%) прохождений '
                                    f'«{ADVENTURE_RU_LABELS[prereq_key]}»')
                     first_locked_shown = True
                 else:
@@ -3875,14 +3893,16 @@ def _validate_and_apply_adventure(state, adv_name: str) -> Optional[str]:
         return f'Неизвестное приключение: {adv_name}'
     # Check unlock (4.34 — единый источник: adventure_data).
     from adventure_data import (
-        ADVENTURE_PREREQ, ADVENTURE_RU_LABELS, ADVENTURE_UNLOCK_THRESHOLD,
+        ADVENTURE_PREREQ, ADVENTURE_RU_LABELS, unlock_need,
     )
     prereq_key = ADVENTURE_PREREQ.get(adv_name)
     if prereq_key is not None:
         current_count = state.adventure.counters.get(prereq_key, 0)
-        if current_count < ADVENTURE_UNLOCK_THRESHOLD:
-            remaining = ADVENTURE_UNLOCK_THRESHOLD - current_count
-            return (f'Заблокировано: нужно ещё {remaining} прохождений '
+        need = unlock_need(prereq_key)                  # 0.2.9c: свой порог у прогулки
+        if current_count < need:
+            remaining = need - current_count
+            word = _ru_plural(remaining, "прохождение", "прохождения", "прохождений")
+            return (f'Заблокировано: нужно ещё {remaining} {word} '
                     f'«{ADVENTURE_RU_LABELS[prereq_key]}»')
 
     # Compute cost via adventure helper (учитывает move_opt + energy_opt skills).

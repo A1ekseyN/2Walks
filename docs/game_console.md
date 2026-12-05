@@ -185,7 +185,7 @@ def enter_location(loc, enter_fn, can_reopen=False, call_map_on_switch=True):
 
 Реализовано через `Adventure(adventure_data_table, state)`. `__init__` строит словарь `self.adventures` со семью прогулками, применяя `apply_move_optimization_adventure()` к **копиям** записей (не мутируя статическую таблицу).
 
-Прогулки открываются ступенчато — для разблокировки следующей нужно пройти предыдущую 3 раза (счётчики в `state.adventure.counters[walk_*]`):
+Прогулки открываются ступенчато — для разблокировки следующей нужно пройти предыдущую: короткие (озеро, район, лес) — 3 раза, дальние (15к, 20к, 25к) — 1 раз (с 0.2.9c; порог у каждой свой — `adventure_data.unlock_need`) (счётчики в `state.adventure.counters[walk_*]`):
 
 | # | Название | Награда (grade) |
 |---|---|---|
