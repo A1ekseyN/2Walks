@@ -21,7 +21,7 @@
    сервер отдаёт фрагмент нужного экрана вместо старого интерфейса
    (_render_dashboard_or_stale): `v2` — главный, `v2:work` — «Работа». #}
 <body class="screen-{{ v2.screen }}{% if auto_reload %} reloading{% endif %}" hx-headers='{"X-2Walks-UI": "{{ v2.header }}"}'
-      {% if v2.bg %}style="--page-bg: url('{{ v2.bg }}');"{% endif %}>
+      {% if v2.bg %}style="--page-bg: url('{{ v2.bg }}'); --page-bottom: {{ v2.bg_bottom }};"{% endif %}>
 <main class="page">
     {% if away_report and away_report.has_events %}
     <section id="away-report" class="notes">

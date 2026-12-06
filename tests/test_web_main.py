@@ -11276,3 +11276,19 @@ def test_v2_work_tile_and_compact_card_show_vacancy_portrait(tmp_path, monkeypat
     assert f'style="object-position: {wm._V2_WORK_TILE_FOCUS["courier_foot"]}"' in tile
     assert 'session-thumb' not in drawn and 'session-emoji' not in drawn
     assert set(wm._V2_WORK_TILE_FOCUS) == set(wm._WORK_DISPLAY)        # кадр задан для каждой вакансии
+
+
+def test_v2_shell_uses_background_picture(tmp_path, monkeypatch):
+    """0.2.9e: если есть картинка фона, страница берёт её и цвет её низа под
+    вкладки; без картинки остаётся градиент из стилей."""
+    import web.main as wm
+    _setup_state()
+    monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+    with TestClient(app) as client:
+        plain = client.get("/").text
+        (tmp_path / "bg.webp").write_bytes(b"x")
+        pic = client.get("/work").text
+    assert '--page-bg' not in plain.split('<body', 1)[1].split('>', 1)[0]
+    body_tag = pic.split('<body', 1)[1].split('>', 1)[0]
+    assert "--page-bg: url('/static/v2/img/bg.webp" in body_tag
+    assert f'--page-bottom: {wm._V2_BG_BOTTOM};' in body_tag

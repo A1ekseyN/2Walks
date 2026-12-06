@@ -2965,6 +2965,10 @@ def _build_v2_triumphs_view(state, context: dict) -> dict:
     }
 
 
+# Цвет нижнего края картинки фона (`bg.webp`, 0.2.9e) — для подложки под
+# вкладками. Снят с самой картинки; при замене фона — снять заново.
+_V2_BG_BOTTOM = "#40aa36"
+
 # Какую часть квадратного портрета вакансии показывать на плитке 3:2 (значение
 # CSS object-position). По умолчанию — центр; курьер нарисован в полный рост —
 # сдвигаем кадр вверх, чтобы осталась голова и сумка.
@@ -3091,6 +3095,8 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
             ("🎒", _v2_asset("item-backpack")), ("💰", _v2_asset("icon-money")),
         ) if url},
         "bg": _v2_asset("bg"),
+        # Цвет низа картинки фона — подложка под вкладками (шов не должен быть виден).
+        "bg_bottom": _V2_BG_BOTTOM,
         "logo": _v2_asset("logo"),
         "icons": {name: _v2_asset(f"icon-{name}")
                   for name in ("steps", "energy", "money", "level", "streak")},
