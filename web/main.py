@@ -1683,6 +1683,24 @@ _V2_ADVENTURE_MAP: dict[str, tuple[float, float, str]] = {
 _V2_ADVENTURE_MAP_HOME: tuple[float, float] = (12.8, 86.8)
 
 
+# Раскладка точек для карты-картинки из ChatGPT (`adventure-map.webp`, 0.2.9d):
+# у неё своя тропа, поэтому свои координаты (в процентах от картинки 1024×1462 —
+# та же пропорция 360:514). Домик нарисован на самой картинке — отдельный значок
+# не нужен, ссылка на главный экран лежит поверх него. Нарисованная кодом карта
+# (`adventure-map.svg`) осталась запасной со своей раскладкой `_V2_ADVENTURE_MAP`:
+# какая картинка найдена, та раскладка и берётся. Менять картинку — менять и точки.
+_V2_ADVENTURE_MAP_RASTER: dict[str, tuple[float, float, str]] = {
+    "walk_easy":   (32.7, 90.6, "Озеро"),
+    "walk_normal": (73.2, 88.2, "Район"),
+    "walk_hard":   (72.8, 58.8, "Лес"),
+    "walk_15k":    (46.7, 52.7, "15к"),
+    "walk_20k":    (45.4, 40.2, "20к"),
+    "walk_25k":    (50.8, 27.7, "25к"),
+    "walk_30k":    (60.5, 9.2, "30к"),
+}
+_V2_ADVENTURE_MAP_RASTER_HOME: tuple[float, float] = (17.4, 78.7)
+
+
 def _ru_plural(n: int, one: str, few: str, many: str) -> str:
     """Русское склонение по числу: 1 заход, 2 захода, 5 заходов (11–14 — «заходов»)."""
     n = abs(int(n))
@@ -1759,9 +1777,15 @@ def _build_v2_adventure_view(state, context: dict) -> dict:
         ))
     # Карта: точка на каждую прогулку. Состояние — открыта / закрыта / идёт.
     active_name = (state.adventure.name or "") if base["active"] else ""
+    # Раскладка точек — под ту картинку, которая найдена: растровая (ChatGPT) или
+    # нарисованная кодом (она же — когда картинки нет вовсе).
+    map_img = _v2_asset("adventure-map")
+    raster = bool(map_img) and not map_img.split("?", 1)[0].endswith(".svg")
+    layout = _V2_ADVENTURE_MAP_RASTER if raster else _V2_ADVENTURE_MAP
+    home = _V2_ADVENTURE_MAP_RASTER_HOME if raster else _V2_ADVENTURE_MAP_HOME
     nodes = []
     for w in walks:
-        spot = _V2_ADVENTURE_MAP.get(w["name"])
+        spot = layout.get(w["name"])
         if not spot:
             continue
         nodes.append({
@@ -1777,8 +1801,9 @@ def _build_v2_adventure_view(state, context: dict) -> dict:
             "check": _v2_walk_check(w["name"], w["done_count"], bool(w["locked"])),
         })
     view: dict = {"active": bool(base["active"]), "walks": walks, "journey": None, "current": None,
-                  "map": {"img": _v2_asset("adventure-map"), "nodes": nodes,
-                          "home": {"x": _V2_ADVENTURE_MAP_HOME[0], "y": _V2_ADVENTURE_MAP_HOME[1]}}}
+                  "map": {"img": map_img, "nodes": nodes,
+                          # `drawn` — домик уже есть на картинке: значок не рисуем.
+                          "home": {"x": home[0], "y": home[1], "drawn": raster}}}
     if base["active"]:
         name = state.adventure.name or ""
         known = name in _V2_ADVENTURE_PLACES
@@ -2940,6 +2965,15 @@ def _build_v2_triumphs_view(state, context: dict) -> dict:
     }
 
 
+# Какую часть квадратного портрета вакансии показывать на плитке 3:2 (значение
+# CSS object-position). По умолчанию — центр; курьер нарисован в полный рост —
+# сдвигаем кадр вверх, чтобы осталась голова и сумка.
+_V2_WORK_TILE_FOCUS: dict[str, str] = {
+    "watchman": "center 55%", "factory": "center 60%",
+    "courier_foot": "center 18%", "forwarder": "center 62%",
+}
+
+
 def _v2_tile_money(amount: float) -> str:
     """Сумма для значка на плитке (ширина ≈ 100 px): `512.25 $`, от 10 000 —
     без копеек (`12 540 $`), от миллиона — `1.25M $`."""
@@ -2973,13 +3007,24 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
              session: Optional[dict] = None) -> dict:
         # `debt` — второй значок, красный, в нижнем углу (долг по кредиту).
         progress = None
+        img = _v2_asset(f"tile-{key}")
+        img_pos = ""
         if session is not None:
             progress = {"pct": float(session["progress"]),
                         "start_ts": session["start_ts"], "end_ts": session["end_ts"]}
             badge = f'{progress["pct"]:.2f}%'
+            # Плитка «Работа» во время смены показывает портрет идущей вакансии
+            # вместо общей картинки (0.2.9d, идея владельца): при двух сессиях
+            # карточки компактные, и вакансию больше нигде не видно. Портрет
+            # квадратный, плитка — 3:2: какую часть кадра показать — в таблице.
+            if key == "work" and state.work.work_type in _WORK_DISPLAY:
+                portrait = _v2_asset(f"session-work-{state.work.work_type}")
+                if portrait:
+                    img = portrait
+                    img_pos = _V2_WORK_TILE_FOCUS.get(state.work.work_type, "center")
         return {"key": key, "label": label, "emoji": emoji, "badge": badge, "debt": debt,
-                "progress": progress,
-                "href": link(key), "img": _v2_asset(f"tile-{key}")}
+                "progress": progress, "img_pos": img_pos,
+                "href": link(key), "img": img}
 
     forge_view = context["forge_view"]
     forge_badge = "🔒" if forge_view.get("locked") else ""

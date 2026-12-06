@@ -45,7 +45,7 @@
 <section class="card adv-map" aria-label="Карта приключений">
     <div class="adv-map-view"{% if a.map.img %} style="background-image: url('{{ a.map.img }}')"{% endif %}>
         {# Дом в начале тропы — ссылка на главный экран. #}
-        <a class="map-home" href="/" style="left: {{ a.map.home.x }}%; top: {{ a.map.home.y }}%" aria-label="На главный экран"><span aria-hidden="true">🏠</span></a>
+        <a class="map-home{% if a.map.home.drawn %} map-home-area{% endif %}" href="/" style="left: {{ a.map.home.x }}%; top: {{ a.map.home.y }}%" aria-label="На главный экран">{% if not a.map.home.drawn %}<span aria-hidden="true">🏠</span>{% endif %}</a>
         {% for n in a.map.nodes %}
         {% set cls = 'is-locked' if n.locked else ('is-current' if n.current else 'is-open') %}
         {% if a.active %}

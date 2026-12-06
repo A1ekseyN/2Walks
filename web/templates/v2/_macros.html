@@ -48,11 +48,11 @@
     </span>
     <span class="session-body">
         {% if title %}
-        <span class="session-title"><span class="session-emoji" aria-hidden="true">{{ s.emoji }} </span>{{ title }}</span>
+        <span class="session-title">{{ title }}</span>
         {% else %}
         {# На главном — в две строки: локация, под ней что именно идёт. #}
         <span class="session-title session-title-2">
-            <span class="session-kind"><span class="session-emoji" aria-hidden="true">{{ s.emoji }} </span>{{ s.title }}</span>
+            <span class="session-kind">{{ s.title }}</span>
             <span class="session-sub">{{ s.subtitle }}</span>
         </span>
         {% endif %}

@@ -149,7 +149,7 @@
         {% for t in v2.tiles %}
         <a class="tile tile-{{ t.key }}" href="{{ t.href }}">
             <span class="tile-art">
-                {% if t.img %}<img src="{{ t.img }}" alt="">{% else %}<span aria-hidden="true">{{ t.emoji }}</span>{% endif %}
+                {% if t.img %}<img src="{{ t.img }}" alt=""{% if t.img_pos %} style="object-position: {{ t.img_pos }}"{% endif %}>{% else %}<span aria-hidden="true">{{ t.emoji }}</span>{% endif %}
                 {# Идущая сессия — процент; цифру двигает общий JS (data-progress-*-ts). #}
                 {% if t.progress %}<span class="tile-badge tile-badge-pct" data-progress-fill style="--pct: {{ '%.2f' % t.progress.pct }}%"><span data-progress-start-ts="{{ t.progress.start_ts }}" data-progress-end-ts="{{ t.progress.end_ts }}">{{ '%.2f' % t.progress.pct }}</span>%</span>
                 {% elif t.badge %}<span class="tile-badge">{{ t.badge }}</span>{% endif %}

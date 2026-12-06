@@ -6890,7 +6890,8 @@ def test_v2_training_adventure_forge_session_cards():
     assert '<span class="session-sub">Stamina → 5 ур.</span>' in body
     assert '<span class="session-sub">Прогулка вокруг озера</span>' in body
     for kind in ('Спортзал', 'Приключение', 'Кузница'):
-        assert f' </span>{kind}</span>' in body
+        # Название локации — без значка перед ним (0.2.9d: значок дублировал плитку).
+        assert f'<span class="session-kind">{kind}</span>' in body
     assert ' · ' not in body.split('id="active-sessions"', 1)[1].split('session-timer', 1)[0]
     for kind in ("training", "adventure", "forge"):
         assert f'class="session session-{kind}"' in body
@@ -7067,7 +7068,7 @@ def test_v2_two_sessions_use_compact_layout_one_does_not():
     with TestClient(app) as client:
         two = client.get("/status", headers=_V2_HEADERS).text
     assert 'class="sessions sessions-compact"' in two
-    assert two.count('class="session-emoji"') == 2
+    assert 'session-emoji' not in two            # значков в заголовках компактных карточек нет
 
 
 def test_v2_money_uses_space_separator_and_streak_days():
@@ -11216,3 +11217,62 @@ def test_v2_adventure_map_check_marks():
     def row(name):
         return body.split(f'id="walk-{name}"', 1)[1].split('</summary>', 1)[0]
     assert 'map-check-done walk-check' in row('walk_easy') and 'map-check-part walk-check' in row('walk_normal')
+
+
+def test_v2_adventure_map_raster_layout(tmp_path, monkeypatch):
+    """0.2.9d: у карты-картинки (webp из ChatGPT) своя раскладка точек, а домик
+    нарисован на ней — значка нет, ссылка на главный экран лежит поверх него.
+    Без картинки или с нарисованной кодом (svg) — прежняя раскладка и значок."""
+    import web.main as wm
+    assert set(wm._V2_ADVENTURE_MAP_RASTER) == set(wm._V2_ADVENTURE_MAP)
+    assert [v[2] for v in wm._V2_ADVENTURE_MAP_RASTER.values()] == ['Озеро', 'Район', 'Лес', '15к', '20к', '25к', '30к']
+    ys = [v[1] for v in wm._V2_ADVENTURE_MAP_RASTER.values()]
+    assert ys == sorted(ys, reverse=True)                      # маршрут снизу вверх
+    assert all(4 < x < 96 and 4 < y < 93 for x, y, _ in wm._V2_ADVENTURE_MAP_RASTER.values())
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    _setup_state(state)
+    hdr = {"X-2Walks-UI": "v2:adventure"}
+    monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+    with TestClient(app) as client:
+        (tmp_path / "adventure-map.svg").write_text("<svg/>", encoding="utf-8")
+        drawn = client.get("/status", headers=hdr).text
+        (tmp_path / "adventure-map.webp").write_bytes(b"x")
+        photo = client.get("/status", headers=hdr).text
+    x, y, _ = wm._V2_ADVENTURE_MAP["walk_easy"]
+    assert f'data-map-pick="walk_easy" data-map-card="top" aria-pressed="false"\n                style="left: {x}%; top: {y}%"' in drawn
+    assert 'class="map-home" href="/"' in drawn and '🏠' in drawn.split('class="map-home"', 1)[1].split('</a>', 1)[0]
+    x, y, _ = wm._V2_ADVENTURE_MAP_RASTER["walk_easy"]
+    assert f'style="left: {x}%; top: {y}%"' in photo and "adventure-map.webp" in photo
+    home = photo.split('class="map-home map-home-area"', 1)[1].split('</a>', 1)[0]
+    assert 'href="/"' in home and '🏠' not in home
+
+
+def test_v2_work_tile_and_compact_card_show_vacancy_portrait(tmp_path, monkeypatch):
+    """0.2.9d: во время смены плитка «Работа» показывает портрет идущей вакансии
+    (со своим кадрированием); без портрета — общая картинка плитки. В заголовке
+    карточки сессии значка нет — ни эмодзи, ни портрета (дублировал плитку)."""
+    import web.main as wm
+    state = _state_for_work()
+    state.work.active = True
+    state.work.work_type = 'courier_foot'
+    state.work.salary = 10.0
+    state.work.hours = 4
+    state.work.start = datetime.now()
+    state.work.end = datetime.now() + timedelta(hours=4)
+    _setup_state(state)
+    monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+    (tmp_path / "tile-work.webp").write_bytes(b"x")
+    def work_tile(body):
+        return body.split('class="tile tile-work"', 1)[1].split('</a>', 1)[0]
+    with TestClient(app) as client:
+        plain = client.get("/status", headers=_V2_HEADERS).text
+        (tmp_path / "session-work-courier_foot.webp").write_bytes(b"x")
+        drawn = client.get("/status", headers=_V2_HEADERS).text
+    assert 'tile-work.webp' in work_tile(plain) and 'object-position' not in work_tile(plain)
+    assert 'session-thumb' not in plain and 'session-emoji' not in plain
+    tile = work_tile(drawn)
+    assert 'session-work-courier_foot.webp' in tile and 'tile-work.webp' not in tile
+    assert f'style="object-position: {wm._V2_WORK_TILE_FOCUS["courier_foot"]}"' in tile
+    assert 'session-thumb' not in drawn and 'session-emoji' not in drawn
+    assert set(wm._V2_WORK_TILE_FOCUS) == set(wm._WORK_DISPLAY)        # кадр задан для каждой вакансии
