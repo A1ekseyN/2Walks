@@ -10,6 +10,13 @@
    пустые заходы — «было → стало»: первая цифра с учётом удачи, вторая (зелёная)
    с учётом прошлых попыток; под строками — откуда прибавка. Последняя строка —
    шанс найти хоть что-нибудь. #}
+{# Подпись точки на карте: место · значок шагов и цена (зелёная — хватает,
+   красная — нет, обычная — когда прогулка идёт или закрыта) · батарея, если не
+   хватает энергии. #}
+{% macro map_label(n) -%}
+<span class="map-label">{{ n.label }} · <span class="map-price{% if n.steps_ok is sameas true %} map-price-ok{% elif n.steps_ok is sameas false %} map-price-no{% endif %}">{{ ui.mini("🏃") }}{{ n.price }}</span>{% if n.short_energy %}<span class="map-short" aria-hidden="true">{{ ui.mini("🔋") }}</span>{% endif %}</span>
+{%- endmacro %}
+
 {% macro odds_rows(w) -%}
 {% if w.odds %}
 <ul class="odds-rows">
@@ -46,6 +53,12 @@
     <div class="adv-map-view"{% if a.map.img %} style="background-image: url('{{ a.map.img }}')"{% endif %}>
         {# Дом в начале тропы — ссылка на главный экран. #}
         <a class="map-home{% if a.map.home.drawn %} map-home-area{% endif %}" href="/" style="left: {{ a.map.home.x }}%; top: {{ a.map.home.y }}%" aria-label="На главный экран">{% if not a.map.home.drawn %}<span aria-hidden="true">🏠</span>{% endif %}</a>
+        {% if a.map.home_button %}
+        <a class="map-node map-node-home" href="/" style="left: {{ a.map.home_button.x }}%; top: {{ a.map.home_button.y }}%" aria-label="На главный экран">
+            <span class="map-dot{% if not a.map.home_button.img %} map-dot-icon{% endif %}">{% if a.map.home_button.img %}<img src="{{ a.map.home_button.img }}" alt="">{% elif a.map.home_button.icon %}<img src="{{ a.map.home_button.icon }}" alt="">{% else %}<span aria-hidden="true">🏠</span>{% endif %}</span>
+            <span class="map-label">Дом</span>
+        </a>
+        {% endif %}
         {% for n in a.map.nodes %}
         {% set cls = 'is-locked' if n.locked else ('is-current' if n.current else 'is-open') %}
         {% if a.active %}
@@ -53,20 +66,24 @@
               title="{{ n.title }}{% if n.locked %} — закрыто{% endif %}">
             <span class="map-dot">{% if n.locked %}<span aria-hidden="true">🔒</span>{% elif n.img %}<img src="{{ n.img }}" alt="">{% else %}<span aria-hidden="true">{{ n.emoji }}</span>{% endif %}</span>
             {% if n.check %}<span class="map-check map-check-{{ n.check.kind }}" aria-hidden="true">✓</span>{% endif %}
-            <span class="map-label">{{ n.label }}</span>
+            {{ map_label(n) }}
         </span>
         {% else %}
         <button type="button" class="map-node {{ cls }}" data-map-pick="{{ n.name }}" data-map-card="{{ n.card_at }}" aria-pressed="false"
-                style="left: {{ n.x }}%; top: {{ n.y }}%" aria-label="{{ n.title }}{% if n.locked %} — закрыто{% elif n.check %} — {{ n.check.text }}{% endif %}">
+                style="left: {{ n.x }}%; top: {{ n.y }}%" aria-label="{{ n.title }}{% if n.locked %} — закрыто{% elif n.check %} — {{ n.check.text }}{% endif %}{% if n.steps_ok is sameas false %}, не хватает шагов{% endif %}{% if n.short_energy %}, не хватает энергии{% endif %}">
             <span class="map-dot">{% if n.locked %}<span aria-hidden="true">🔒</span>{% elif n.img %}<img src="{{ n.img }}" alt="">{% else %}<span aria-hidden="true">{{ n.emoji }}</span>{% endif %}</span>
             {% if n.check %}<span class="map-check map-check-{{ n.check.kind }}" aria-hidden="true">✓</span>{% endif %}
-            <span class="map-label">{{ n.label }}</span>
+            {{ map_label(n) }}
         </button>
         {% endif %}
         {% endfor %}
         {% if not a.active %}
         {# Карточка выбранной прогулки. Все семь готовит сервер, показывается одна —
            без запроса. Без JS карточки скрыты, работает список ниже. #}
+        {# Карточка — окно по центру экрана поверх затемнения (0.2.9i, решение
+           владельца): карту она всё равно закрывала, зато помещается большая
+           картинка места. Нажатие на затемнение закрывает, как крестик. #}
+        <div class="adv-backdrop" data-map-backdrop data-map-close hidden></div>
         <div class="card panel adv-pick" data-map-panes hidden>
             {# Шапка карточки: листание прогулок стрелками (и свайпом по карточке —
                app.js), счётчик «N из M», крестик. На краях стрелка гаснет. #}
@@ -78,14 +95,25 @@
             </div>
             {% for w in a.walks %}
             <div class="adv-pane" data-map-pane="{{ w.name }}" hidden>
+                {% if w.img_wide %}
+                <div class="adv-cover">
+                    <img src="{{ w.img_wide }}" alt="" loading="lazy">
+                    <h2 class="panel-title">{% if w.locked %}<span aria-hidden="true">🔒</span> {% endif %}{{ w.label }}</h2>
+                </div>
+                {% else %}
                 <h2 class="panel-title">{% if w.locked %}<span aria-hidden="true">🔒</span> {% endif %}{{ w.label }}</h2>
+                {% endif %}
                 {% if w.locked %}
                 <p class="hint">{% if w.unlock_bar %}<span class="walk-bar">{{ w.unlock_bar }}</span> {% endif %}{{ w.unlock_hint }}</p>
                 {% else %}
-                <span class="vac-rates walk-rates">
-                    <span{% if w.missing.steps > 0 %} class="rate-short"{% endif %}>{{ ui.mini("🏃") }} {{ ui.num(w.cost_steps) }}</span>
-                    <span{% if w.missing.energy > 0 %} class="rate-short"{% endif %}>{{ ui.mini("🔋") }} {{ w.cost_energy }}</span>
-                    <span>🕑 {{ format_minutes(w.cost_time_min) }}</span>
+                {# Цена и нехватка в одной строке (0.2.9i, решение владельца): «27 300
+                   (−25.7к)» — отдельной плашки «Не хватает» нет. Нехватка шагов —
+                   коротко, энергии — точным числом. Если строка не помещается
+                   (узкий экран, большие числа), время переносится на вторую. #}
+                <span class="vac-rates walk-rates walk-rates-card">
+                    <span{% if w.missing.steps > 0 %} class="rate-short"{% endif %}>{{ ui.mini("🏃") }} {{ ui.num(w.cost_steps) }}{% if w.missing.steps > 0 %} (−{{ w.missing_steps_short }}){% endif %}</span>
+                    <span{% if w.missing.energy > 0 %} class="rate-short"{% endif %}>{{ ui.mini("🔋") }} {{ w.cost_energy }}{% if w.missing.energy > 0 %} (−{{ w.missing.energy }}){% endif %}</span>
+                    <span>{{ ui.mini("🕑") }} {{ format_minutes(w.cost_time_min) }}</span>
                 </span>
                 {{ odds_rows(w) }}
                 <p class="hint walk-done">Пройдено раз: <b>{{ w.done_count }}</b></p>
@@ -94,8 +122,6 @@
                     <input type="hidden" name="adv_name" value="{{ w.name }}">
                     {{ ui.price_button("Начать", steps=w.cost_steps, energy=w.cost_energy, time=format_minutes(w.cost_time_min)) }}
                 </form>
-                {% else %}
-                <p class="hint hint-warn">Не хватает:{% if w.missing.steps > 0 %} 🏃 {{ ui.num(w.missing.steps) }}{% endif %}{% if w.missing.energy > 0 %} 🔋 {{ w.missing.energy }}{% endif %}</p>
                 {% endif %}
                 {% endif %}
             </div>

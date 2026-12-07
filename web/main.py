@@ -19,6 +19,7 @@ CLI (``python game.py``) и web (``uvicorn``) — отдельные проце�
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
+import re
 from typing import Any, Optional
 
 from markupsafe import Markup, escape
@@ -1742,7 +1743,29 @@ _V2_ADVENTURE_MAP_RASTER: dict[str, tuple[float, float, str]] = {
     "walk_25k":    (50.8, 27.7, "25к"),
     "walk_30k":    (60.5, 9.2, "30к"),
 }
+# Кнопка «Дом» на карте-картинке (0.2.9i, просьба владельца) — видимая ссылка на
+# главный экран в левом нижнем углу карты. Картинка — тот самый домик над
+# озером, вырезанный из карты (`adventure-home`); нет файла — значок вкладки
+# «Главная». Невидимая область поверх нарисованного домика осталась (кто
+# привык нажимать на него).
+_V2_ADVENTURE_MAP_HOME_BUTTON: tuple[float, float] = (10.5, 91.5)
+# Кнопка пока ВЫКЛЮЧЕНА (решение владельца 07.12.2026: «уберём, потом добавим»).
+# Разметка, стили и картинка `adventure-home.webp` оставлены — чтобы вернуть,
+# достаточно поставить True (и выбрать место: варианты — design/map-home-positions.png).
+_V2_ADVENTURE_MAP_HOME_BUTTON_ON = False
 _V2_ADVENTURE_MAP_RASTER_HOME: tuple[float, float] = (17.4, 78.7)
+
+
+def _v2_short_steps(steps: int) -> str:
+    """Шаги коротко для подписи на карте: 2 275 → «2.3к», 13 650 → «13.7к»,
+    10 000 → «10к», 950 → «950». Округление обычное (половина — вверх): подпись
+    не должна обещать меньше, чем спишется."""
+    if steps < 1000:
+        return str(int(steps))
+    from decimal import Decimal, ROUND_HALF_UP
+    k = (Decimal(int(steps)) / 1000).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    text = str(k)
+    return (text[:-2] if text.endswith(".0") else text) + "к"
 
 
 def _ru_plural(n: int, one: str, few: str, many: str) -> str:
@@ -1817,6 +1840,10 @@ def _build_v2_adventure_view(state, context: dict) -> dict:
             check=_v2_walk_check(adv["name"], state.adventure.counters.get(adv["name"], 0), bool(adv["locked"])),
             # Имя — из фиксированного списка `_ADVENTURE_DISPLAY`, не из сейва.
             img=_v2_asset(f'adventure-{adv["name"]}'),
+            # Широкая картинка места (3:2) — обложка карточки прогулки.
+            img_wide=_v2_asset(f'adventure-{adv["name"]}-wide'),
+            # Нехватка шагов коротко — для строки цены в окне: «27 300 (−25.7к)».
+            missing_steps_short=_v2_short_steps(int((adv.get("missing") or {}).get("steps") or 0)),
             done_count=state.adventure.counters.get(adv["name"], 0),
         ))
     # Карта: точка на каждую прогулку. Состояние — открыта / закрыта / идёт.
@@ -1833,7 +1860,20 @@ def _build_v2_adventure_view(state, context: dict) -> dict:
         if not spot:
             continue
         nodes.append({
-            "name": w["name"], "x": spot[0], "y": spot[1], "label": spot[2],
+            "name": w["name"], "x": spot[0], "y": spot[1],
+            # Подпись точки (0.2.9i, решение владельца): «Озеро · 🏃2.3к» — место
+            # и НАСТОЯЩАЯ цена в шагах с учётом скидок; значок шагов стоит перед
+            # числом (понятно, что это шаги). У дальних место — пока базовое
+            # число («30к · 🏃27.3к»): позже его заменит название.
+            "label": spot[2],
+            "price": _v2_short_steps(int(w["cost_steps"])),
+            # Цена зелёная — шагов хватает, красная — нет; во время идущей
+            # прогулки и у закрытых — обычного цвета (None).
+            "steps_ok": (None if base["active"] or w["locked"]
+                         else not (w.get("missing") or {}).get("steps")),
+            # Не хватает энергии — батарея после цены.
+            "short_energy": (not base["active"] and not w["locked"]
+                             and bool((w.get("missing") or {}).get("energy"))),
             # Карточка выезжает с той стороны карты, где нет выбранной точки.
             "card_at": "top" if spot[1] >= 50 else "bottom",
             "title": w["label"], "emoji": w["emoji"], "img": w["img"],
@@ -1847,7 +1887,14 @@ def _build_v2_adventure_view(state, context: dict) -> dict:
     view: dict = {"active": bool(base["active"]), "walks": walks, "journey": None, "current": None,
                   "map": {"img": map_img, "nodes": nodes,
                           # `drawn` — домик уже есть на картинке: значок не рисуем.
-                          "home": {"x": home[0], "y": home[1], "drawn": raster}}}
+                          "home": {"x": home[0], "y": home[1], "drawn": raster},
+                          # Видимая кнопка «Дом» — только на карте-картинке: на
+                          # нарисованной кодом значок домика уже стоит.
+                          "home_button": ({"x": _V2_ADVENTURE_MAP_HOME_BUTTON[0],
+                                           "y": _V2_ADVENTURE_MAP_HOME_BUTTON[1],
+                                           "img": _v2_asset("adventure-home"),
+                                           "icon": _v2_asset("tab-home")}
+                                          if raster and _V2_ADVENTURE_MAP_HOME_BUTTON_ON else None)}}
     if base["active"]:
         name = state.adventure.name or ""
         known = name in _V2_ADVENTURE_PLACES

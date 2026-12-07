@@ -38,9 +38,11 @@
 | `session-work-forwarder` | — Экспедитор | квадрат |
 | `session-work` | любая смена, если нет картинки вакансии | квадрат |
 | `session-gym` | карточка тренировки | квадрат |
-| `session-adventure` | карточка приключения | квадрат |
+| `session-adventure` | карточка приключения (стоит с 0.2.9i — рюкзак с картой и компасом) | квадрат 400×400 |
 | `session-forge` | карточка ремонта / крафта | квадрат |
-| `adventure-walk_easy`, `adventure-walk_normal`, `adventure-walk_hard`, `adventure-walk_15k`, `adventure-walk_20k`, `adventure-walk_25k`, `adventure-walk_30k` | экран «Приключение»: значок прогулки в списке и место назначения на дорожке | квадрат, ~400×400 |
+| `adventure-walk_easy`, `adventure-walk_normal`, `adventure-walk_hard`, `adventure-walk_15k`, `adventure-walk_20k`, `adventure-walk_25k`, `adventure-walk_30k` | экран «Приключение»: картинка места в точке на карте и в списке прогулок (стоят с 0.2.9i — озеро, деревня, лес, мельница, лагерь, подножие, вершина) | квадрат 400×400, главный предмет по центру (в точке картинка 48 px) |
+| `adventure-walk_easy-wide` … `adventure-walk_30k-wide` | обложка окна прогулки (0.2.9i) | 3:2, 720×480; вырезаны из тех же кадров ChatGPT, что квадратные |
+| `adventure-home` | картинка кнопки «Дом» на карте (кнопка пока выключена — `_V2_ADVENTURE_MAP_HOME_BUTTON_ON`) | квадрат 320×320, домик вырезан из карты |
 | `adventure-map` | фон карты на экране «Приключение» (`.webp` из ChatGPT с 0.2.9d; `.svg` — запасная, нарисована кодом) | вертикальный, пропорция **360:514** — обязана совпадать с блоком карты в CSS; у растровой и у нарисованной свои координаты точек (`_V2_ADVENTURE_MAP_RASTER` / `_V2_ADVENTURE_MAP`) — менять картинку вместе с ними |
 | `item-helmet`, `item-necklace`, `item-t-shirt`, `item-ring`, `item-shoes`, `item-backpack` | значок типа предмета в Инвентаре, Экипировке и Кузнице (0.2.9a) | квадрат, прозрачный фон |
 | `slot-legs` | слот «Ноги» в Экипировке (типа предметов для него нет) | квадрат, прозрачный фон |

@@ -196,6 +196,23 @@
             return pane.getAttribute("data-map-pane");
         });
     }
+    /* Окно прогулки стоит под полоской ресурсов: она и шапка остаются яркими над
+       затемнением (класс map-open), верх окна — низ полоски + зазор. */
+    function placeMapWindow(open) {
+        document.body.classList.toggle("map-open", !!open);
+        if (!open) return;
+        var bar = document.querySelector(".resbar");
+        var panes = document.querySelector("[data-map-panes]");
+        if (!bar || !panes) return;
+        panes.style.setProperty("--adv-top", Math.round(bar.getBoundingClientRect().bottom + 14) + "px");
+    }
+    window.addEventListener("scroll", function () {
+        if (document.body.classList.contains("map-open")) placeMapWindow(true);
+    }, { passive: true });
+    window.addEventListener("resize", function () {
+        if (document.body.classList.contains("map-open")) placeMapWindow(true);
+    });
+
     function applyMapPick() {
         var panes = document.querySelector("[data-map-panes]");
         if (!panes) return;
@@ -206,6 +223,8 @@
             if (on) found = true;
         });
         panes.hidden = !found;                 // ничего не выбрано — блока нет
+        var backdrop = document.querySelector("[data-map-backdrop]");
+        if (backdrop) backdrop.hidden = !found; // затемнение — вместе с карточкой
         var nodeSide = "bottom";
         document.querySelectorAll("[data-map-pick]").forEach(function (node) {
             var on = found && node.getAttribute("data-map-pick") === mapPicked;
@@ -213,6 +232,7 @@
             if (on) nodeSide = node.getAttribute("data-map-card") || "bottom";
             node.setAttribute("aria-pressed", on ? "true" : "false");
         });
+        placeMapWindow(found);
         if (!found) mapCardAt = null;
         // Карточка — с той стороны карты, где нет выбранной точки. При листании
         // стрелками / свайпом остаётся там, где открылась (иначе стрелки уезжали

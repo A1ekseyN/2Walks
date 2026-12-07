@@ -552,6 +552,7 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     overflow: hidden;
+    box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12);   /* как плашка цены в «Кузнице» */
 }
 .hours-sum > span { flex: 0 0 auto; }
 .hours-sum b { font-weight: 900; }
@@ -665,8 +666,9 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
     font-weight: 900;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+    box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12);   /* как у остальных плашек */
 }
-.skill-lvl-max { background: var(--gold); color: var(--navy); }
+.skill-lvl-max { background: var(--gold); color: var(--navy); box-shadow: 0 2px 0 #c99a12, 0 4px 10px rgba(92, 74, 30, 0.12); }
 .skill[open] > summary { background: #fffaf0; }
 .skill-training > summary { background: #e5f0ff; }
 .skill-open { display: grid; gap: 8px; padding: 2px 14px 12px 12px; background: #fffaf0; }
@@ -1120,23 +1122,50 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 .map-node { display: grid; justify-items: center; gap: 1px; text-decoration: none; color: var(--navy); }
 button.map-node { margin: 0; padding: 0; border: 0; background: none; font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .map-dot {
-    width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
-    background: #fff; border: 2.5px solid var(--navy); font-size: 21px; line-height: 1;
-    box-shadow: 0 2px 0 var(--navy), 0 4px 8px rgba(20, 36, 74, 0.25); overflow: hidden;
+    /* Точка — скруглённый квадрат с белой рамкой и мягкой тенью (0.2.9i,
+       решение владельца): как картинки в списке прогулок под картой. Тёмной
+       обводки нет — тонкое кольцо рисовалось неровно, а тёмная «подставка»
+       снизу делала рамку толще внизу, и картинка казалась сдвинутой. */
+    width: 54px; height: 54px; border-radius: 17px; display: grid; place-items: center;
+    background: #fff; border: 3px solid #fff; font-size: 21px; line-height: 1;
+    box-shadow: 0 3px 8px rgba(20, 36, 74, 0.45); overflow: hidden;
 }
-.map-dot img { width: 100%; height: 100%; object-fit: cover; }
+.map-dot img { width: 100%; height: 100%; object-fit: cover; border-radius: 14px; }
+/* Подпись заходит на нижний край квадрата: точка получается ниже, и три
+   соседние на тропе (15к, 20к, 25к — между центрами около 61 точки) не
+   наезжают друг на друга при размере 54. Менять размер точки — проверять этот
+   участок. */
 .map-label {
-    padding: 0 5px; border-radius: 999px; background: rgba(255, 255, 255, 0.88);
+    position: relative; z-index: 1; margin-top: -9px;
+    box-shadow: 0 1px 3px rgba(20, 36, 74, 0.35);
+    padding: 0 5px; border-radius: 999px; background: #fff;
     font-size: 11.5px; font-weight: 900; line-height: 1.35; white-space: nowrap;
 }
-.map-node.is-locked .map-dot { background: #d9dde6; border-color: #7c879c; box-shadow: 0 2px 0 #7c879c; font-size: 15px; }
+/* Кнопка «Дом»: та же форма, чуть меньше точек прогулок; картинка — домик с
+   самой карты. Без картинки — значок вкладки «Главная» на светлом фоне. */
+.map-node-home .map-dot { width: 46px; height: 46px; border-radius: 15px; }
+.map-node-home .map-dot img { border-radius: 12px; }
+.map-node-home .map-dot-icon { background: #fff7e2; }
+.map-node-home .map-dot-icon img { width: 30px; height: 30px; object-fit: contain; border-radius: 0; }
+.map-node-home:active .map-dot { transform: translateY(2px); box-shadow: 0 1px 3px rgba(20, 36, 74, 0.45); }
+.map-node.is-locked .map-dot { background: #d9dde6; border-color: #eef0f4; box-shadow: 0 2px 6px rgba(20, 36, 74, 0.3); font-size: 15px; }
+/* Цена в подписи точки: значок шагов перед числом; зелёная — шагов хватает,
+   красная — нет. Батарея после цены — не хватает энергии. */
+.map-price { white-space: nowrap; }
+.map-price .mini-ico, .map-short .mini-ico { width: 1.2em; height: 1.2em; vertical-align: -0.2em; }
+.map-price-ok { color: #1a7a1a; }
+.map-price-no { color: #c0271a; }
+.map-price .mini-ico { margin-right: 3px; }      /* зазор между значком шагов и числом */
+.map-short { margin-left: 3px; }
+.map-node.is-picked .map-price-ok { color: #d5ffc9; }
+.map-node.is-picked .map-price-no { color: #ffd6cf; }
 .map-node.is-locked .map-label { color: #5c6880; background: rgba(255, 255, 255, 0.7); }
-.map-node.is-current .map-dot { background: var(--gold); box-shadow: 0 2px 0 var(--navy), 0 0 0 4px rgba(255, 201, 40, 0.55); }
-button.map-node:active .map-dot { transform: translateY(2px); box-shadow: 0 0 0 var(--navy); }
+.map-node.is-current .map-dot { background: var(--gold); border-color: var(--gold); box-shadow: 0 0 0 4px rgba(255, 201, 40, 0.55), 0 3px 8px rgba(20, 36, 74, 0.45); }
+button.map-node:active .map-dot { transform: translateY(2px); box-shadow: 0 1px 3px rgba(20, 36, 74, 0.45); }
 /* Отметка в углу точки: зелёная — прогулка закрыта, жёлтая — начата (0.2.9c). */
 .map-node { position: absolute; }
 .map-check {
-    position: absolute; top: -5px; left: calc(50% + 9px); z-index: 2;
+    position: absolute; top: -7px; left: calc(50% + 18px); z-index: 2;      /* на углу квадрата */
     width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center;
     font-size: 11px; font-weight: 900; line-height: 1; color: #fff;
     border: 2px solid #fff; box-shadow: 0 1px 3px rgba(20, 36, 74, 0.4);
@@ -1149,18 +1178,41 @@ button.map-node:active .map-dot { transform: translateY(2px); box-shadow: 0 0 0 
 .map-check-done { background: #2fae3a; }
 .map-check-part { background: #f0b400; color: var(--navy); }
 /* Выбранная на карте точка — синее кольцо (жёлтое занято идущей прогулкой). */
-.map-node.is-picked .map-dot { box-shadow: 0 2px 0 var(--navy), 0 0 0 4px rgba(30, 134, 240, 0.75); }
+.map-node.is-picked .map-dot { border-color: #fff; box-shadow: 0 0 0 4px rgba(30, 134, 240, 0.9), 0 3px 8px rgba(20, 36, 74, 0.45); }
 .map-node.is-picked .map-label { background: var(--blue); color: #fff; }
 /* Карточка выбранной прогулки под картой. */
 /* Карточка лежит поверх карты: у нижнего края (по умолчанию) или у верхнего
    (.is-top — когда выбрана точка из нижней половины). */
+/* Окно по центру экрана поверх затемнения (0.2.9i). Ниже панели вкладок по
+   z-index (у неё 50): вкладки остаются доступными. Высота — с запасом под
+   шапку и вкладки; если не помещается, окно прокручивается. */
+.adv-backdrop { position: fixed; inset: 0; z-index: 40; background: rgba(8, 20, 50, 0.5); }
+.adv-backdrop[hidden] { display: none; }
+/* Окно стоит сразу под полоской ресурсов (зазор 14) — её и шапку поднимаем над
+   затемнением, пока окно открыто: запас шагов и энергии виден рядом с ценой
+   (решение владельца). Верх окна (--adv-top) считает app.js по низу полоски;
+   полоска на это время прилипает к верху экрана, если страница прокручена. */
+body.map-open .topbar, body.map-open .resbar { position: relative; z-index: 42; }
+body.map-open .resbar { position: sticky; top: 8px; }
+/* Вариант «заголовок скрыт, окно по центру и поверх вкладок» пробовали
+   07.12.2026 и откатили: на iPhone окно растягивалось на всю высоту экрана
+   (position: fixed с top + bottom Safari не сжимает по содержимому). */
 .adv-pick {
-    position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 3; margin: 0;
-    display: grid; gap: 10px; max-height: calc(100% - 16px); overflow-y: auto;
-    box-shadow: 0 5px 0 rgba(12, 40, 95, 0.25), 0 12px 24px rgba(12, 40, 95, 0.3);
+    position: fixed; left: 50%; top: var(--adv-top, 132px); z-index: 41; margin: 0;
+    width: min(369px, calc(100vw - 24px)); transform: translateX(-50%);
+    display: grid; gap: 10px; overflow-y: auto;
+    max-height: calc(100vh - var(--adv-top, 132px) - 100px); max-height: calc(100dvh - var(--adv-top, 132px) - 100px);
+    box-shadow: 0 6px 0 rgba(8, 20, 50, 0.35), 0 16px 40px rgba(8, 20, 50, 0.5);
 }
-.adv-pick.is-top { bottom: auto; top: 8px; }
 .adv-pick[hidden] { display: none; }
+/* Обложка: широкая картинка места, название — поверх неё. */
+/* Тень как у плашек внутри карточек: «подставка» в тон + мягкая. */
+.adv-cover { position: relative; border-radius: 14px; overflow: hidden; margin-bottom: 4px; box-shadow: 0 3px 0 #cdbf9c, 0 7px 14px rgba(60, 46, 14, 0.28); }
+.adv-cover img { display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: cover; }
+.adv-cover .panel-title {
+    position: absolute; left: 0; right: 0; bottom: 0; margin: 0; padding: 26px 12px 9px;
+    color: #fff; background: linear-gradient(transparent, rgba(10, 20, 50, 0.8)); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
 /* Шапка карточки: ‹ счётчик › … × */
 /* Стрелки и счётчик — по центру карточки; крестик — отдельно в правом углу. */
 .adv-nav { position: relative; display: flex; align-items: center; justify-content: center; gap: 8px; margin: -4px 0 0; }
@@ -1195,6 +1247,9 @@ button.map-node:active .map-dot { transform: translateY(2px); box-shadow: 0 0 0 
 .walk-form { margin: 0; }
 /* Шаги, энергия и время прогулки — одной строкой на любом телефоне. */
 .walk-rates { flex-wrap: nowrap; gap: 10px; font-size: clamp(11.5px, 3.4vw, 13px); overflow: hidden; }
+/* В окне прогулки строка длиннее (цена с нехваткой в скобках) — ей можно
+   переноситься, а не сжиматься. */
+.walk-rates-card { flex-wrap: wrap; overflow: visible; gap: 3px 10px; }
 .rate-short { color: var(--danger); }
 .walk-done { margin: 10px 0; }
 /* Шансы на находку: по плашке на грейд, в ряд сколько влезет. */
