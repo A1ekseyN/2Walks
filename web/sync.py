@@ -16,6 +16,7 @@ CLI и сохраняешься, web не видит изменений до р�
 Полноценная двусторонняя sync с conflict detection — задача 4.54.
 """
 
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, Optional
@@ -44,6 +45,32 @@ def get_last_reload() -> Optional[ReloadStatus]:
     return _last_reload
 
 
+# Пауза перед повторным чтением пустого ответа (тесты ставят 0).
+_EMPTY_LOAD_RETRY_SEC = 0.4
+
+
+def _load_non_empty() -> dict:
+    """6.3 — загрузка из Sheets с защитой от пустого чтения.
+
+    `GameStateRepo.save` = `clear()` + `update()` (два HTTP-вызова): между ними
+    лист пуст, и параллельный `load` получает `{}` БЕЗ исключения. Применять
+    такой результат нельзя — `update_from_dict({})` сбросил бы state в памяти
+    до дефолтов («пустой персонаж», фантомная смена дня). Поднимаем ошибку:
+    `try_reload_state` оставит текущий state и вернёт ok=False, следующий
+    запрос загрузит заново. Зеркало guard'а `if loaded:` в
+    `persistence.load_data_from_google_sheet_or_csv`.
+    """
+    loaded = GameStateRepo().load()
+    if not loaded:
+        # Окно длится доли секунды — одна повторная попытка делает гонку
+        # незаметной для игрока (иначе — плашка «Cloud sync failed»).
+        time.sleep(_EMPTY_LOAD_RETRY_SEC)
+        loaded = GameStateRepo().load()
+    if not loaded:
+        raise RuntimeError("таблица вернула пустое состояние — показано прежнее")
+    return loaded
+
+
 def try_reload_state() -> ReloadStatus:
     """Обновляет `game.state` из Google Sheets in-place (через
     `state.update_from_dict`). Не падает при сетевой ошибке — сохраняет
@@ -68,7 +95,8 @@ def try_reload_state() -> ReloadStatus:
         status = ReloadStatus(ok=False, at=datetime.now(), error="game.state not initialized")
     else:
         try:
-            game.state.update_from_dict(GameStateRepo().load())
+            loaded = _load_non_empty()
+            game.state.update_from_dict(loaded)
             # Day rollover (4.54.0.2). save_game_date_last_enter idempotent —
             # на тот же день no-op, кроме пересчёта can_use.
             # 6.2 (0.2.8): смена дня — ДО сверки со steps_log (см. ниже).
@@ -84,8 +112,16 @@ def try_reload_state() -> ReloadStatus:
                     # синхронизировано» — следующий запрос загрузит заново.
                     from history import log_event
                     log_event('sync_conflict', source='web', diff='смена дня',
-                              endpoint='reload_rollover')
-                    game.state.update_from_dict(GameStateRepo().load())
+                              endpoint='reload_rollover', choice='reload')
+                    try:
+                        fresh = _load_non_empty()
+                    except Exception:
+                        # Повторное чтение не удалось (пусто / сеть), а день в
+                        # памяти уже сменён и не сохранён. Возвращаем состояние
+                        # первой загрузки — следующий запрос повторит всё заново.
+                        game.state.update_from_dict(loaded)
+                        raise
+                    game.state.update_from_dict(fresh)
                     old_date = game.state.date_last_enter
                     save_game_date_last_enter(game.state)
                     if (game.state.date_last_enter != old_date

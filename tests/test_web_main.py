@@ -11292,3 +11292,319 @@ def test_v2_shell_uses_background_picture(tmp_path, monkeypatch):
     body_tag = pic.split('<body', 1)[1].split('>', 1)[0]
     assert "--page-bg: url('/static/v2/img/bg.webp" in body_tag
     assert f'--page-bottom: {wm._V2_BG_BOTTOM};' in body_tag
+
+
+# ----- 6.3: пустой ответ Sheets не применяется -----
+
+def test_try_reload_state_ignores_empty_load(monkeypatch):
+    """6.3 — load в окне между clear и update чужого save возвращает `{}`.
+    Такой ответ НЕ применяется: state в памяти остаётся прежним (не «пустой
+    персонаж»), смена дня не срабатывает, статус — ok=False."""
+    from google_sheets_db import GameStateRepo
+
+    state = GameState.default_new_game()
+    state.money = 1234.5
+    state.char_level.level = 7
+    state.inventory = [{'item_name': ['ring']}]
+    state.steps.today = 8000
+    _setup_state(state)
+    date_before = state.date_last_enter      # одно чтение: тест не зависит от полуночи
+
+    monkeypatch.setattr(web_sync, "_EMPTY_LOAD_RETRY_SEC", 0)
+    monkeypatch.setattr(GameStateRepo, "load", lambda self: {})
+    persist_calls = []
+    monkeypatch.setattr(web_sync, "persist_state_to_cloud",
+                        lambda: persist_calls.append(1))
+
+    status = web_sync.try_reload_state()
+
+    assert status.ok is False
+    assert 'пуст' in status.error
+    assert game.state is state
+    assert state.money == 1234.5
+    assert state.char_level.level == 7
+    assert len(state.inventory) == 1
+    assert state.steps.today == 8000
+    assert state.date_last_enter == date_before
+    assert persist_calls == []
+
+
+def test_try_reload_state_recovers_after_empty_load(monkeypatch):
+    """6.3 — следующий reload с нормальным ответом проходит как обычно."""
+    from google_sheets_db import GameStateRepo
+
+    state = GameState.default_new_game()
+    state.money = 100.0
+    _setup_state(state)
+    fresh = state.to_dict()
+    fresh['money'] = 700.0
+
+    monkeypatch.setattr(web_sync, "_EMPTY_LOAD_RETRY_SEC", 0)
+    monkeypatch.setattr(GameStateRepo, "load", lambda self: {})
+    assert web_sync.try_reload_state().ok is False
+    monkeypatch.setattr(GameStateRepo, "load", lambda self: fresh)
+    assert web_sync.try_reload_state().ok is True
+    assert state.money == 700.0
+
+
+def test_try_reload_state_retries_empty_load_once(monkeypatch):
+    """6.3 — окно пустого чтения длится доли секунды: одна повторная попытка
+    делает гонку незаметной (ok=True, без плашки «Cloud sync failed»)."""
+    from google_sheets_db import GameStateRepo
+
+    state = GameState.default_new_game()
+    state.money = 100.0
+    _setup_state(state)
+    fresh = state.to_dict()
+    fresh['money'] = 700.0
+    answers = [{}, fresh]
+    monkeypatch.setattr(web_sync, "_EMPTY_LOAD_RETRY_SEC", 0)
+    monkeypatch.setattr(GameStateRepo, "load", lambda self: answers.pop(0))
+
+    assert web_sync.try_reload_state().ok is True
+    assert state.money == 700.0 and answers == []
+
+
+def test_try_reload_state_rollover_retry_empty_load_restores_state(monkeypatch):
+    """6.3 (ревью) — смена дня ушла в STALE, а повторное чтение попало в окно
+    пустого листа: в памяти не остаётся ни «пустой персонаж», ни сменённый, но
+    не сохранённый день — возвращается состояние первой загрузки, ok=False,
+    второго сохранения нет."""
+    from google_sheets_db import GameStateRepo
+
+    state = GameState.default_new_game()
+    state.money = 555.0
+    state.char_level.level = 7
+    state.steps.today = 8000
+    state.date_last_enter = '2020-01-01'
+    _setup_state(state)
+    state.date_last_enter = '2020-01-01'
+    first = state.to_dict()
+    answers = [first, {}, {}]
+    monkeypatch.setattr(web_sync, "_EMPTY_LOAD_RETRY_SEC", 0)
+    monkeypatch.setattr(GameStateRepo, "load", lambda self: answers.pop(0))
+    persists = []
+    monkeypatch.setattr(web_sync, "persist_state_to_cloud",
+                        lambda: persists.append(1) or "STALE")
+
+    status = web_sync.try_reload_state()
+
+    assert status.ok is False
+    assert persists == [1]
+    assert state.money == 555.0 and state.char_level.level == 7
+    assert state.date_last_enter == '2020-01-01'      # день не остался сменённым
+    assert state.steps.today == 8000
+
+
+# ----- 6.31: pity в STALE-снапшоте финализатора приключения -----
+
+def test_finalize_adventure_stale_restores_pity_after_empty_walk(monkeypatch):
+    """6.31 — пустой заход даёт pity +1; на STALE-откате счётчик возвращается
+    (иначе повторная финализация задвоила бы +1)."""
+    from web.main import _finalize_adventure_with_drop_capture
+    from drop import Drop_Item
+
+    state = _state_for_adventure()
+    state.adventure.active = True
+    state.adventure.name = 'walk_easy'
+    state.adventure.end_ts = datetime.now().timestamp() - 1
+    state.adventure.pity['walk_easy'] = 2
+    _setup_state(state)
+
+    # Настоящий item_collect, грейд-ролл всегда пустой → pity 2 → 3.
+    monkeypatch.setattr(Drop_Item, "one_item_random_grade",
+                        lambda self, hard, state: None)
+    monkeypatch.setattr("persistence.save_characteristic", lambda: "STALE")
+
+    _finalize_adventure_with_drop_capture(state)
+
+    assert state.finalize_stale is True
+    assert state.adventure.active is True
+    assert state.adventure.pity['walk_easy'] == 2
+
+
+def test_finalize_adventure_stale_restores_pity_after_drop(monkeypatch):
+    """6.31 — дроп сбрасывает pity в 0; на STALE-откате находка отменена, а
+    накопленный pity не сгорает."""
+    from web.main import _finalize_adventure_with_drop_capture
+    from drop import Drop_Item
+
+    state = _state_for_adventure()
+    state.adventure.active = True
+    state.adventure.name = 'walk_easy'
+    state.adventure.end_ts = datetime.now().timestamp() - 1
+    state.adventure.pity['walk_easy'] = 4
+    state.adventure.pity['walk_hard'] = 1
+    _setup_state(state)
+    inv_before = list(state.inventory)
+
+    def fake_collect(self, hard, state, deferred_events=None):
+        state.adventure.pity[hard] = 0
+        state.inventory.append({'item_name': ['ring'], 'item_type': ['ring'],
+                                'grade': ['c-grade'], 'characteristic': ['luck'],
+                                'bonus': [1], 'quality': [50.0], 'price': [5]})
+    monkeypatch.setattr(Drop_Item, "item_collect", fake_collect)
+    monkeypatch.setattr("persistence.save_characteristic", lambda: "STALE")
+
+    _finalize_adventure_with_drop_capture(state)
+
+    assert state.inventory == inv_before
+    assert state.adventure.pity['walk_easy'] == 4
+    assert state.adventure.pity['walk_hard'] == 1
+
+
+def test_finalize_adventure_ok_keeps_pity_change(monkeypatch):
+    """6.31 — при успешном сохранении изменение pity остаётся."""
+    from web.main import _finalize_adventure_with_drop_capture
+    from drop import Drop_Item
+
+    state = _state_for_adventure()
+    state.adventure.active = True
+    state.adventure.name = 'walk_easy'
+    state.adventure.end_ts = datetime.now().timestamp() - 1
+    state.adventure.pity['walk_easy'] = 2
+    _setup_state(state)
+    monkeypatch.setattr(Drop_Item, "one_item_random_grade",
+                        lambda self, hard, state: None)
+
+    _finalize_adventure_with_drop_capture(state)
+
+    assert state.adventure.active is False
+    assert state.adventure.pity['walk_easy'] == 3
+
+
+# --- 6.32: payload событий из web совпадает с CLI ---
+
+def test_rollover_stale_sync_conflict_event_has_choice(monkeypatch):
+    """6.32 — конфликт при смене дня (второй источник web-`sync_conflict`) тоже
+    пишет `choice='reload'`."""
+    from google_sheets_db import GameStateRepo
+
+    events = _capture_events(monkeypatch)
+    state = GameState.default_new_game()
+    _setup_state(state)
+    state.date_last_enter = '2020-01-01'
+    old = state.to_dict()
+    monkeypatch.setattr(GameStateRepo, "load", lambda self: dict(old))
+    monkeypatch.setattr(web_sync, "persist_state_to_cloud", lambda: "STALE")
+
+    web_sync.try_reload_state()
+
+    conflicts = [p for t, p in events if t == 'sync_conflict']
+    assert conflicts and conflicts[0]['endpoint'] == 'reload_rollover'
+    assert conflicts[0]['choice'] == 'reload'
+
+
+def _capture_events(monkeypatch):
+    import history
+    events = []
+    monkeypatch.setattr(history, "log_event",
+                        lambda event_type, **payload: events.append((event_type, payload)))
+    return events
+
+
+def test_web_loadout_optimized_logs_number_of_changed_slots(monkeypatch):
+    """`slots_changed` — число переодетых слотов (как в CLI), а не число
+    предупреждений: раньше отчёт показывал «0 слот.» при реальной замене."""
+    from web.main import _validate_and_apply_optimize
+    events = _capture_events(monkeypatch)
+    state = GameState.default_new_game()
+    state.equipment.head = _make_inv_item(item_type='helmet', characteristic='stamina', bonus=3)
+    state.inventory = [
+        _make_inv_item(item_type='helmet', characteristic='stamina', bonus=8),
+        _make_inv_item(item_type='necklace', characteristic='stamina', bonus=5),
+    ]
+    _setup_state(state)
+    assert _validate_and_apply_optimize(state, 'stamina') is None
+    payload = [p for t, p in events if t == 'loadout_optimized'][0]
+    assert payload['slots_changed'] == 2
+    assert payload['warnings_count'] == 0
+
+
+def test_web_preset_applied_logs_number_of_changed_slots(monkeypatch):
+    """`preset_applied` из web раньше всегда писал `slots_changed=0`."""
+    from web.main import _validate_and_apply_save_preset, _validate_and_apply_load_preset
+    state = GameState.default_new_game()
+    h1 = _make_inv_item(characteristic='stamina', bonus=5)
+    h2 = _make_inv_item(characteristic='energy_max', bonus=8)
+    state.equipment.head = h1
+    state.inventory = [h2]
+    _setup_state(state)
+    _validate_and_apply_save_preset(state, 'stamina_load')
+    state.equipment.head = h2
+    state.inventory = [h1]
+    events = _capture_events(monkeypatch)
+    assert _validate_and_apply_load_preset(state, 'stamina_load') is None
+    payload = [p for t, p in events if t == 'preset_applied'][0]
+    assert payload['slots_changed'] == 1
+
+
+def test_web_sync_conflict_event_has_choice(monkeypatch):
+    """Web-конфликт несёт `choice` (как CLI) — в отчёте «(web, reload)», не «(web, ?)»."""
+    from google_sheets_db import GameStateRepo
+    monkeypatch.setattr(GameStateRepo, "save_safe",
+                        lambda self, sd, expected_last_modified: "STALE")
+    events = _capture_events(monkeypatch)
+    _setup_state(_state_for_work())
+    with TestClient(app) as client:
+        client.post("/web/work/start", data={"work_type": "watchman", "hours": "1"})
+    payload = [p for t, p in events if t == 'sync_conflict'][0]
+    assert payload.get('choice') == 'reload'
+
+
+# --- 6.23 / 6.21: блок мутаций на время синхронизации, снятие overlay ---
+
+def test_shared_script_blocks_mutations_while_syncing():
+    """6.23 — ПРОВЕРКА НАЛИЧИЯ, не поведения (JS-раннера в проекте нет): пока
+    страница синхронизируется (body.reloading), guard от двойного нажатия
+    не пропускает и мутации. Блок привязан к СВОИМ запросам /reload: чужой
+    запрос его не снимает; после неудачной синхронизации действие перезагружает
+    страницу; во время синхронизации гасится только отправка, не чипы и галочки."""
+    _setup_state()
+    with TestClient(app) as client:
+        for path in ("/classic", "/"):
+            body = client.get(path).text
+            assert 'function syncPending()' in body, path
+            assert 'return mutationInFlight || syncPending();' in body, path
+            assert 'if (mutationsBlocked() || syncStale) {' in body, path        # слой 2
+            assert 'function isSubmitClick(target)' in body, path                # слой 1: только отправка
+            assert 'if (!(syncPending() || syncStale) || !isSubmitClick(e.target)) return;' in body, path
+            # Снятие — только завершением своего /reload (и страховочным таймером).
+            assert 'const pendingReloads = new Set();' in body, path
+            assert 'function reloadFinished(e, ok)' in body, path
+            assert body.count('reloadFinished(e, false);') == 3, path            # onLoadError, ошибки/таймаут, сеть
+            assert 'reloadFinished(e, !!(e.detail && e.detail.successful));' in body, path
+            assert 'classList.remove("reloading", "navigating")' not in body, path   # не «на любой swap»
+            assert 'function armSyncGuardTimer()' in body, path
+            assert 'document.body.classList.add("reloading");' in body, path
+            # Неудачная синхронизация: действие перезагружает страницу.
+            assert body.count('window.location.reload();') >= 3, path
+    # Навигация не блокируется: оверлей старого интерфейса на время синхронизации
+    # не ловит нажатия (правило — в самой странице).
+    classic = TestClient(app).get("/classic").text
+    rule = classic.split('body.reloading #save-overlay', 1)[1].split('}', 1)[0]
+    assert 'pointer-events' not in rule
+
+
+def test_v2_overlay_does_not_capture_taps_while_syncing():
+    """6.23 — блокируются только мутации: в стилях нового интерфейса overlay
+    перехватывает нажатия лишь при идущей мутации, не при синхронизации."""
+    from pathlib import Path
+    css = (Path(__file__).resolve().parent.parent / 'web' / 'static' / 'v2' / 'app.css').read_text(encoding='utf-8')
+    assert 'body.mutation-in-flight #save-overlay { pointer-events: auto; opacity: 1; }' in css
+    rule = css.split('body.reloading #save-overlay', 1)[1].split('}', 1)[0]
+    assert 'pointer-events' not in rule
+
+
+def test_shared_script_clears_navigating_overlay_on_bfcache_restore():
+    """6.21 (сценарий 2) — ПРОВЕРКА НАЛИЧИЯ: при возврате из bfcache общий
+    скрипт снимает body.navigating («Загрузка…» из beforeunload) в обоих
+    интерфейсах."""
+    _setup_state()
+    with TestClient(app) as client:
+        for path in ("/classic", "/"):
+            body = client.get(path).text
+            handler = body.split('window.addEventListener("pageshow", (e) => {', 1)[1].split('htmx.ajax(', 1)[0]
+            assert 'if (!e.persisted) return;' in handler, path
+            assert 'document.body.classList.remove("navigating", "htmx-saving");' in handler, path
+            assert 'document.body.classList.add("navigating");' in body, path

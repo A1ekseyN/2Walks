@@ -133,6 +133,9 @@ def test_scenario_web_wins_then_cli_reload_and_redo(monkeypatch, tmp_path):
 
     initial = GameState.default_new_game()
     initial.money = 500.0
+    # 6.18 — флаг уже стоит: re-init на Reload не делает одноразовый save флага
+    # (он сдвинул бы last_modified относительно t1).
+    initial.triumphs['__synth_done__'] = {'done': True}
     backend = FakeSheetsBackend(initial.to_dict(), initial_last_modified=100.0)
     backend.install(monkeypatch)
 

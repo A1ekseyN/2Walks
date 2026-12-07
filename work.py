@@ -289,9 +289,16 @@ def work_check_done(state: GameState) -> GameState:
             state.work.hours,
             state.work.start,
             state.work.end,
+            state.work.longest_shift_hours,
         )
 
         # Tentative mutate.
+        # 6.4 — рекорд смены (Iron Worker, 4.62.1.5.1) пишем ДО save: иначе он
+        # не попадал в записанный снапшот и терялся на следующем STALE + reload
+        # (backfill из history его не восстанавливает при рекорде > 0).
+        # register_event auto-hook (log_event ниже) видит уже свежее значение.
+        if finished_hours > state.work.longest_shift_hours:
+            state.work.longest_shift_hours = finished_hours
         state.money += earned
         state.work.work_type = None
         state.work.salary = 0
@@ -309,7 +316,7 @@ def work_check_done(state: GameState) -> GameState:
             # CLI/другой web успел) — там money уже зачислен другим финализатором.
             (state.money, state.work.work_type, state.work.salary,
              state.work.active, state.work.hours, state.work.start,
-             state.work.end) = snap
+             state.work.end, state.work.longest_shift_hours) = snap
             state.finalize_stale = True
             print('[work finalize] STALE — claim откатан, fresh reload подтянет state.')
             return state
@@ -317,12 +324,6 @@ def work_check_done(state: GameState) -> GameState:
         # Commit подтверждён — фаерим log_event + печатаем для CLI.
         print(f'\n🏭 Вы закончили работу и заработали: {Fore.LIGHTYELLOW_EX}{format_money(earned)}{Style.RESET_ALL} $ '
               f'за {Fore.LIGHTBLUE_EX}{format_shift_hours(finished_hours)}{Style.RESET_ALL}.')
-        # 4.62.1.5.1 — Iron Worker triumph (metric-based). Обновляем
-        # state.work.longest_shift_hours = max(current, this shift) ПЕРЕД
-        # log_event чтобы register_event auto-hook увидел свежее значение и
-        # unlock'нул tier сразу (а не на следующем event'е).
-        if finished_hours > state.work.longest_shift_hours:
-            state.work.longest_shift_hours = finished_hours
         # 4.6 — log_event завершения смены. salary = итоговая (с bonus),
         # salary_base = базовая (без bonus) — для отладки.
         from history import log_event

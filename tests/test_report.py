@@ -387,3 +387,77 @@ def test_build_away_report_hides_events_of_same_client(monkeypatch):
     assert [e['ts'] for e in build_away_report(5.0)] == [11.0, 12.0]
     monkeypatch.setattr(history, 'CLIENT', 'cli')
     assert [e['ts'] for e in build_away_report(5.0)] == [10.0, 12.0]
+
+
+# --- 6.32: непокрытые типы событий и состав отчёта ---
+
+def test_event_emoji_text_covers_work_start_and_forge():
+    """`work_start`, `item_repaired`, `item_crafted` — своя короткая строка,
+    а не generic fallback с сырым dict'ом payload."""
+    e, t = _event_emoji_text({'type': 'work_start', 'payload': {
+        'vacancy': 'watchman', 'added_hours': 4, 'total_hours': 4,
+        'salary_per_hour': 2, 'cost_steps': 800, 'cost_energy': 16}})
+    assert e == '🏭' and t == 'Watchman: старт смены на 4 ч'
+
+    e, t = _event_emoji_text({'type': 'item_repaired', 'payload': {
+        'item_type': 'helmet', 'grade': 'a-grade', 'from_quality': 40.0,
+        'to_quality': 47.5, 'cost_steps': 5000, 'cost_money': 500, 'cost_energy': 50}})
+    assert e == '🔧' and t == 'Ремонт: Helmet (a-grade) · качество 40 → 47.5'
+
+    e, t = _event_emoji_text({'type': 'item_crafted', 'payload': {
+        'item_type': 'ring', 'characteristic': 'stamina', 'from_grade': 'b-grade',
+        'to_grade': 'a-grade', 'qual_1': 80.0, 'qual_2': 60.0, 'new_quality': 70.0,
+        'new_price': 700, 'was_equipped': 0,
+        'cost_steps': 2000, 'cost_money': 200, 'cost_energy': 20}})
+    assert e == '🔨' and t == 'Крафт: Ring b-grade → a-grade · качество 70'
+
+    # Неполный payload не роняет форматтер.
+    for t_name in ('work_start', 'item_repaired', 'item_crafted'):
+        e, t = _event_emoji_text({'type': t_name, 'payload': {}})
+        assert e != '•' and '{' not in t
+
+
+def test_new_types_have_cli_color_and_web_view():
+    """Те же типы: цвет в CLI и осмысленная строка в web-отчёте."""
+    from report import _event_color
+    for t_name in ('work_start', 'item_repaired', 'item_crafted'):
+        assert _event_color(t_name) != ''
+    view = build_report_view([
+        {'ts': 1.0, 'type': 'item_crafted', 'payload': {
+            'item_type': 'ring', 'from_grade': 'b-grade', 'to_grade': 'a-grade',
+            'new_quality': 70.0}},
+        {'ts': 2.0, 'type': 'drop_pending', 'payload': {
+            'item_type': 'shoes', 'grade': 's-grade'}},
+    ], since_ts=1.0)
+    assert view['count'] == 2
+    assert view['items'][0] == {'emoji': '🔨', 'text': 'Крафт: Ring b-grade → a-grade · качество 70'}
+    assert 'при полном рюкзаке' in view['items'][1]['text']
+    assert '\x1b[' not in view['items'][0]['text']
+
+
+def test_interesting_types_include_forge_and_pending_drop(monkeypatch):
+    """Ремонт / крафт таймерные (финализируются без игрока), находка при полном
+    рюкзаке ждёт решения — всё это попадает в отчёт; действия игрока — нет."""
+    from google_sheets_db import HistoryLogRepo
+    for t_name in ('item_repaired', 'item_crafted', 'drop_pending'):
+        assert t_name in INTERESTING_EVENT_TYPES
+    for t_name in ('work_start', 'item_sold', 'item_equipped', 'drop_resolved_sell_new'):
+        assert t_name not in INTERESTING_EVENT_TYPES
+    events = [
+        {'ts': 10.0, 'type': 'item_crafted', 'payload': {}},
+        {'ts': 11.0, 'type': 'item_repaired', 'payload': {}},
+        {'ts': 12.0, 'type': 'drop_pending', 'payload': {}},
+        {'ts': 13.0, 'type': 'work_start', 'payload': {}},
+    ]
+    monkeypatch.setattr(HistoryLogRepo, 'since', lambda self, ts: list(events))
+    assert [e['ts'] for e in build_away_report(5.0)] == [10.0, 11.0, 12.0]
+
+
+def test_sync_conflict_without_choice_shows_source_only():
+    """Старые события из web писались без `choice` — без «?» в строке."""
+    _, t = _event_emoji_text({'type': 'sync_conflict',
+                              'payload': {'source': 'web', 'endpoint': 'work'}})
+    assert t == 'Конфликт синхронизации (web)'
+    _, t = _event_emoji_text({'type': 'sync_conflict',
+                              'payload': {'source': 'web', 'choice': 'reload'}})
+    assert t == 'Конфликт синхронизации (web, reload)'

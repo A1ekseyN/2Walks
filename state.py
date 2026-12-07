@@ -118,7 +118,8 @@ class WorkSession:
     start: Optional[datetime] = None        # was working_start
     end: Optional[datetime] = None          # was working_end
     # 4.62.1.5.1 — Самая длинная одиночная смена в часах за всю историю.
-    # Обновляется в work.py:work_check_done после log_event('work_done').
+    # Обновляется в work.py:work_check_done ДО сохранения (6.4 — иначе рекорд
+    # не попадал в записанный снапшот), на STALE откатывается.
     # Используется Iron Worker triumph (metric-based). Backfill для existing
     # players в init_game_state через scan history.jsonl. Default 0 для legacy.
     longest_shift_hours: int = 0

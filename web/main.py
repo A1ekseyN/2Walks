@@ -206,7 +206,7 @@ def _persist_and_handle_stale(endpoint: str = "") -> Optional[str]:
     - None — OK, продолжаем обычный flow.
     - brief diff string — STALE, caller возвращает stale-fragment.
 
-    Логирует `log_event('sync_conflict', source='web', diff=..., endpoint=...)`.
+    Логирует `log_event('sync_conflict', source='web', diff=..., endpoint=..., choice='reload')`.
 
     4.48.3 — На успешный persist сбрасывает `state.last_adventure_drop`
     («🎁 Находка» banner). Реализует «исчезает после любого mutation» поведение.
@@ -228,7 +228,8 @@ def _persist_and_handle_stale(endpoint: str = "") -> Optional[str]:
     diff = diff_states(snapshot, fresh)
     brief = format_diff_brief(diff) if has_changes(diff) else "состояние обновилось"
     from history import log_event
-    log_event('sync_conflict', source='web', diff=brief, endpoint=endpoint)
+    # 6.32: `choice` как у CLI — веб сам перечитывает состояние (stale-тост + reload).
+    log_event('sync_conflict', source='web', diff=brief, endpoint=endpoint, choice='reload')
     return brief
 
 
@@ -3859,6 +3860,10 @@ def _finalize_adventure_with_drop_capture(state) -> None:
     snap_pending = state.pending_drop
     snap_adv = (state.adventure.active, state.adventure.name, state.adventure.end_ts)
     snap_counters = dict(state.adventure.counters)
+    # 6.31 — pity мутирует item_collect (дроп → 0, пустой заход → +1). Без
+    # отката на STALE накопленный pity сгорал (или +1 задваивался при
+    # повторной финализации).
+    snap_pity = dict(state.adventure.pity)
     snap_money = state.money  # forced sale при full inventory + pending
     snap_drop = state.last_adventure_drop
 
@@ -3887,6 +3892,7 @@ def _finalize_adventure_with_drop_capture(state) -> None:
         state.pending_drop = snap_pending
         state.adventure.active, state.adventure.name, state.adventure.end_ts = snap_adv
         state.adventure.counters = snap_counters
+        state.adventure.pity = snap_pity
         state.money = snap_money
         state.last_adventure_drop = snap_drop
         state.finalize_stale = True
@@ -4742,7 +4748,7 @@ def _validate_and_apply_optimize(state, characteristic: str) -> Optional[str]:
     """Re-compute optimal loadout + apply. Returns error or None / STALE_MARKER."""
     from loadout import (
         OPTIMIZABLE_CHARACTERISTICS, apply_loadout, find_optimal_loadout,
-        total_bonus,
+        preview_loadout_diff, total_bonus,
     )
     from history import log_event
 
@@ -4751,6 +4757,8 @@ def _validate_and_apply_optimize(state, characteristic: str) -> Optional[str]:
 
     bonus_before = total_bonus(state, characteristic)
     target = find_optimal_loadout(state, characteristic)
+    # 6.32: число переодетых слотов считаем ДО применения (после — diff пуст), как CLI.
+    slots_changed = len(preview_loadout_diff(state, target))
     success, warnings = apply_loadout(state, target)
     if not success:
         # warnings содержит причину (capacity, no changes, etc.)
@@ -4758,7 +4766,7 @@ def _validate_and_apply_optimize(state, characteristic: str) -> Optional[str]:
 
     log_event('loadout_optimized',
               characteristic=characteristic,
-              slots_changed=len([w for w in warnings if w]),  # warnings = lost items count
+              slots_changed=slots_changed,
               bonus_before=bonus_before,
               bonus_after=total_bonus(state, characteristic),
               warnings_count=len(warnings))
@@ -4789,23 +4797,22 @@ def _validate_and_apply_save_preset(state, name: str) -> Optional[str]:
 
 def _validate_and_apply_load_preset(state, name: str) -> Optional[str]:
     """Resolve preset → apply_loadout + persist. Returns error or None / STALE_MARKER."""
-    from loadout import apply_loadout, resolve_preset_to_loadout
+    from loadout import apply_loadout, preview_loadout_diff, resolve_preset_to_loadout
     from history import log_event
 
     target, resolve_warnings = resolve_preset_to_loadout(state, name)
     if target is None:
         return f'Preset «{name}» не найден.'
 
+    # 6.32: число переодетых слотов считаем ДО применения (после — diff пуст), как CLI.
+    slots_changed = len(preview_loadout_diff(state, target))
     success, apply_warnings = apply_loadout(state, target)
     if not success:
         return apply_warnings[0] if apply_warnings else 'Не удалось применить preset.'
 
-    # Count changed slots via len of diff (re-compute since apply_loadout не возвращает).
-    from loadout import preview_loadout_diff
-    # После apply diff будет пустым; для log используем len resolve_warnings + apply_warnings.
     log_event('preset_applied',
               name=name,
-              slots_changed=0,  # уже применено, не считаем — это лог факта
+              slots_changed=slots_changed,
               lost_items_count=len(resolve_warnings),
               apply_warnings_count=len(apply_warnings))
 

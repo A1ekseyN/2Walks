@@ -1206,3 +1206,39 @@ def test_forge_menu_blocks_when_active(monkeypatch, capsys):
     assert 'Идёт ремонт' in out
     assert 'Завершится через' in out
     assert state.forge.active is True
+
+
+def test_forge_finalizer_events_render_in_report_without_placeholders(monkeypatch):
+    """6.32 — то, что финализатор Кузницы реально пишет в историю, читается
+    отчётом «Пока тебя не было» целиком: в строке нет «?» и сырого словаря."""
+    import history
+    from report import INTERESTING_EVENT_TYPES, _event_emoji_text
+
+    logged = []
+    monkeypatch.setattr(history, 'log_event',
+                        lambda event_type, **payload: logged.append((event_type, payload)))
+    monkeypatch.setattr('persistence.save_characteristic', lambda: "OK")
+
+    state = _forge_state()
+    item = _make_item(item_type='shoes', grade='a-grade', quality=50.0)
+    state.inventory.append(item)
+    start_repair_session(state, item, 10)
+    state.forge.end_ts = _time.time() - 1
+    forge_check_done(state)
+
+    state = _forge_state()
+    a = _make_item('ring', 'b-grade', 60.0, 'luck', 2)
+    b = _make_item('ring', 'b-grade', 80.0, 'luck', 2)
+    state.inventory.extend([a, b])
+    start_craft_session(state, a, b)
+    state.forge.end_ts = _time.time() - 1
+    forge_check_done(state)
+
+    done = {t: p for t, p in logged if t in ('item_repaired', 'item_crafted')}
+    assert set(done) == {'item_repaired', 'item_crafted'}
+    assert set(done) <= INTERESTING_EVENT_TYPES
+    emoji, text = _event_emoji_text({'type': 'item_repaired', 'payload': done['item_repaired']})
+    assert (emoji, text) == ('🔧', 'Ремонт: Shoes (a-grade) · качество 50 → 60')
+    emoji, text = _event_emoji_text({'type': 'item_crafted', 'payload': done['item_crafted']})
+    assert (emoji, text) == ('🔨', 'Крафт: Ring b-grade → a-grade · качество 70')
+

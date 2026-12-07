@@ -327,6 +327,17 @@ def get_unclaimed_for(state, triumph_id: str) -> list[dict]:
     ]
 
 
+def mark_synth_done(state) -> None:
+    """6.18 — пометить, что одноразовая синтезация очереди несобранного уже не
+    нужна. Зовётся из `init_game_state` и из каждого сбора: сбор всегда
+    сохраняется, поэтому флаг попадает в Sheets ДО того, как очередь опустеет,
+    — и после «Собрать все» + рестарт очередь не синтезируется заново.
+    Запись целиком (а не `setdefault(...)['done']`) переживает испорченное
+    значение (None / не dict)."""
+    if state is not None:
+        state.triumphs['__synth_done__'] = {'done': True}
+
+
 def claim_triumph(state, triumph_id: str, kind: str = 'triumph') -> int:
     """Помечает все unclaimed entries для triumph'а+kind как claimed (удаляет их).
 
@@ -340,6 +351,7 @@ def claim_triumph(state, triumph_id: str, kind: str = 'triumph') -> int:
     tier'ы для triumph'а). UI теперь использует `claim_one_tier` per-click
     для granular acknowledge (один tier = один claim).
     """
+    mark_synth_done(state)   # 6.18
     if state is None or not state.unclaimed_unlocks:
         return 0
     before = len(state.unclaimed_unlocks)
@@ -363,6 +375,7 @@ def claim_one_tier(state, triumph_id: str, kind: str = 'triumph') -> Optional[di
     - Удалённый entry dict (для UI feedback с tier number / name) или
     - None если нет matching entries в queue.
     """
+    mark_synth_done(state)   # 6.18
     if state is None or not state.unclaimed_unlocks:
         return None
     # Find oldest matching entry.
@@ -414,6 +427,7 @@ def claim_all(state) -> int:
 
     Returns count claimed entries (для UI feedback).
     """
+    mark_synth_done(state)   # 6.18
     if state is None or not state.unclaimed_unlocks:
         return 0
     count = len(state.unclaimed_unlocks)

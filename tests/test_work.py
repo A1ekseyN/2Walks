@@ -389,3 +389,57 @@ def test_work_menu_shows_costs_from_requirements(monkeypatch, capsys):
     req = w.work_requirements['forwarder']
     assert f"4. Экспедитор - 💰: {req['salary']} $ (🏃: {req['steps']} + 🔋: {req['energy']})" in plain
     assert '🔋: 50)' not in plain
+
+
+# ----- 6.4: рекорд смены пишется ДО save -----
+
+def _finished_shift_state(hours: int, record: int) -> GameState:
+    state = GameState.default_new_game()
+    state.work.active = True
+    state.work.work_type = 'factory'
+    state.work.salary = 5
+    state.work.hours = hours
+    state.work.start = datetime.now() - timedelta(hours=hours)
+    state.work.end = datetime.now() - timedelta(seconds=1)
+    state.work.longest_shift_hours = record
+    return state
+
+
+def test_work_check_done_longest_shift_in_saved_snapshot(monkeypatch):
+    """6.4 — `longest_shift_hours` обновлён к моменту save (попадает в
+    записанный снапшот), а не после него."""
+    state = _finished_shift_state(hours=30, record=8)
+    seen_at_save = []
+
+    def fake_save():
+        seen_at_save.append(state.to_dict()['work_longest_shift_hours'])
+        return "OK"
+    monkeypatch.setattr('work.save_characteristic', fake_save)
+
+    work_check_done(state)
+
+    assert seen_at_save == [30]
+    assert state.work.longest_shift_hours == 30
+
+
+def test_work_check_done_shorter_shift_keeps_record(monkeypatch):
+    """6.4 — смена короче рекорда рекорд не трогает."""
+    state = _finished_shift_state(hours=4, record=30)
+    monkeypatch.setattr('work.save_characteristic', lambda: "OK")
+
+    work_check_done(state)
+
+    assert state.work.longest_shift_hours == 30
+
+
+def test_work_check_done_stale_rolls_back_longest_shift(monkeypatch):
+    """6.4 — на STALE рекорд откатывается вместе с остальным claim'ом."""
+    state = _finished_shift_state(hours=30, record=8)
+    monkeypatch.setattr('work.save_characteristic', lambda: "STALE")
+
+    work_check_done(state)
+
+    assert state.finalize_stale is True
+    assert state.work.active is True
+    assert state.work.hours == 30
+    assert state.work.longest_shift_hours == 8

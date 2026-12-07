@@ -186,6 +186,22 @@ def load_data_from_google_sheet_or_csv() -> dict:
         return _load_local_fallback()
 
 
+def apply_loaded_state(state: GameState, loaded: dict) -> bool:
+    """6.3 — применить загруженный из Sheets dict к живому state (CLI `l`).
+
+    Пустой dict НЕ применяется (возвращает False, state не тронут):
+    `GameStateRepo.save` = clear + update, и load в окне между ними получает
+    `{}` без исключения — `update_from_dict({})` сбросил бы персонажа до
+    дефолтов. Та же проверка, что в `web.sync._load_non_empty`. (Стартовая
+    загрузка `load_data_from_google_sheet_or_csv` при пустом ответе берёт
+    локальный файл — там живого state ещё нет.)
+    """
+    if not loaded:
+        return False
+    state.update_from_dict(loaded)
+    return True
+
+
 def _load_local_fallback() -> dict:
     """1.4.3 / 0.2.5 — state.json primary, characteristic.csv legacy fallback."""
     if os.path.exists(STATE_JSON_PATH):

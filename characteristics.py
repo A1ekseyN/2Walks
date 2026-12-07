@@ -140,6 +140,7 @@ def init_game_state(state: Optional[GameState] = None) -> GameState:
         from triumphs import (
             init_metric_check, append_unclaimed,
             backfill_unclaimed_from_existing, check_seal_unlocks,
+            mark_synth_done,
         )
         # 4.62.1.5.1 (25.05.2026) — One-shot backfill для Iron Worker triumph:
         # scan history.jsonl для max(hours) из work_done events. Запускается
@@ -149,14 +150,27 @@ def init_game_state(state: Optional[GameState] = None) -> GameState:
         # сервера не учитываются; будет решено в 4.62.6 через Sheets source).
         if s.work.longest_shift_hours == 0:
             _backfill_longest_shift_from_history(s)
-        # 4.62.4 — synth-backfill для старых unlocked tier'ов. С 4.62.4.1
-        # (0.2.6 fix) использует internal flag `__synth_done__` чтобы запуск
-        # был true one-shot — `if not s.unclaimed_unlocks` check здесь
-        # сохранён как defense-in-depth (если queue non-empty, backfill точно
-        # не нужен).
+        # 4.62.4 — synth-backfill для старых unlocked tier'ов: one-shot по
+        # флагу `__synth_done__` (4.62.4.1). Запускается, только если флага нет
+        # И очередь пуста.
+        # 6.18 — флаг ставится на первом init ВСЕГДА. Раньше он появлялся
+        # только внутри backfill, а у игрока с непустой очередью backfill не
+        # вызывался → флага не было годами; первый же claim_all + рестарт
+        # (очередь пуста, флага нет) синтезировал всю очередь заново. При
+        # непустой очереди synth НЕ запускаем (он вернул бы уже собранные
+        # ступени) — только помечаем; сама очередь остаётся как есть.
         synth_added = 0
-        if not s.unclaimed_unlocks:
-            synth_added = backfill_unclaimed_from_existing(s)
+        _synth_flag = s.triumphs.get('__synth_done__')
+        if not (isinstance(_synth_flag, dict) and _synth_flag.get('done')):
+            if not s.unclaimed_unlocks:
+                synth_added = backfill_unclaimed_from_existing(s)
+            # Флаг — в памяти; отдельного сохранения ради него НЕТ (ревью
+            # 07.12.2026: лишняя запись на старте могла уйти STALE или записать
+            # в Sheets локальный фолбэк). В Sheets он попадает с любым
+            # следующим сохранением, а главное — его ставит и сохраняет каждый
+            # сбор (`triumphs.mark_synth_done`), то есть раньше, чем очередь
+            # может опустеть.
+            mark_synth_done(s)
         # Теперь recheck metrics — может добавить новые unlocks которых ещё нет.
         new_unlocks = init_metric_check(s)
         if new_unlocks:

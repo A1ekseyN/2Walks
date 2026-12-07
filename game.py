@@ -12,6 +12,7 @@ from characteristics import (
     init_game_state,
 )
 from persistence import (
+    apply_loaded_state,
     handle_stale_prompt,
     save_characteristic,
 )
@@ -137,7 +138,11 @@ def play():
             def load_from_cloud():
                 # update_from_dict мутирует существующий state — все импортёры,
                 # удерживающие ссылку, видят новые данные без rebind.
-                state.update_from_dict(GameStateRepo().load())
+                # 6.3 — пустой ответ (окно между clear и update чужого save)
+                # не применяем: update_from_dict({}) сбросил бы персонажа.
+                if not apply_loaded_state(state, GameStateRepo().load()):
+                    print('\n⚠️ Google Sheets вернул пустое состояние — загрузка '
+                          'пропущена, текущее состояние сохранено. Попробуй ещё раз.')
 
             def unknown_command():
                 print('\nНеизвестная команда. Попробуй ещё раз.')

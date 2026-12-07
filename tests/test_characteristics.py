@@ -8,6 +8,8 @@
 """
 
 import characteristics
+import pytest
+
 from characteristics import game, init_game_state
 from equipment_bonus import equipment_energy_max_bonus
 from state import GameState
@@ -293,6 +295,9 @@ def test_init_game_state_preserves_loaded_timestamp_last_enter(monkeypatch, tmp_
     loaded_timestamp = 1700000000.5  # фиксированное значение для проверки
     sample_dict = GameState.default_new_game().to_dict()
     sample_dict['timestamp_last_enter'] = loaded_timestamp
+    # 6.18 — флаг уже стоит: иначе первый init поставил бы его и сохранился
+    # (save сдвигает timestamp_last_enter и пошёл бы в Sheets).
+    sample_dict['triumphs'] = {'__synth_done__': {'done': True}}
 
     import persistence as persistence_mod
     monkeypatch.setattr(persistence_mod, "load_data_from_google_sheet_or_csv",
@@ -325,6 +330,7 @@ def test_init_persists_rollover_on_real_day_change(monkeypatch, tmp_path):
     sample = GameState.default_new_game().to_dict()
     sample['date_last_enter'] = str(date.today() - timedelta(days=1))  # вчера
     sample['timestamp_last_enter'] = 0.0  # prior_ts<=0 → away-report skip (без Sheets)
+    sample['triumphs'] = {'__synth_done__': {'done': True}}  # 6.18 — флаг уже стоит
     monkeypatch.setattr(persistence_mod, "load_data_from_google_sheet_or_csv", lambda: sample)
     monkeypatch.setattr("persistence.load_data_from_google_sheet_or_csv", lambda: sample)
 
@@ -350,6 +356,7 @@ def test_init_no_persist_same_day(monkeypatch, tmp_path):
     sample = GameState.default_new_game().to_dict()
     sample['date_last_enter'] = str(date.today())  # сегодня
     sample['timestamp_last_enter'] = 0.0
+    sample['triumphs'] = {'__synth_done__': {'done': True}}  # 6.18 — флаг уже стоит
     monkeypatch.setattr(persistence_mod, "load_data_from_google_sheet_or_csv", lambda: sample)
     monkeypatch.setattr("persistence.load_data_from_google_sheet_or_csv", lambda: sample)
 
@@ -440,6 +447,8 @@ def test_handle_stale_prompt_reload(monkeypatch):
     s = GameState.default_new_game()
     s.last_modified = 100.0
     s.money = 100.0
+    # 6.18 — флаг уже стоит: re-init не делает одноразовый save флага.
+    s.triumphs['__synth_done__'] = {'done': True}
     init_game_state(s)
     s.take_snapshot()
 
@@ -622,3 +631,150 @@ def test_save_skips_steps_merge_when_day_not_rolled_over(monkeypatch):
     monkeypatch.setattr(persistence, 'STATE_JSON_PATH', str(__import__('tempfile').mktemp(suffix='.json')))
     persistence.save_characteristic()
     assert calls == []
+
+
+# ----- 6.18: флаг __synth_done__ ставится на первом init всегда -----
+
+def _init_via_load_path(monkeypatch, tmp_path, sample: dict) -> list:
+    """init_game_state() через load-путь с подменённым загрузчиком и save.
+    Возвращает список: что лежало в state.triumphs/unclaimed на каждом save."""
+    import persistence as persistence_mod
+
+    _reset_game_container()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(persistence_mod, "load_data_from_google_sheet_or_csv",
+                        lambda: sample)
+    saves: list = []
+
+    def fake_save():
+        saves.append({
+            'flag': bool((game.state.triumphs.get('__synth_done__') or {}).get('done')),
+            'unclaimed': len(game.state.unclaimed_unlocks),
+        })
+        return "OK"
+    monkeypatch.setattr(persistence_mod, "save_characteristic", fake_save)
+
+    from characteristics import init_game_state as init_fn
+    init_fn()
+    return saves
+
+
+def _sample_with_triumph(tier: int, unclaimed_tiers: list, flag: bool = False) -> dict:
+    from datetime import date
+    from triumphs_data import TRIUMPHS
+
+    # Event-based достижение: init_metric_check его не трогает.
+    triumph_id = next(tid for tid, spec in TRIUMPHS.items()
+                      if 'metric' not in spec and len(spec.get('tiers', [])) >= 3)
+    s = GameState.default_new_game()
+    s.date_last_enter = str(date.today())
+    s.timestamp_last_enter = 0.0  # away-report skip (без Sheets)
+    s.triumphs[triumph_id] = {'tier': tier, 'count': 0, 'unlocked_at': {}}
+    if flag:
+        s.triumphs['__synth_done__'] = {'done': True}
+    s.unclaimed_unlocks = [
+        {'triumph_id': triumph_id, 'tier': t, 'unlocked_ts': 1.0, 'kind': 'triumph'}
+        for t in unclaimed_tiers
+    ]
+    sample = s.to_dict()
+    sample['_triumph_id'] = triumph_id
+    return sample
+
+
+def _unclaimed_tiers(triumph_id: str) -> list:
+    return sorted(e['tier'] for e in game.state.unclaimed_unlocks
+                  if e.get('triumph_id') == triumph_id and e.get('kind') == 'triumph')
+
+
+def test_init_sets_synth_flag_with_non_empty_queue(monkeypatch, tmp_path):
+    """6.18 — непустая очередь, флага нет (ситуация владельца): флаг ставится в
+    памяти БЕЗ отдельного сохранения (его сохранит первый же сбор); очередь не
+    меняется — собранные ступени не возвращаются, несобранные не теряются."""
+    sample = _sample_with_triumph(tier=3, unclaimed_tiers=[2, 3])  # ступень 1 собрана
+    tid = sample['_triumph_id']
+
+    saves = _init_via_load_path(monkeypatch, tmp_path, sample)
+
+    assert game.state.triumphs['__synth_done__']['done'] is True
+    assert _unclaimed_tiers(tid) == [2, 3]
+    assert saves == []
+
+
+@pytest.mark.parametrize('claim', ['all', 'one', 'triumph'])
+def test_init_no_resynth_after_claim_and_restart(monkeypatch, tmp_path, claim):
+    """6.18 — сценарий бага как в вебе: старт с непустой очередью → reload из
+    Sheets, где флага ещё нет (флаг в памяти затёрт) → сбор → рестарт. Очередь
+    остаётся пустой: флаг ставит и сохраняет сам сбор."""
+    import triumphs
+
+    sample = _sample_with_triumph(tier=3, unclaimed_tiers=[1, 2, 3])
+    tid = sample['_triumph_id']
+    _init_via_load_path(monkeypatch, tmp_path, sample)
+    # Веб перечитал таблицу: там флага нет.
+    game.state.update_from_dict({k: v for k, v in sample.items() if k != '_triumph_id'})
+    assert '__synth_done__' not in game.state.triumphs
+    if claim == 'all':
+        triumphs.claim_all(game.state)
+    elif claim == 'triumph':
+        triumphs.claim_triumph(game.state, tid)
+    else:
+        for _ in range(3):
+            triumphs.claim_one_tier(game.state, tid)
+    assert game.state.triumphs['__synth_done__'] == {'done': True}
+    assert _unclaimed_tiers(tid) == []
+    restarted = game.state.to_dict()
+
+    saves = _init_via_load_path(monkeypatch, tmp_path, restarted)
+
+    assert _unclaimed_tiers(tid) == []
+    assert saves == []  # флаг сохранён сбором — повторного save нет
+
+
+def test_init_survives_corrupt_synth_flag(monkeypatch, tmp_path):
+    """6.18 — испорченное значение флага (не dict) не роняет блок достижений."""
+    sample = _sample_with_triumph(tier=3, unclaimed_tiers=[3])
+    tid = sample['_triumph_id']
+    sample['triumphs'] = dict(sample['triumphs'], __synth_done__=None)
+
+    _init_via_load_path(monkeypatch, tmp_path, sample)
+
+    assert game.state.triumphs['__synth_done__'] == {'done': True}
+    assert _unclaimed_tiers(tid) == [3]
+
+
+def test_init_synth_still_runs_for_empty_queue_without_flag(monkeypatch, tmp_path):
+    """6.18 — прежний one-shot сохранён: пустая очередь без флага (игрок до
+    4.62.4) → очередь синтезируется, флаг ставится, всё сохраняется."""
+    sample = _sample_with_triumph(tier=2, unclaimed_tiers=[])
+    tid = sample['_triumph_id']
+
+    saves = _init_via_load_path(monkeypatch, tmp_path, sample)
+
+    assert _unclaimed_tiers(tid) == [1, 2]
+    assert game.state.triumphs['__synth_done__']['done'] is True
+    assert len(saves) == 1 and saves[0]['flag'] is True
+
+
+def test_init_new_game_sets_flag_without_save(monkeypatch, tmp_path):
+    """6.18 — у новой игры флаг ставится в памяти, но старт ничего не пишет в
+    таблицу (правило «пустая игра persist не триггерит»)."""
+    from datetime import date
+    s = GameState.default_new_game()
+    s.date_last_enter = str(date.today())
+    s.timestamp_last_enter = 0.0
+
+    saves = _init_via_load_path(monkeypatch, tmp_path, s.to_dict())
+
+    assert game.state.triumphs['__synth_done__']['done'] is True
+    assert saves == []
+
+
+def test_init_with_flag_does_not_save_or_touch_queue(monkeypatch, tmp_path):
+    """6.18 — флаг уже стоит: ни synth, ни лишнего save."""
+    sample = _sample_with_triumph(tier=3, unclaimed_tiers=[3], flag=True)
+    tid = sample['_triumph_id']
+
+    saves = _init_via_load_path(monkeypatch, tmp_path, sample)
+
+    assert _unclaimed_tiers(tid) == [3]
+    assert saves == []

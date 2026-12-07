@@ -171,23 +171,96 @@
     function isMutationTrigger(el) {
         return !!(el && el.closest && el.closest("[hx-post], [hx-put], [hx-patch], [hx-delete]"));
     }
-    /* Слой 1: повторный submit / click по мутирующему элементу, пока запрос в полёте. */
+    /* 6.23 — пока страница синхронизируется (body.reloading: первый GET /reload
+       после загрузки или после возврата из bfcache), на экране состояние из
+       памяти, а кнопки инвентаря адресуют предмет по индексу — нажатие могло
+       попасть в другой предмет. До конца синхронизации мутации не уходят (те же
+       слои 1–2); ссылки (вкладки, плитки, «назад») и GET-запросы работают.
+       Дешёвый GET /status нового интерфейса класс reloading не ставит — там
+       окна устаревших данных нет и ничего не блокируется. */
+    function syncPending() {
+        return document.body.classList.contains("reloading");
+    }
+    /* Страховка: класс reloading не переживает таймаут XHR (25 сек), даже если
+       запрос синхронизации не ушёл вовсе или его событие завершения потерялось. */
+    let syncGuardTimer = null;
+    function armSyncGuardTimer() {
+        if (syncGuardTimer) clearTimeout(syncGuardTimer);
+        syncGuardTimer = setTimeout(() => {
+            syncGuardTimer = null;
+            pendingReloads.clear();
+            syncStale = true;
+            document.body.classList.remove("reloading");
+        }, 30000);
+    }
+    /* Синхронизация привязана к СВОИМ запросам /reload (как guard — к своему
+       XHR): чужой запрос (GET /status от кнопки «Завершить», упавший dismiss)
+       блок не снимает, а из двух /reload подряд (загрузка + возврат из bfcache)
+       ждём оба. */
+    const pendingReloads = new Set();
+    /* Синхронизация не удалась (5xx, таймаут, сеть, страховочный таймер): на
+       экране остались устаревшие строки. Оверлей снимаем — читать и ходить по
+       ссылкам можно, — но первое же действие вместо отправки перезагружает
+       страницу: сервер мог закончить синхронизацию позже, и индекс в кнопке
+       указывал бы на другой предмет. */
+    let syncStale = false;
+    function isReloadRequest(e) {
+        const d = e.detail || {};
+        const path = (d.requestConfig && d.requestConfig.path) || (d.pathInfo && d.pathInfo.requestPath) || "";
+        return typeof path === "string" && path.indexOf("/reload") === 0;
+    }
+    function reloadFinished(e, ok) {
+        if (!isReloadRequest(e)) return;
+        if (e.detail && e.detail.xhr) pendingReloads.delete(e.detail.xhr);
+        if (!ok) syncStale = true;
+        if (pendingReloads.size > 0) return;
+        if (ok) syncStale = false;
+        if (syncGuardTimer) { clearTimeout(syncGuardTimer); syncGuardTimer = null; }
+        document.body.classList.remove("reloading");
+    }
+    if (syncPending()) armSyncGuardTimer();
+    function mutationsBlocked() {
+        return mutationInFlight || syncPending();
+    }
+    function block(e) {
+        e.preventDefault();
+        e.stopPropagation();
+    }
+    /* Нажатие, которое отправит мутацию: сама кнопка с hx-post или submit-кнопка
+       внутри мутирующей формы. Чипы сумм, «−»/«+», галочки крафта (type=button,
+       input) сюда не попадают — во время синхронизации они работают. */
+    function isSubmitClick(target) {
+        const t = target && target.closest
+            && target.closest('button, input[type="submit"], [hx-post], [hx-put], [hx-patch], [hx-delete]');
+        if (!t || t.tagName === "FORM") return false;
+        if (t.matches("[hx-post], [hx-put], [hx-patch], [hx-delete]")) return true;
+        return (t.type || "submit") === "submit" && isMutationTrigger(t);
+    }
+    /* Слой 1: submit / click по мутирующему элементу, пока запрос в полёте
+       (гасится любой клик внутри формы — там оверлей и так ловит нажатия) или
+       идёт синхронизация (гасится только отправка). */
     document.addEventListener("submit", (e) => {
-        if (mutationInFlight && isMutationTrigger(e.target)) {
-            e.preventDefault();
-            e.stopPropagation();
-        }
+        if (!isMutationTrigger(e.target)) return;
+        if (mutationsBlocked()) { block(e); return; }
+        if (syncStale) { block(e); window.location.reload(); }
     }, true);
     document.addEventListener("click", (e) => {
-        if (mutationInFlight && isMutationTrigger(e.target)) {
-            e.preventDefault();
-            e.stopPropagation();
+        if (mutationInFlight) {
+            if (isMutationTrigger(e.target)) block(e);
+            return;
         }
+        if (!(syncPending() || syncStale) || !isSubmitClick(e.target)) return;
+        block(e);
+        if (!syncPending()) window.location.reload();
     }, true);
     document.body.addEventListener("htmx:beforeRequest", (e) => {
+        if (isReloadRequest(e) && e.detail && e.detail.xhr) pendingReloads.add(e.detail.xhr);
+    });
+    document.body.addEventListener("htmx:beforeRequest", (e) => {
         if (isMutationRequest(e)) {
-            if (mutationInFlight) {
+            if (mutationsBlocked() || syncStale) {
                 e.preventDefault();          /* слой 2 — запрос не уходит */
+                if (syncStale && !mutationsBlocked()) window.location.reload();
                 return;
             }
             mutationInFlight = true;
@@ -212,12 +285,16 @@
     });
     document.body.addEventListener("htmx:afterRequest", (e) => {
         document.body.classList.remove("htmx-saving");
+        /* 6.23 — /reload завершился: успех — блок мутаций снят; ошибка / таймаут /
+           сеть — оверлей снят, но действие сначала перезагрузит страницу. */
+        reloadFinished(e, !!(e.detail && e.detail.successful));
         if (ownsMutationGuard(e)) releaseMutationGuard();
     });
     /* Ошибка при обработке ответа / swap: htmx:afterRequest не срабатывает —
        без этого overlay блокировал бы нажатия до страховочного таймера. */
     document.body.addEventListener("htmx:onLoadError", (e) => {
         document.body.classList.remove("htmx-saving");
+        reloadFinished(e, false);
         if (ownsMutationGuard(e)) releaseMutationGuard();
     });
     /* Возврат из bfcache: страница восстановлена с «застывшим» флагом. */
@@ -240,6 +317,10 @@
         try { headers = JSON.parse(document.body.getAttribute("hx-headers") || "{}"); } catch (err) { headers = {}; }
         const overlayText = document.getElementById("save-overlay-text");
         if (overlayText) overlayText.textContent = "Синхронизирую данные…";
+        /* 6.23 — до свежего фрагмента мутации заблокированы. Класс снимает
+           завершение этого /reload (reloadFinished) и страховочный таймер. */
+        document.body.classList.add("reloading");
+        armSyncGuardTimer();
         htmx.ajax("GET", trigger ? (trigger.dataset.reloadPath || trigger.getAttribute("hx-get")) : "/reload", {
             target: "#status-bar", swap: "innerHTML", headers: headers,
         });
@@ -248,8 +329,9 @@
        будет, htmx:sendError не сработает — без этого overlay «Синхронизирую
        данные…» висел бы до ручного обновления страницы. */
     ["htmx:responseError", "htmx:timeout"].forEach((name) => {
-        document.body.addEventListener(name, () => {
-            document.body.classList.remove("reloading", "navigating", "htmx-saving");
+        document.body.addEventListener(name, (e) => {
+            document.body.classList.remove("navigating", "htmx-saving");
+            reloadFinished(e, false);
         });
     });
     document.body.addEventListener("htmx:sendError", (e) => {
@@ -258,12 +340,14 @@
         /* Сетевой сбой /reload: снимаем reloading-overlay, чтобы не висел вечно.
            try_reload_state на сервере silent-fail'ит и обычно отдаёт 200, так
            что сюда попадём редко — это защита. */
-        document.body.classList.remove("reloading", "navigating");
+        document.body.classList.remove("navigating");
+        reloadFinished(e, false);
     });
-    /* 4.48.5.5 — после любого HTMX swap (в т.ч. первого /reload в #status-bar)
-       снимаем reloading/navigating → overlay плавно скрывается. */
-    document.body.addEventListener("htmx:afterSwap", () => {
-        document.body.classList.remove("reloading", "navigating");
+    /* 4.48.5.5 — после HTMX swap снимаем navigating; reloading снимает только
+       свой /reload (6.23): чужой swap (GET /status) синхронизацию не завершает. */
+    document.body.addEventListener("htmx:afterSwap", (e) => {
+        document.body.classList.remove("navigating");
+        reloadFinished(e, true);
     });
 
     /* 4.62.7.6 — dismiss unclaimed-баннера теперь СЕРВЕРНЫЙ (крестик = HTMX POST

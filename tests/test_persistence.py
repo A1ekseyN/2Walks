@@ -311,3 +311,36 @@ def test_dry_run_save_characteristic_returns_ok_without_writes(monkeypatch):
     monkeypatch.setattr('google_sheets_db.GameStateRepo.save_safe', _boom)
 
     assert persistence.save_characteristic() == 'OK'
+
+
+# ----- 6.3: apply_loaded_state (CLI-команда `l`) -----
+
+def test_apply_loaded_state_skips_empty_dict():
+    """6.3 — пустой ответ Sheets (окно между clear и update чужого save) не
+    применяется: state не сбрасывается до дефолтов."""
+    from persistence import apply_loaded_state
+    from state import GameState
+
+    state = GameState.default_new_game()
+    state.money = 555.0
+    state.char_level.level = 9
+    state.inventory = [{'item_name': ['ring']}]
+
+    assert apply_loaded_state(state, {}) is False
+    assert state.money == 555.0
+    assert state.char_level.level == 9
+    assert len(state.inventory) == 1
+
+
+def test_apply_loaded_state_applies_non_empty_dict():
+    """6.3 — непустой ответ применяется как раньше (in-place)."""
+    from persistence import apply_loaded_state
+    from state import GameState
+
+    state = GameState.default_new_game()
+    state.money = 555.0
+    fresh = GameState.default_new_game()
+    fresh.money = 900.0
+
+    assert apply_loaded_state(state, fresh.to_dict()) is True
+    assert state.money == 900.0

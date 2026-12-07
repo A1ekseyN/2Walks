@@ -24,8 +24,11 @@ from functions_02 import format_money
 
 
 # Типы events которые показываются в report'е. Pasive events (timer / auto),
-# не активные действия игрока (skill_alloc / bank ops / item_repaired — игрок
-# сам это делал, не интересно «пока тебя не было»).
+# не активные действия игрока (skill_alloc / bank ops — игрок сам это делал,
+# не интересно «пока тебя не было»).
+# 6.32: ремонт / крафт в Кузнице с 4.59.4.1 таймерные — `item_repaired` /
+# `item_crafted` пишет финализатор по истечении таймера, как `work_done`;
+# `drop_pending` — находка при полном рюкзаке (ждёт решения игрока).
 INTERESTING_EVENT_TYPES = frozenset({
     'work_done',           # Зарплата начислена (таймер истёк)
     'skill_upgraded',      # Навык прокачен (тренировка закончилась)
@@ -33,6 +36,9 @@ INTERESTING_EVENT_TYPES = frozenset({
     'drop',                # Дроп из приключения
     'drop_auto_collected', # Pending-дроп подобрался после освобождения слота
     'drop_force_sold',     # Forced sale (full inventory + pending заняты)
+    'drop_pending',        # Находка ждёт решения (рюкзак полон)
+    'item_repaired',       # Ремонт в Кузнице завершён (таймер истёк)
+    'item_crafted',        # Крафт в Кузнице завершён (таймер истёк)
     'level_up',            # Новый уровень персонажа
     'new_day',             # День сменился (rollover)
 })
@@ -46,6 +52,13 @@ def _extract_field(item: dict, key: str) -> Any:
     return v
 
 
+def _num(v: Any) -> str:
+    """Число без хвоста нулей (`55.0` → `55`, `47.5` → `47.5`); не число → '?'."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return '?'
+    return f'{round(float(v), 2):g}'
+
+
 def _title(v: Any) -> str:
     """Безопасный .title() для возможного None / не-строки."""
     return str(v if v is not None else '?').title()
@@ -53,7 +66,7 @@ def _title(v: Any) -> str:
 
 # Цвет строки по типу события (для CLI). Default — без цвета.
 def _event_color(t: str) -> str:
-    if t in ('work_done', 'work_extend'):
+    if t in ('work_done', 'work_start', 'work_extend'):
         return str(Fore.GREEN)
     if t in ('skill_upgraded', 'skill_train_start', 'skill_alloc', 'level_up'):
         return str(Fore.LIGHTCYAN_EX)
@@ -64,6 +77,8 @@ def _event_color(t: str) -> str:
     if t in ('drop_force_sold', 'drop_resolved_sell_new', 'item_sold', 'item_bought',
              'deposit', 'withdraw', 'take_loan', 'repay_loan', 'new_day'):
         return str(Fore.LIGHTYELLOW_EX)
+    if t in ('item_repaired', 'item_crafted'):
+        return str(Fore.LIGHTGREEN_EX)
     if t == 'sync_conflict':
         return str(Fore.LIGHTRED_EX)
     return ''
@@ -82,6 +97,8 @@ def _event_emoji_text(event: dict) -> tuple[str, str]:
 
     if t == 'work_done':
         return '🏭', f"{_title(p.get('vacancy'))}: {p.get('hours', 0)} ч → +{format_money(p.get('salary', 0))} $"
+    if t == 'work_start':
+        return '🏭', f"{_title(p.get('vacancy'))}: старт смены на {p.get('total_hours', 0)} ч"
     if t == 'work_extend':
         return '🏭', (f"{_title(p.get('vacancy'))}: +{p.get('added_hours', 0)} ч к смене "
                       f"(всего {p.get('total_hours', 0)} ч)")
@@ -101,7 +118,7 @@ def _event_emoji_text(event: dict) -> tuple[str, str]:
         return '🎁', (f"Дроп: {p.get('grade', '?')} {_title(p.get('item_type'))} "
                       f"+{p.get('bonus', '?')} {p.get('characteristic', '?')}")
     if t == 'drop_pending':
-        return '🎒', f"Находка в ожидании (рюкзак полон): {p.get('grade', '?')} {_title(p.get('item_type'))}"
+        return '🎒', f"Находка при полном рюкзаке (отложена): {p.get('grade', '?')} {_title(p.get('item_type'))}"
     if t == 'drop_force_sold':
         return '💰', f"Авто-продажа находки (нет места): {_title(p.get('item_type'))} за {format_money(p.get('price', 0))} $"
     if t == 'drop_auto_collected':
@@ -116,6 +133,12 @@ def _event_emoji_text(event: dict) -> tuple[str, str]:
         return '🛒', f"Куплено: {_title(name)} ({p.get('grade', '?')}) за {format_money(p.get('cost', 0))} $"
     if t == 'item_sold':
         return '💰', f"Продано: {_title(p.get('item_type'))} ({p.get('grade', '?')})"
+    if t == 'item_repaired':
+        return '🔧', (f"Ремонт: {_title(p.get('item_type'))} ({p.get('grade') or '?'}) · качество "
+                      f"{_num(p.get('from_quality'))} → {_num(p.get('to_quality'))}")
+    if t == 'item_crafted':
+        return '🔨', (f"Крафт: {_title(p.get('item_type'))} {p.get('from_grade') or '?'} → "
+                      f"{p.get('to_grade') or '?'} · качество {_num(p.get('new_quality'))}")
     if t == 'item_equipped':
         return '🧥', f"Надето [{p.get('slot', '?')}]: {_title(p.get('item_type'))} ({p.get('grade', '?')})"
     if t == 'item_unequipped':
@@ -145,7 +168,11 @@ def _event_emoji_text(event: dict) -> tuple[str, str]:
     if t == 'save':
         return '💾', "Сохранение"
     if t == 'sync_conflict':
-        return '⚠️', f"Конфликт синхронизации ({p.get('source', '?')}, {p.get('choice', '?')})"
+        # Старые события из web писались без `choice` (6.32) — показываем только источник.
+        choice = p.get('choice')
+        source = p.get('source') or '?'
+        where = f"{source}, {choice}" if choice else str(source)
+        return '⚠️', f"Конфликт синхронизации ({where})"
     # Fallback для неизвестных types.
     return '•', f"{t}: {p}"
 
