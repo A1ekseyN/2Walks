@@ -148,6 +148,30 @@
         document.querySelectorAll("details[name][open]").forEach(function (other) {
             if (other !== opened && other.getAttribute("name") === name) other.open = false;
         });
+        keepTapAnchor();
+    }, true);
+
+    /* Нажатый заголовок остаётся на месте (0.2.9h, просьба владельца). Раскрытие
+       одного блока сворачивает соседний с тем же name; если тот был выше, всё
+       под ним уезжало вверх — нажатый заголовок улетал за экран (на
+       «Достижениях» — на сотни точек). Запоминаем, где был заголовок в момент
+       нажатия, и после перестройки страницы докручиваем её на разницу. Два
+       захода: перед ближайшей отрисовкой (новые браузеры сворачивают соседа
+       сразу) и в обработчике toggle выше (старые — через него). */
+    var tapAnchor = null;
+    function keepTapAnchor() {
+        if (!tapAnchor || !tapAnchor.el.isConnected) return;
+        var shift = tapAnchor.el.getBoundingClientRect().top - tapAnchor.top;
+        if (Math.abs(shift) >= 1) window.scrollBy(0, shift);
+    }
+    document.body.addEventListener("click", function (e) {
+        var summary = e.target.closest ? e.target.closest("details[name] > summary") : null;
+        if (!summary) return;
+        var anchor = { el: summary, top: summary.getBoundingClientRect().top };
+        tapAnchor = anchor;
+        requestAnimationFrame(keepTapAnchor);
+        /* Дальше позицию не держим: игрок сам прокручивает страницу. */
+        setTimeout(function () { if (tapAnchor === anchor) tapAnchor = null; }, 400);
     }, true);
 
     /* Отчёт «Пока тебя не было»: крестик убирает блок со страницы. */

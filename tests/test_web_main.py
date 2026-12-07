@@ -11754,3 +11754,17 @@ def test_v2_inventory_type_filter_uses_item_pictures(tmp_path, monkeypatch):
     # Строка предмета берёт ту же картинку.
     assert wm._v2_item_img('ring').split('?')[0] == "/static/v2/img/item-ring.svg"
 
+
+def test_v2_script_keeps_tapped_section_header_in_place():
+    """0.2.9h — ПРОВЕРКА НАЛИЧИЯ (JS-раннера нет): раскрытие блока сворачивает
+    соседний с тем же name; скрипт докручивает страницу так, чтобы нажатый
+    заголовок остался на месте (на «Достижениях» он улетал за экран).
+    Поведение проверено в браузере 07.12.2026."""
+    from pathlib import Path
+    js = (Path(__file__).resolve().parent.parent / 'web' / 'static' / 'v2' / 'app.js').read_text(encoding='utf-8')
+    assert 'function keepTapAnchor()' in js
+    assert 'e.target.closest("details[name] > summary")' in js
+    assert 'requestAnimationFrame(keepTapAnchor);' in js
+    assert js.count('keepTapAnchor();') >= 1                 # и в обработчике toggle (старые браузеры)
+    assert 'window.scrollBy(0, shift)' in js
+
