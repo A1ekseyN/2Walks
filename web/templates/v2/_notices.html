@@ -43,12 +43,12 @@
                 <form hx-post="/web/equipment/wear" hx-target="#status-bar" hx-swap="innerHTML">
                     <input type="hidden" name="inventory_index" value="{{ ev.drop_actions.index }}">
                     <input type="hidden" name="slot_attr" value="finger_01">
-                    <button type="submit" class="btn">💍 На палец 1</button>
+                    <button type="submit" class="btn">{{ "💍"|v2icons }} На палец 1</button>
                 </form>
                 <form hx-post="/web/equipment/wear" hx-target="#status-bar" hx-swap="innerHTML">
                     <input type="hidden" name="inventory_index" value="{{ ev.drop_actions.index }}">
                     <input type="hidden" name="slot_attr" value="finger_02">
-                    <button type="submit" class="btn">💍 На палец 2</button>
+                    <button type="submit" class="btn">{{ "💍"|v2icons }} На палец 2</button>
                 </form>
                 {% else %}
                 <form hx-post="/web/equipment/wear" hx-target="#status-bar" hx-swap="innerHTML">

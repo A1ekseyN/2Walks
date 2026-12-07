@@ -21,6 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
+from markupsafe import Markup, escape
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -1482,6 +1483,48 @@ def _v2_money(amount: float, decimals: int = 2) -> str:
 
 
 templates.env.filters["v2money"] = _v2_money
+
+
+# Единая таблица «эмодзи ресурса → нарисованный значок» нового интерфейса
+# (0.2.9g, просьба владельца: значки в шапке и в тексте расходились). Ею
+# пользуются макрос `ui.mini(emoji)` (эмодзи в шаблоне) и фильтр `v2icons`
+# (готовая строка с сервера, например «Не хватает: 🏃 нужно …»). Новый значок
+# ресурса — строка здесь и файл в `web/static/v2/img/`; в шаблонах нового
+# интерфейса эмодзи ресурса голым текстом не писать. Нет файла — остаётся
+# эмодзи (`icon-time` пока не нарисован).
+_V2_EMOJI_ICONS: dict[str, str] = {
+    "🏃": "icon-steps", "🔋": "icon-energy", "💰": "icon-money",
+    "⚡": "icon-speed", "🍀": "icon-luck", "🎒": "item-backpack",
+    "🕑": "icon-time",
+    "⭐": "icon-level", "🔥": "icon-streak",      # как в карточке статистики на главном
+}
+
+
+def _v2_emoji_img() -> dict[str, str]:
+    """Эмодзи → адрес картинки, только для тех, у кого файл есть.
+
+    Типы предметов добавляются из `_ITEM_TYPE_GROUP_LABELS` (🪖 → `item-helmet`
+    и т.д.) — то же имя файла, что берёт `_v2_item_img` для строк предметов:
+    значок типа в фильтре Инвентаря и картинка в строке предмета — один файл."""
+    names = dict(_V2_EMOJI_ICONS)
+    names.update({emoji: f"item-{key}" for key, emoji, _ in _ITEM_TYPE_GROUP_LABELS})
+    found = ((emoji, _v2_asset(name)) for emoji, name in names.items())
+    return {emoji: url for emoji, url in found if url}
+
+
+def _v2_icons(text: Any) -> Markup:
+    """Фильтр `v2icons`: в готовой строке заменяет эмодзи ресурсов на те же
+    значки, что ставит `ui.mini`. Текст экранируется; без картинок строка
+    остаётся как была."""
+    out = str(escape("" if text is None else text))
+    for emoji, url in _v2_emoji_img().items():
+        out = out.replace(emoji, f'<img src="{escape(url)}" alt="" class="mini-ico">')
+    return Markup(out)
+
+
+templates.env.filters["v2icons"] = _v2_icons
+# Глобальная функция для `ui.mini`: макрос работает и без данных экрана.
+templates.env.globals["v2_emoji_img"] = _v2_emoji_img
 
 
 def _v2_static(name: str) -> str:
@@ -3090,11 +3133,7 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
         # Эмодзи → нарисованный значок (0.2.9a): макрос `ui.mini` ставит картинку
         # вместо эмодзи в строках текста (бонусы экипировки и т.п.). Нет файла —
         # остаётся эмодзи.
-        "emoji_img": {emoji: url for emoji, url in (
-            ("🏃", _v2_asset("icon-steps")), ("🔋", _v2_asset("icon-energy")),
-            ("⚡", _v2_asset("icon-speed")), ("🍀", _v2_asset("icon-luck")),
-            ("🎒", _v2_asset("item-backpack")), ("💰", _v2_asset("icon-money")),
-        ) if url},
+        "emoji_img": _v2_emoji_img(),
         "bg": _v2_asset("bg"),
         # Цвет низа картинки фона — подложка под вкладками (шов не должен быть виден).
         "bg_bottom": _V2_BG_BOTTOM,

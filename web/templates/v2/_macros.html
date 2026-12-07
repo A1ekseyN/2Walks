@@ -14,7 +14,7 @@
 {# Значок в строке текста: нарисованная картинка для этого эмодзи (если есть
    в v2.emoji_img), иначе сам эмодзи. #}
 {% macro mini(emoji) -%}
-{% set img = v2.emoji_img.get(emoji) %}{% if img %}<img src="{{ img }}" alt="" class="mini-ico">{% else %}<span aria-hidden="true">{{ emoji }}</span>{% endif %}
+{% set img = v2_emoji_img().get(emoji) %}{% if img %}<img src="{{ img }}" alt="" class="mini-ico">{% else %}<span aria-hidden="true">{{ emoji }}</span>{% endif %}
 {%- endmacro %}
 
 {# Шапка экрана локации: «Назад» на главный, название и полоска ресурсов
@@ -57,7 +57,7 @@
         </span>
         {% endif %}
         <span class="session-timer">
-            <span class="clock" aria-hidden="true">🕑</span>
+            <span class="clock">{{ mini("🕑") }}</span>
             {% if s.finished %}<span class="timer-finished">Завершено</span>
             {% elif s.end_ts %}<span data-end-ts="{{ s.end_ts }}" class="timer-active">…</span>
             {% else %}—{% endif %}
@@ -93,10 +93,10 @@
     </div>
     {% set sel = (choices | selectattr("checked") | list | first) or choices[-1] %}
     <div class="hours-sum" aria-live="polite">
-        <span>🕑 <b data-sum="time">{{ sel.real_time }}</b></span>
-        <span>🏃 −<b data-sum="steps">{{ sel.steps }}</b></span>
-        <span>🔋 −<b data-sum="cost">{{ sel.energy }}</b></span>
-        <span class="hours-gain">💰 +<b data-sum="salary">{{ sel.salary|v2money }}</b> $</span>
+        <span>{{ mini("🕑") }} <b data-sum="time">{{ sel.real_time }}</b></span>
+        <span>{{ mini("🏃") }} −<b data-sum="steps">{{ sel.steps }}</b></span>
+        <span>{{ mini("🔋") }} −<b data-sum="cost">{{ sel.energy }}</b></span>
+        <span class="hours-gain">{{ mini("💰") }} +<b data-sum="salary">{{ sel.salary|v2money }}</b> $</span>
     </div>
     <button type="submit" class="btn btn-wide">{{ submit_label }}</button>
 </form>
@@ -114,10 +114,10 @@
 <button type="submit" class="btn btn-wide btn-price">
     <span class="btn-label">{{ label }}</span>
     <span class="btn-cost">
-        {%- if steps %}<span>🏃 {{ num(steps) }}</span>{% endif -%}
-        {%- if energy %}<span>🔋 {{ energy }}</span>{% endif -%}
-        {%- if money %}<span>💰 {{ money|v2money }} $</span>{% endif -%}
-        {%- if time %}<span>🕑 {{ time }}</span>{% endif -%}
+        {%- if steps %}<span>{{ mini("🏃") }} {{ num(steps) }}</span>{% endif -%}
+        {%- if energy %}<span>{{ mini("🔋") }} {{ energy }}</span>{% endif -%}
+        {%- if money %}<span>{{ mini("💰") }} {{ money|v2money }} $</span>{% endif -%}
+        {%- if time %}<span>{{ mini("🕑") }} {{ time }}</span>{% endif -%}
     </span>
 </button>
 {%- endmacro %}

@@ -685,12 +685,14 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
     border-radius: 999px;
     background: #d9f2d3;
     color: #1c6b1c;
+    /* Тень-«подставка» в цвет самой плашки (зелёная / красная / серая) + общая мягкая. */
+    box-shadow: 0 2px 0 #a9d6a0, 0 4px 10px rgba(92, 74, 30, 0.12);
     font-size: 13px;
     font-weight: 900;
     white-space: nowrap;
 }
-.bank-rate-loan { background: #fde0dc; color: #96261b; }
-.bank-rate-off { background: #e3ddcd; color: var(--muted); }
+.bank-rate-loan { background: #fde0dc; color: #96261b; box-shadow: 0 2px 0 #eab4ac, 0 4px 10px rgba(92, 74, 30, 0.12); }
+.bank-rate-off { background: #e3ddcd; color: var(--muted); box-shadow: 0 2px 0 #c9c1ad, 0 4px 10px rgba(92, 74, 30, 0.12); }
 .bank-sum { font-size: 30px; font-weight: 900; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .bank-debt { color: var(--danger); }
 .bank-sub { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 14px; font-weight: 700; color: var(--muted); }
@@ -767,8 +769,8 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 .item-top .vac-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item-price { flex: 0 0 auto; font-size: clamp(13px, 3.8vw, 15px); font-weight: 900; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .item-dup, .item-craft { padding: 8px 10px; border-radius: 12px; font-size: 14px; font-weight: 700; }
-.item-dup { background: #fdecc0; color: #7a4a00; }
-.item-craft { background: #e5f0ff; color: #12448a; }
+.item-dup { background: #fdecc0; color: #7a4a00; box-shadow: 0 2px 0 #e8c56f, 0 4px 10px rgba(122, 74, 0, 0.15); }   /* как .hint-warn */
+.item-craft { background: #e5f0ff; color: #12448a; box-shadow: 0 2px 0 #b3cdf2, 0 4px 10px rgba(18, 68, 138, 0.14); }
 .inv-full { padding: 3px 10px; border-radius: 999px; background: var(--gold); color: var(--navy); font-size: 13px; font-weight: 900; }
 /* Сортировка — одной строкой: четыре чипа делят ширину (подпись «Сортировка»
    убрана — с ней четыре не помещались; название — в aria-label группы). */
@@ -961,6 +963,9 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 .fg-unit-label { font-size: 15px; font-weight: 900; color: var(--ink); }
 .fg-unit-price .fg-cost { justify-content: space-between; }
 /* Где предмет: «надет · Голова» / «инвентарь» — справа от названия. */
+/* Плашка «Дубль» в строке предмета Кузницы: после названия, подпись места — справа. */
+.dup-pill { flex: 0 0 auto; align-self: center; padding: 1px 8px; border-radius: 999px; background: #fdecc0; color: #7a4a00; box-shadow: 0 2px 0 #e0bd68, 0 4px 10px rgba(92, 74, 30, 0.12); font-size: 12px; font-weight: 900; line-height: 1.5; white-space: nowrap; }
+.item-top .fg-where { margin-left: auto; }
 .fg-where { flex: 0 0 auto; font-size: 12px; font-weight: 800; color: var(--muted); white-space: nowrap; }
 .fg-where-worn { color: #12448a; }
 .fg-repair, .fg-pick { margin: 0; display: grid; gap: 10px; }

@@ -78,7 +78,7 @@
 {# ---------- Депозит ---------- #}
 <section class="card panel bank-card{% if not d.open %} bank-locked{% endif %}" id="bank-deposit">
     <div class="bank-head">
-        <h2 class="panel-title"><span aria-hidden="true">💰</span> Депозит</h2>
+        <h2 class="panel-title">{{ ui.mini("💰") }} Депозит</h2>
         {% if d.open %}<span class="bank-rate">{{ '%.1f' % d.rate_pct }}% годовых</span>
         {% else %}<span class="bank-rate bank-rate-off"><span aria-hidden="true">🔒</span> закрыт</span>{% endif %}
     </div>

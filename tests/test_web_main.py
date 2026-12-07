@@ -6672,6 +6672,12 @@ def test_web_equipment_view_back_slot_shows_slots():
 
 # ----- 4.69: новый интерфейс (с 0.2.7z — по умолчанию на «/»; старый — /classic) -----
 
+def _emo(emoji: str) -> str:
+    """Как `ui.mini` выводит эмодзи, когда картинки значка нет (в тестах папка
+    картинок пустая)."""
+    return f'<span aria-hidden="true">{emoji}</span>'
+
+
 _V2_HEADERS = {"X-2Walks-UI": "v2"}
 
 
@@ -7466,10 +7472,11 @@ def test_v2_adventure_open_walk_shows_cost_odds_and_price_button():
     assert 'class="btn btn-wide btn-price"' in body
     # Цена именно на кнопке (те же числа есть и в строке прогулки).
     cost = body.split('class="btn-cost"', 1)[1].split('</button>', 1)[0]
-    assert f'<span>🏃 {easy["cost_steps"]:,}</span>'.replace(",", " ") in cost
-    assert f'<span>🔋 {easy["cost_energy"]}</span>' in cost
+    # Значки — через общий `ui.mini` (без картинок — эмодзи в span).
+    assert f'<span>{_emo("🏃")} {easy["cost_steps"]:,}</span>'.replace(",", " ") in cost
+    assert f'<span>{_emo("🔋")} {easy["cost_energy"]}</span>' in cost
     from functions_02 import format_minutes
-    assert f'<span>🕑 {format_minutes(easy["cost_time_min"])}</span>' in cost
+    assert f'<span>{_emo("🕑")} {format_minutes(easy["cost_time_min"])}</span>' in cost
     for grade, pct in easy["probabilities"]:
         # 0.2.9b: шансы — строками (грейд слева, процент справа); без бонуса — одно число.
         assert re.search(rf'<span class="odds-name">{re.escape(grade)}</span>\s*<span class="odds-val"><b>{re.escape(pct)}</b></span>', body)
@@ -7649,11 +7656,11 @@ def test_v2_price_button_macro_skips_zero_resources():
         '{{ ui.price_button("Начать", steps=12500, money=1770.9) }}')
     html = tpl.render()
     assert '<span class="btn-label">Начать</span>' in html
-    assert '🏃 12 500' in html and '💰 1 770.90 $' in html and '🔋' not in html and '🕑' not in html
+    assert f'{_emo("🏃")} 12 500' in html and f'{_emo("💰")} 1 770.90 $' in html and '🔋' not in html and '🕑' not in html
     full = templates.env.from_string(
         '{% import "v2/_macros.html" as ui with context %}'
         '{{ ui.price_button("Начать", energy=30, time="2 ч. 0 мин.") }}').render()
-    assert '<span>🔋 30</span>' in full and '<span>🕑 2 ч. 0 мин.</span>' in full and '🏃' not in full
+    assert f'<span>{_emo("🔋")} 30</span>' in full and f'<span>{_emo("🕑")} 2 ч. 0 мин.</span>' in full and '🏃' not in full
 
 
 # ----- 4.69.2.3: экран «Спортзал» нового интерфейса -----
@@ -7702,9 +7709,9 @@ def test_v2_gym_skill_row_shows_level_cost_and_confirm_button():
     assert 'hx-post="/web/gym/start"' in row and 'name="skill_name" value="stamina"' in row
     assert 'hx-confirm="Прокачать Stamina (' in row
     cost = row.split('skill-rates">', 1)[1].split('</summary>', 1)[0]
-    assert f'🏃 {stamina["cost"]["steps"]:,}'.replace(",", " ") in cost
-    assert f'🔋 {stamina["cost"]["energy"]}' in cost
-    assert f'🕑 {stamina["cost"]["real_time"]}' in cost
+    assert f'{_emo("🏃")} {stamina["cost"]["steps"]:,}'.replace(",", " ") in cost
+    assert f'{_emo("🔋")} {stamina["cost"]["energy"]}' in cost
+    assert f'{_emo("🕑")} {stamina["cost"]["real_time"]}' in cost
     assert f'Тренировать до {stamina["next_level"]} ур.</button>' in row
     assert 'rate-short' not in row
     assert 'class="gym-ready"' in body               # зелёная точка у группы
@@ -7716,7 +7723,7 @@ def test_v2_gym_without_resources_marks_shortfall_and_hides_button():
         body = client.get("/status", headers=_V2_GYM).text
     assert 'hx-post="/web/gym/start"' not in body
     assert 'class="gym-ready"' not in body
-    assert 'class="rate-short">🏃' in body
+    assert f'class="rate-short">{_emo("🏃")}' in body
     assert 'Не хватает:' in body
 
 
@@ -7830,7 +7837,7 @@ def test_v2_gym_money_in_row_and_full_confirm_text():
     money = _v2_money(sk["cost"]["money"])
     row = body[body.index('<span class="skill-title">Stamina</span>'):
                body.index('<span class="skill-title">Energy Max</span>')]
-    assert f'<span>💰 {money} $</span>' in row
+    assert f'<span>{_emo("💰")} {money} $</span>' in row
     steps = f'{sk["cost"]["steps"]:,}'.replace(",", " ")
     assert (f'hx-confirm="Прокачать Stamina (0 → 1)? Спишется: 🏃 {steps} 🔋 {sk["cost"]["energy"]} '
             f'💰 {money} $, займёт {sk["cost"]["real_time"]}."') in row
@@ -7842,8 +7849,8 @@ def test_v2_gym_partial_shortfall_marks_only_missing_resource():
         body = client.get("/status", headers=_V2_GYM).text
     row = body[body.index('<span class="skill-title">Stamina</span>'):
                body.index('<span class="skill-title">Energy Max</span>')]
-    assert row.count('class="rate-short"') == 1 and 'class="rate-short">💰' in row
-    assert 'Не хватает: 💰' in row and '🏃' not in row.split('Не хватает:', 1)[1].split('</p>', 1)[0]
+    assert row.count('class="rate-short"') == 1 and f'class="rate-short">{_emo("💰")}' in row
+    assert f'Не хватает: {_emo("💰")}' in row and '🏃' not in row.split('Не хватает:', 1)[1].split('</p>', 1)[0]
     assert 'hx-post="/web/gym/start"' not in row
 
 
@@ -9496,7 +9503,12 @@ def test_v2_forge_duplicate_item_is_marked():
     _setup_state(_state_for_v2_forge())
     with TestClient(app) as client:
         body = client.get("/status", headers=_V2_FORGE).text
-    assert body.count('<b>Дубль.</b> У тебя есть предмет не хуже') == 1
+    # Отметка — короткой плашкой в самой строке, сразу после названия (видно без
+    # раскрытия); длинной надписи в раскрытой части больше нет.
+    assert body.count('class="dup-pill"') == 1
+    top = body.split('class="dup-pill"', 1)[0].rsplit('class="item-top"', 1)[1]
+    assert 'class="vac-title"' in top and 'fg-where' not in top
+    assert 'У тебя есть предмет не хуже —' not in body
 
 
 def test_v2_forge_craft_group_lists_all_candidates_unchecked():
@@ -9643,7 +9655,7 @@ def test_v2_forge_ready_dots_follow_resources():
     with TestClient(app) as client:
         body = client.get("/status", headers=_V2_FORGE).text
     assert 'fg-dot' not in body and 'eq-better' not in body
-    assert '<span class="rate-short">💰' in body
+    assert f'<span class="rate-short">{_emo("💰")}' in body
 
 
 def test_v2_forge_craft_session_title_and_no_start_forms():
@@ -9761,7 +9773,8 @@ def test_v2_forge_unit_price_label_and_cost_plate():
     block = body.split('class="fg-unit-price"', 1)[1].split('</div>', 1)[0]
     assert '<span class="fg-unit-label">Цена 1% ремонта</span>' in block
     assert 'class="vac-rates fg-cost"' in block
-    for piece in ('🏃 <b>990</b>', '🔋 <b>10</b>', '💰 <b>100.00</b> $', '🕑 <b>60 мин.</b>'):
+    for piece in (f'{_emo("🏃")} <b>990</b>', f'{_emo("🔋")} <b>10</b>',
+                  f'{_emo("💰")} <b>100.00</b> $', f'{_emo("🕑")} <b>60 мин.</b>'):
         assert piece in block
 
 
@@ -11608,3 +11621,136 @@ def test_shared_script_clears_navigating_overlay_on_bfcache_restore():
             assert 'if (!e.persisted) return;' in handler, path
             assert 'document.body.classList.remove("navigating", "htmx-saving");' in handler, path
             assert 'document.body.classList.add("navigating");' in body, path
+
+
+def test_v2_work_screen_resource_icons_come_from_one_table(tmp_path, monkeypatch):
+    """0.2.9g — значки ресурсов на экране «Работа» берутся из одной таблицы
+    (`_V2_EMOJI_ICONS`): в шапке, в строке вакансии, в итоге выбора часов и в
+    готовой строке «Не хватает…» с сервера — одна и та же картинка; эмодзи
+    ресурса голым текстом в разметке экрана не остаётся."""
+    import web.main as wm
+    state = _state_for_work()
+    state.steps.can_use = 0
+    state.steps.today = 0          # шагов нет → у вакансий плашка «Не хватает на 1 ч»
+    _setup_state(state)
+    monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+    for name in ("icon-steps", "icon-energy", "icon-money"):
+        (tmp_path / f"{name}.svg").write_text("<svg/>", encoding="utf-8")
+    with TestClient(app) as client:
+        body = client.get("/status", headers={"X-2Walks-UI": "v2:work"}).text
+    assert 'Не хватает на 1 ч' in body
+    for emoji, name in (("🏃", "icon-steps"), ("🔋", "icon-energy"), ("💰", "icon-money")):
+        assert emoji not in body, emoji
+        assert body.count(f'/static/v2/img/{name}.svg') >= 2, name      # шапка + строки вакансий
+    warn = body.split('Не хватает на 1 ч', 1)[1].split('</p>', 1)[0]
+    assert 'icon-steps.svg' in warn and 'class="mini-ico"' in warn
+
+
+def test_v2icons_filter_escapes_text_and_keeps_emoji_without_picture(tmp_path, monkeypatch):
+    """Фильтр `v2icons`: текст экранируется; нет картинки — эмодзи остаётся."""
+    import web.main as wm
+    monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+    assert str(wm._v2_icons('🏃 <b>5</b>')) == '🏃 &lt;b&gt;5&lt;/b&gt;'
+    (tmp_path / "icon-steps.svg").write_text("<svg/>", encoding="utf-8")
+    out = str(wm._v2_icons('🏃 нужно 5 · 🕑'))
+    assert out.startswith('<img src="/static/v2/img/icon-steps.svg') and 'нужно 5 · 🕑' in out
+    assert wm._v2_icons(None) == ''
+
+
+def test_v2_gym_screen_resource_icons_come_from_one_table(tmp_path, monkeypatch):
+    """0.2.9g — «Спортзал»: цена навыка, плашка «Не хватает» и значок навыка
+    берут картинки из той же таблицы, что шапка. Эмодзи ресурса остаётся только
+    в тексте подтверждения (`hx-confirm` — системное окно, картинок там нет)."""
+    import re
+    import web.main as wm
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    _setup_state(state)                      # ресурсов нет → у навыков «Не хватает»
+    monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+    for name in ("icon-steps", "icon-energy", "icon-money"):
+        (tmp_path / f"{name}.svg").write_text("<svg/>", encoding="utf-8")
+    with TestClient(app) as client:
+        body = client.get("/status", headers={"X-2Walks-UI": "v2:gym"}).text
+    visible = re.sub(r'hx-confirm="[^"]*"', '', body)
+    for emoji in ("🏃", "🔋", "💰"):
+        assert emoji not in visible, emoji
+    warn = body.split('Не хватает:', 1)[1].split('</p>', 1)[0]
+    assert 'icon-steps.svg' in warn
+    ico = body.split('class="skill-ico"', 1)[1].split('</span>', 1)[0]
+    assert 'class="mini-ico"' in ico                     # значок навыка Stamina — тот же человечек
+
+
+def test_v2_forge_screen_resource_icons_come_from_one_table(tmp_path, monkeypatch):
+    """0.2.9g — «Кузница»: цена 1% ремонта, цена выбранного процента и цены
+    крафта берут значки из той же таблицы, что шапка. Эмодзи ресурса остаётся
+    только в тексте подтверждения (`hx-confirm`)."""
+    import re
+    import web.main as wm
+    _setup_state(_state_for_v2_forge())
+    monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+    for name in ("icon-steps", "icon-energy", "icon-money"):
+        (tmp_path / f"{name}.svg").write_text("<svg/>", encoding="utf-8")
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_FORGE).text
+    visible = re.sub(r'hx-confirm="[^"]*"', '', body)
+    for emoji in ("🏃", "🔋", "💰"):
+        assert emoji not in visible, emoji
+    unit = body.split('class="fg-unit-price"', 1)[1].split('</div>', 1)[0]
+    assert 'icon-steps.svg' in unit and 'icon-money.svg' in unit
+    assert 'data-fg-out="steps"' in body                 # число по-прежнему обновляет app.js
+
+
+def test_v2_character_screen_icons_come_from_one_table(tmp_path, monkeypatch):
+    """0.2.9g — «Персонаж»: значки характеристик у очков навыков и в заголовках
+    блоков (шаги, энергия, Speed, Luck, уровень, серия) — те же картинки, что в
+    шапке и в карточке статистики на главном."""
+    import re
+    import web.main as wm
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    state.steps.daily_bonus = 3
+    _setup_state(state)
+    monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+    names = ("icon-steps", "icon-energy", "icon-speed", "icon-luck", "icon-level", "icon-streak")
+    for name in names:
+        (tmp_path / f"{name}.svg").write_text("<svg/>", encoding="utf-8")
+    with TestClient(app) as client:
+        body = client.get("/status", headers={"X-2Walks-UI": "v2:character"}).text
+    visible = re.sub(r'hx-confirm="[^"]*"', '', body)
+    for emoji in ("🏃", "🔋", "⚡", "🍀", "⭐", "🔥"):
+        assert emoji not in visible, emoji
+    titles = ''.join(re.findall(r'<h2 class="panel-title">.*?</h2>', body, re.S))
+    for name in names:
+        assert f'{name}.svg' in titles, name
+
+
+def test_v2_inventory_type_filter_uses_item_pictures(tmp_path, monkeypatch):
+    """0.2.9g — значки типов в фильтре Инвентаря и «Занято N из M» — те же
+    картинки, что в строках предметов: один файл `item-<тип>` на оба места
+    (таблица значков достраивается из `_ITEM_TYPE_GROUP_LABELS`)."""
+    import web.main as wm
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    state.inventory = [
+        {'item_name': ['ring'], 'item_type': ['ring'], 'grade': ['c-grade'],
+         'characteristic': ['luck'], 'bonus': [1], 'quality': [80.0], 'price': [10]},
+        {'item_name': ['helmet'], 'item_type': ['helmet'], 'grade': ['b-grade'],
+         'characteristic': ['stamina'], 'bonus': [2], 'quality': [70.0], 'price': [20]},
+    ]
+    _setup_state(state)
+    monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+    for name in ("item-ring", "item-helmet", "item-backpack"):
+        (tmp_path / f"{name}.svg").write_text("<svg/>", encoding="utf-8")
+    assert {e: u.split('?')[0] for e, u in wm._v2_emoji_img().items()} == {
+        "💍": "/static/v2/img/item-ring.svg", "🪖": "/static/v2/img/item-helmet.svg",
+        "🎒": "/static/v2/img/item-backpack.svg"}
+    with TestClient(app) as client:
+        body = client.get("/status", headers={"X-2Walks-UI": "v2:inventory"}).text
+    chips = body.split('class="inv-chips"', 1)[1].split('</div>', 1)[0]
+    assert 'item-ring.svg' in chips and 'item-helmet.svg' in chips
+    assert '💍' not in chips and '🪖' not in chips
+    cap = body.split('class="inv-cap"', 1)[1].split('</div>', 1)[0]
+    assert 'item-backpack.svg' in cap and '🎒' not in cap
+    # Строка предмета берёт ту же картинку.
+    assert wm._v2_item_img('ring').split('?')[0] == "/static/v2/img/item-ring.svg"
+

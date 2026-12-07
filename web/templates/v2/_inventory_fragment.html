@@ -20,7 +20,7 @@
 
 <section class="card panel inv-head">
     <div class="inv-cap">
-        <span><span aria-hidden="true">🎒</span> Занято <b>{{ inv.count }}</b> из <b>{{ inv.capacity }}</b></span>
+        <span>{{ ui.mini("🎒") }} Занято <b>{{ inv.count }}</b> из <b>{{ inv.capacity }}</b></span>
         {% if inv.full %}<span class="inv-full">полон</span>{% endif %}
         {# «Дубли» — переключатель: оставляет в списке предметы, у которых есть
            замена не хуже (кандидаты на продажу). Сочетается с типом и сортировкой. #}
@@ -35,7 +35,7 @@
         <button type="button" class="chip-btn is-on" data-inv-filter="all" aria-pressed="true" aria-label="Все: {{ inv.count }}">Все</button>
         {% for f in inv.filters %}
         <button type="button" class="chip-btn" data-inv-filter="{{ f.key }}" aria-pressed="false"
-                aria-label="{{ f.label }}: {{ f.count }}"><span aria-hidden="true">{{ f.emoji }}</span>{% if f.text %} {{ f.text }}{% endif %} {{ f.count }}</button>
+                aria-label="{{ f.label }}: {{ f.count }}"><span aria-hidden="true">{{ f.emoji|v2icons }}</span>{% if f.text %} {{ f.text }}{% endif %} {{ f.count }}</button>
         {% endfor %}
     </div>
     {% endif %}

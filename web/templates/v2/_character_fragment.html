@@ -34,7 +34,7 @@
 {# ---------- Уровень ---------- #}
 <section class="card panel ch-card" id="ch-level">
     <div class="bank-head">
-        <h2 class="panel-title"><span aria-hidden="true">⭐</span> Уровень {{ lv.level }}</h2>
+        <h2 class="panel-title">{{ ui.mini("⭐") }} Уровень {{ lv.level }}</h2>
         {% if lv.title %}<span class="title-badge ch-title"><span aria-hidden="true">👑</span> <span class="ch-title-text">{{ lv.title }}</span></span>{% endif %}
     </div>
     <div class="bar-with-pct">
@@ -64,7 +64,7 @@
     <ul class="ch-skills">
         {% for sk in ch.skills %}
         <li class="ch-skill">
-            <span class="ch-skill-ico" aria-hidden="true">{{ sk.icon }}</span>
+            <span class="ch-skill-ico" aria-hidden="true">{{ sk.icon|v2icons }}</span>
             <span class="ch-skill-body">
                 <span class="ch-skill-title">{{ sk.title }}</span>
                 <span class="ch-skill-effect">{{ sk.effect }}</span>
@@ -85,7 +85,7 @@
 {# ---------- Шаги ---------- #}
 <section class="card panel ch-card" id="ch-steps">
     <div class="bank-head">
-        <h2 class="panel-title"><span aria-hidden="true">🏃</span> Шаги на сегодня</h2>
+        <h2 class="panel-title">{{ ui.mini("🏃") }} Шаги на сегодня</h2>
         <span class="ch-total">{{ ui.num(ch.steps.total) }}</span>
     </div>
     {{ breakdown(ch.steps.rows) }}
@@ -95,7 +95,7 @@
 {# ---------- Энергия ---------- #}
 <section class="card panel ch-card" id="ch-energy">
     <div class="bank-head">
-        <h2 class="panel-title"><span aria-hidden="true">🔋</span> Запас энергии</h2>
+        <h2 class="panel-title">{{ ui.mini("🔋") }} Запас энергии</h2>
         <span class="ch-total">{{ ch.energy.total }}</span>
     </div>
     {{ breakdown(ch.energy.rows) }}
@@ -105,7 +105,7 @@
 {% for o in ch.others %}
 <section class="card panel ch-card">
     <div class="bank-head">
-        <h2 class="panel-title"><span aria-hidden="true">{{ o.emoji }}</span> {{ o.title }}</h2>
+        <h2 class="panel-title"><span aria-hidden="true">{{ o.emoji|v2icons }}</span> {{ o.title }}</h2>
         <span class="ch-total">{{ o.total }}</span>
     </div>
     {{ breakdown(o.rows, sign=False) }}
@@ -117,7 +117,7 @@
 {% set st = ch.streak %}
 <section class="card panel ch-card" id="ch-streak">
     <div class="bank-head">
-        <h2 class="panel-title"><span aria-hidden="true">🔥</span> Серия дней</h2>
+        <h2 class="panel-title">{{ ui.mini("🔥") }} Серия дней</h2>
         <span class="ch-total">{{ st.days }} дн.</span>
     </div>
     <div class="bar-with-pct">

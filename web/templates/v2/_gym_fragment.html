@@ -39,7 +39,7 @@
     {% for grp in g.groups %}
     <details class="card vacancy gym-group" name="gym-group" data-remember="gym-group" data-remember-id="{{ grp.key }}">
         <summary>
-            <span class="vac-art vac-art-gym"><span aria-hidden="true">{{ grp.emoji }}</span></span>
+            <span class="vac-art vac-art-gym"><span aria-hidden="true">{{ grp.emoji|v2icons }}</span></span>
             <span class="vac-body">
                 <span class="vac-title">{{ grp.title }}</span>
                 <span class="vac-rates">
@@ -63,7 +63,7 @@
             {% for sk in grp.skills %}
             <details class="skill{% if sk.in_training %} skill-training{% endif %}" name="gym-skill-{{ grp.key }}">
                 <summary>
-                    <span class="skill-ico" aria-hidden="true">{{ sk.icon }}</span>
+                    <span class="skill-ico" aria-hidden="true">{{ sk.icon|v2icons }}</span>
                     <span class="skill-title">{{ sk.title }}</span>
                     <span class="skill-lvl{% if sk.maxed %} skill-lvl-max{% endif %}">
                         {%- if sk.maxed and not sk.in_training %}{{ sk.current_level }} · макс{% else %}{{ sk.current_level }} → {{ sk.next_level }}{% endif -%}
@@ -77,10 +77,10 @@
                     {% if gs %}<progress class="bar bar-blue gym-group-bar" data-progress-start-ts="{{ gs.start_ts }}" data-progress-end-ts="{{ gs.end_ts }}" value="{{ '%.2f' % gs.progress }}" max="100"></progress>{% endif %}
                     {% elif sk.cost %}
                     <span class="vac-rates walk-rates skill-rates">
-                        <span{% if sk.missing.steps %} class="rate-short"{% endif %}>🏃 {{ ui.num(sk.cost.steps) }}</span>
-                        <span{% if sk.missing.energy %} class="rate-short"{% endif %}>🔋 {{ sk.cost.energy }}</span>
-                        <span{% if sk.missing.money %} class="rate-short"{% endif %}>💰 {{ sk.cost.money|v2money }} $</span>
-                        <span>🕑 {{ sk.cost.real_time }}</span>
+                        <span{% if sk.missing.steps %} class="rate-short"{% endif %}>{{ ui.mini("🏃") }} {{ ui.num(sk.cost.steps) }}</span>
+                        <span{% if sk.missing.energy %} class="rate-short"{% endif %}>{{ ui.mini("🔋") }} {{ sk.cost.energy }}</span>
+                        <span{% if sk.missing.money %} class="rate-short"{% endif %}>{{ ui.mini("💰") }} {{ sk.cost.money|v2money }} $</span>
+                        <span>{{ ui.mini("🕑") }} {{ sk.cost.real_time }}</span>
                     </span>
                     {% endif %}
                 </summary>
@@ -101,7 +101,7 @@
                         <button type="submit" class="btn btn-wide">Тренировать до {{ sk.next_level }} ур.</button>
                     </form>
                     {% else %}
-                    <p class="hint hint-warn">Не хватает:{% if sk.missing.steps %} 🏃 {{ ui.num(sk.missing.steps) }}{% endif %}{% if sk.missing.energy %} 🔋 {{ sk.missing.energy }}{% endif %}{% if sk.missing.money %} 💰 {{ sk.missing.money|v2money }} ${% endif %}</p>
+                    <p class="hint hint-warn">Не хватает:{% if sk.missing.steps %} {{ ui.mini("🏃") }} {{ ui.num(sk.missing.steps) }}{% endif %}{% if sk.missing.energy %} {{ ui.mini("🔋") }} {{ sk.missing.energy }}{% endif %}{% if sk.missing.money %} {{ ui.mini("💰") }} {{ sk.missing.money|v2money }} ${% endif %}</p>
                     {% endif %}
                 </div>
             </details>

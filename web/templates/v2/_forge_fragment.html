@@ -70,10 +70,10 @@
         <div class="fg-unit-price">
             <span class="fg-unit-label">Цена 1% ремонта</span>
             <p class="vac-rates fg-cost" aria-label="Цена 1% ремонта">
-                <span>🏃 <b>{{ ui.num(fg.costs[0][0]) }}</b></span>
-                <span>🔋 <b>{{ fg.costs[0][2] }}</b></span>
-                <span>💰 <b>{{ fg.costs[0][1]|v2money }}</b> $</span>
-                <span>🕑 <b>{{ fg.costs[0][3] }}</b></span>
+                <span>{{ ui.mini("🏃") }} <b>{{ ui.num(fg.costs[0][0]) }}</b></span>
+                <span>{{ ui.mini("🔋") }} <b>{{ fg.costs[0][2] }}</b></span>
+                <span>{{ ui.mini("💰") }} <b>{{ fg.costs[0][1]|v2money }}</b> $</span>
+                <span>{{ ui.mini("🕑") }} <b>{{ fg.costs[0][3] }}</b></span>
             </p>
         </div>
         {% if fg.steps_per_pct %}
@@ -91,6 +91,9 @@
                 <span class="vac-body">
                     <span class="item-top">
                         <span class="vac-title">{{ it.name }}</span>
+                        {# Дубль — короткой плашкой сразу после названия (решение владельца):
+                           видно без раскрытия строки, отдельной строки не занимает. #}
+                        {% if it.duplicate %}<span class="dup-pill" title="Есть предмет не хуже">Дубль</span>{% endif %}
                         <span class="fg-where{% if it.worn %} fg-where-worn{% endif %}">{% if it.worn %}надет · {{ it.where }}{% else %}{{ it.where }}{% endif %}</span>
                     </span>
                     <span class="vac-rates item-facts">
@@ -102,9 +105,6 @@
                 {% if it.grade %}<span class="grade {{ it.grade_class }}">{{ it.grade }}</span>{% endif %}
             </summary>
             <div class="vac-open item-open">
-                {% if it.duplicate %}
-                <p class="item-dup"><b>Дубль.</b> У тебя есть предмет не хуже — возможно, чинить его незачем.</p>
-                {% endif %}
                 {% if fg.active %}
                 <p class="hint">Починить можно будет, когда кузница освободится.</p>
                 {% elif it.max_pct >= 1 %}
@@ -134,10 +134,10 @@
                     {% set c = fg.costs[it.suggested - 1] %}
                     <p class="fg-result">Качество станет <b data-fg-out="quality">{{ '%.2f' % ([100, it.quality_raw + it.suggested * fg.multiplier]|min) }}</b><span data-fg-out="life">{% if it.worn and fg.steps_per_pct %} · хватит примерно на {{ ui.num(([100 - it.quality_raw, it.suggested * fg.multiplier]|min * fg.steps_per_pct)|round|int) }} шагов{% endif %}</span></p>
                     <p class="vac-rates fg-cost" aria-label="Цена">
-                        <span>🏃 <b data-fg-out="steps">{{ ui.num(c[0]) }}</b></span>
-                        <span>🔋 <b data-fg-out="energy">{{ c[2] }}</b></span>
-                        <span>💰 <b data-fg-out="money">{{ c[1]|v2money }}</b> $</span>
-                        <span>🕑 <b data-fg-out="time">{{ c[3] }}</b></span>
+                        <span>{{ ui.mini("🏃") }} <b data-fg-out="steps">{{ ui.num(c[0]) }}</b></span>
+                        <span>{{ ui.mini("🔋") }} <b data-fg-out="energy">{{ c[2] }}</b></span>
+                        <span>{{ ui.mini("💰") }} <b data-fg-out="money">{{ c[1]|v2money }}</b> $</span>
+                        <span>{{ ui.mini("🕑") }} <b data-fg-out="time">{{ c[3] }}</b></span>
                     </p>
                     <button type="submit" class="btn btn-wide" data-fg-submit>Починить на {{ it.suggested }}%</button>
                 </form>
@@ -171,10 +171,10 @@
         </p>
         <p class="hint">Качество <b class="q {{ p.new_quality_class }}">{{ p.new_quality }}</b> — среднее из двух. Цена продажи {{ p.new_price|v2money }} $.</p>
         <p class="vac-rates fg-cost" aria-label="Цена">
-            <span>🏃 <b>{{ ui.num(p.steps) }}</b></span>
-            <span>🔋 <b>{{ p.energy }}</b></span>
-            <span>💰 <b>{{ p.money|v2money }}</b> $</span>
-            <span>🕑 <b>{{ p.time }}</b></span>
+            <span>{{ ui.mini("🏃") }} <b>{{ ui.num(p.steps) }}</b></span>
+            <span>{{ ui.mini("🔋") }} <b>{{ p.energy }}</b></span>
+            <span>{{ ui.mini("💰") }} <b>{{ p.money|v2money }}</b> $</span>
+            <span>{{ ui.mini("🕑") }} <b>{{ p.time }}</b></span>
         </p>
         {% if p.was_equipped %}
         <p class="hint hint-warn">Надетых предметов в паре: {{ p.was_equipped }} — {% if p.was_equipped == 1 %}он будет снят{% else %}они будут сняты{% endif %}, слот останется пустым.</p>
@@ -223,10 +223,10 @@
             </summary>
             <div class="vac-open item-open">
                 <p class="vac-rates fg-cost" aria-label="Цена">
-                    <span{% if g.short.steps %} class="rate-short"{% endif %}>🏃 <b>{{ ui.num(g.steps) }}</b></span>
-                    <span{% if g.short.energy %} class="rate-short"{% endif %}>🔋 <b>{{ g.energy }}</b></span>
-                    <span{% if g.short.money %} class="rate-short"{% endif %}>💰 <b>{{ g.money|v2money }}</b> $</span>
-                    <span>🕑 <b>{{ g.time }}</b></span>
+                    <span{% if g.short.steps %} class="rate-short"{% endif %}>{{ ui.mini("🏃") }} <b>{{ ui.num(g.steps) }}</b></span>
+                    <span{% if g.short.energy %} class="rate-short"{% endif %}>{{ ui.mini("🔋") }} <b>{{ g.energy }}</b></span>
+                    <span{% if g.short.money %} class="rate-short"{% endif %}>{{ ui.mini("💰") }} <b>{{ g.money|v2money }}</b> $</span>
+                    <span>{{ ui.mini("🕑") }} <b>{{ g.time }}</b></span>
                 </p>
                 {# Игрок сам отмечает два предмета из всех подходящих (решение
                    владельца). Отмечены заранее, только если их всего два. #}

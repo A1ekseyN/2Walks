@@ -37,7 +37,7 @@
         {{ ui.hours_form("/web/work/add_hours", w.add_choices, "Добавить к смене", prefix="+") }}
         {% else %}
         {% if w.add_shortfall %}
-        <p class="hint hint-warn">Не хватает на +1 ч: {{ w.add_shortfall }}</p>
+        <p class="hint hint-warn">Не хватает на +1 ч: {{ w.add_shortfall|v2icons }}</p>
         {% else %}
         {# Вакансии нет в таблице (переименована / битый сейв) — про ресурсы врать не будем. #}
         <p class="hint hint-warn">Добавить часы к этой смене нельзя.</p>
@@ -59,9 +59,9 @@
                 <span class="vac-body">
                     <span class="vac-title">{{ v.title }}</span>
                     <span class="vac-rates">
-                        <span>💰 {{ v.salary_per_hour|v2money }} $/ч</span>
-                        <span>🏃 {{ "{:,}".format(v.steps_per_hour).replace(",", " ") }}/ч</span>
-                        <span>🔋 {{ v.energy_per_hour }}/ч</span>
+                        <span>{{ ui.mini("💰") }} {{ v.salary_per_hour|v2money }} $/ч</span>
+                        <span>{{ ui.mini("🏃") }} {{ "{:,}".format(v.steps_per_hour).replace(",", " ") }}/ч</span>
+                        <span>{{ ui.mini("🔋") }} {{ v.energy_per_hour }}/ч</span>
                     </span>
                 </span>
                 <span class="vac-max{% if v.max_hours == 0 %} vac-max-none{% endif %}">
@@ -72,7 +72,7 @@
                 {% if v.choices %}
                 {{ ui.hours_form("/web/work/start", v.choices, "Начать смену", work_type=v.key) }}
                 {% else %}
-                <p class="hint hint-warn">Не хватает на 1 ч: {{ v.shortfall or '🏃 / 🔋' }}</p>
+                <p class="hint hint-warn">Не хватает на 1 ч: {{ (v.shortfall or '🏃 / 🔋')|v2icons }}</p>
                 {% endif %}
             </div>
         </details>
