@@ -24,7 +24,7 @@ from typing import Literal, Optional
 from characteristics import apply_steps_log_max_merge, game
 from persistence import save_characteristic
 from functions import save_game_date_last_enter
-from google_sheets_db import GameStateRepo
+import storage
 
 
 @dataclass
@@ -52,20 +52,21 @@ _EMPTY_LOAD_RETRY_SEC = 0.4
 def _load_non_empty() -> dict:
     """6.3 — загрузка из Sheets с защитой от пустого чтения.
 
-    `GameStateRepo.save` = `clear()` + `update()` (два HTTP-вызова): между ними
-    лист пуст, и параллельный `load` получает `{}` БЕЗ исключения. Применять
+    До 0.2.9m сохранение шло в два запроса (`clear()` + `update()`), и чтение
+    между ними получало `{}` БЕЗ исключения. Запись теперь одним запросом, но
+    пустой ответ остаётся возможным (сбой чтения), и применять его нельзя. Применять
     такой результат нельзя — `update_from_dict({})` сбросил бы state в памяти
     до дефолтов («пустой персонаж», фантомная смена дня). Поднимаем ошибку:
     `try_reload_state` оставит текущий state и вернёт ok=False, следующий
     запрос загрузит заново. Зеркало guard'а `if loaded:` в
     `persistence.load_data_from_google_sheet_or_csv`.
     """
-    loaded = GameStateRepo().load()
+    loaded = storage.state_repo().load()
     if not loaded:
         # Окно длится доли секунды — одна повторная попытка делает гонку
         # незаметной для игрока (иначе — плашка «Cloud sync failed»).
         time.sleep(_EMPTY_LOAD_RETRY_SEC)
-        loaded = GameStateRepo().load()
+        loaded = storage.state_repo().load()
     if not loaded:
         raise RuntimeError("таблица вернула пустое состояние — показано прежнее")
     return loaded
@@ -89,7 +90,7 @@ def try_reload_state() -> ReloadStatus:
     rollover не трогаем — таймер продолжает идти через midnight как в CLI.
     """
     from players import require_owner_storage
-    require_owner_storage("перезагрузка сейва")    # 4.53.1 — до хранения по игроку
+    require_owner_storage("перезагрузка сейва")    # состояние синхронизации пока общее — до 4.53.3
 
     global _last_reload
     if game.state is None:

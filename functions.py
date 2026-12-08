@@ -164,9 +164,9 @@ def _max_merge_today_from_log(state: GameState, date_str: str) -> None:
     """
     # Lazy import — google_sheets_db тянет gspread, не нужен в большинстве
     # тестов functions.py.
-    from google_sheets_db import StepsLogRepo
+    import storage
     try:
-        entries = StepsLogRepo().for_day(date_str)
+        entries = storage.steps_for_day(date_str)
     except Exception:
         return
     if not entries:

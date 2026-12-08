@@ -258,7 +258,7 @@ def _mock_worksheet(values=None, meta=None):
 
 def _mock_repo_with_ws(repo_cls, ws, monkeypatch):
     repo = repo_cls()
-    monkeypatch.setattr(repo, '_worksheet', lambda: ws)
+    monkeypatch.setattr(repo, '_worksheet', lambda create=False: ws)
     return repo
 
 
@@ -269,7 +269,7 @@ def test_game_state_repo_save_writes_blob_layout(monkeypatch):
     repo = _mock_repo_with_ws(GameStateRepo, ws, monkeypatch)
     repo.save({'energy': 50, 'last_modified': 123.45})
 
-    ws.clear.assert_called_once()
+    ws.clear.assert_not_called()          # 6.3 / 0.2.9m: запись одним запросом, без очистки листа
     ws.update.assert_called_once()
     rows_passed = ws.update.call_args[0][0]
     assert len(rows_passed) == 1, 'Blob layout = одна строка'
@@ -376,7 +376,7 @@ def test_save_safe_ok_when_expected_matches(monkeypatch):
     status = repo.save_safe(state_dict, expected_last_modified=100.0)
 
     assert status == "OK"
-    ws.clear.assert_called_once()
+    ws.clear.assert_not_called()          # 6.3 / 0.2.9m: запись одним запросом, без очистки листа
     ws.update.assert_called_once()
     # state_dict мутирован — last_modified выставлен в time.time()
     assert state_dict['last_modified'] > 100.0
@@ -418,7 +418,7 @@ def test_save_safe_force_bypass_when_expected_none(monkeypatch):
     status = repo.save_safe(state_dict, expected_last_modified=None)
 
     assert status == "OK"
-    ws.clear.assert_called_once()
+    ws.clear.assert_not_called()          # 6.3 / 0.2.9m: запись одним запросом, без очистки листа
     ws.update.assert_called_once()
     assert state_dict['last_modified'] > 999.0  # обновлён к time.time()
 
@@ -659,3 +659,133 @@ def test_steps_log_for_day_skips_out_of_range_ts(monkeypatch):
     monkeypatch.setattr(repo, '_ensure_sheet', lambda: ws)
     result = repo.for_day('2026-05-01', user_id='alex')
     assert [r['steps'] for r in result] == [5000]
+
+
+# ----- 4.53.2 / 6.3 (0.2.9m): лист на игрока, запись одним запросом -----
+
+def _repo_with_spreadsheet(monkeypatch, sheet_name, existing=(), may_be_missing=True):
+    """GameStateRepo поверх поддельной таблицы: `existing` — листы, которые есть."""
+    import gspread
+    import google_sheets_db
+    sheets = {name: MagicMock(name=f'ws:{name}') for name in existing}
+    spreadsheet = MagicMock()
+
+    def worksheet(name):
+        if name not in sheets:
+            raise gspread.WorksheetNotFound(name)
+        return sheets[name]
+
+    def add_worksheet(title, rows, cols):
+        sheets[title] = MagicMock(name=f'ws:{title}')
+        return sheets[title]
+
+    spreadsheet.worksheet.side_effect = worksheet
+    spreadsheet.add_worksheet.side_effect = add_worksheet
+    client = MagicMock()
+    client.open_by_key.return_value = spreadsheet
+    monkeypatch.setattr(google_sheets_db, '_get_client', lambda: client)
+    return GameStateRepo(sheet_name=sheet_name, may_be_missing=may_be_missing), spreadsheet, sheets
+
+
+def test_save_is_a_single_write_without_clear(monkeypatch):
+    """6.3 — сохранение = один запрос записи: между «очистил» и «записал» лист
+    больше не бывает пустым."""
+    repo, _, sheets = _repo_with_spreadsheet(monkeypatch, 'game_state', existing=['game_state'])
+    repo.save({'energy': 50, 'last_modified': 5.0})
+    ws = sheets['game_state']
+    ws.clear.assert_not_called()
+    ws.update.assert_called_once()
+    rows = ws.update.call_args.args[0]
+    assert len(rows) == 1 and len(rows[0]) == 2 and rows[0][0] == 5.0
+
+
+def test_missing_sheet_means_no_save_yet(monkeypatch):
+    """4.53.2 — у игрока без листа сейва нет: чтение даёт пустой сейв, метка
+    времени — 0, лист при этом НЕ создаётся."""
+    repo, spreadsheet, sheets = _repo_with_spreadsheet(monkeypatch, 'game_state_misha', existing=['game_state'])
+    assert repo.load() == {}
+    assert repo.load_meta() == 0.0
+    spreadsheet.add_worksheet.assert_not_called()
+    assert set(sheets) == {'game_state'}
+
+
+def test_first_save_creates_the_players_sheet(monkeypatch):
+    """4.53.2 — первое сохранение игрока создаёт его лист и пишет туда; лист
+    владельца не трогается."""
+    repo, spreadsheet, sheets = _repo_with_spreadsheet(monkeypatch, 'game_state_misha', existing=['game_state'])
+    assert repo.save_safe({'energy': 7}, expected_last_modified=0.0) == "OK"
+    spreadsheet.add_worksheet.assert_called_once()
+    assert spreadsheet.add_worksheet.call_args.kwargs['title'] == 'game_state_misha'
+    sheets['game_state_misha'].update.assert_called_once()
+    sheets['game_state'].update.assert_not_called()
+    sheets['game_state'].clear.assert_not_called()
+
+
+def test_owners_sheet_must_exist(monkeypatch):
+    """4.53.2 (ревью) — лист владельца обязан быть: его отсутствие (переименовали,
+    удалили, не та таблица) — ошибка, а не «сейва нет» и не тихое создание
+    пустого листа. Так было и до 4.53.2."""
+    import gspread
+    repo, spreadsheet, sheets = _repo_with_spreadsheet(
+        monkeypatch, 'game_state', existing=['steps_log'], may_be_missing=False)
+    assert GameStateRepo().may_be_missing is False                    # по умолчанию — строго
+    for call in (repo.load, repo.load_meta, lambda: repo.save({'energy': 1})):
+        with pytest.raises(gspread.WorksheetNotFound):
+            call()
+    spreadsheet.add_worksheet.assert_not_called()
+    assert set(sheets) == {'steps_log'}
+
+
+def test_first_save_race_uses_sheet_created_by_other_process(monkeypatch):
+    """4.53.2 (ревью) — два процесса одновременно делают первое сохранение нового
+    игрока: проигравший создание листа берёт уже существующий лист, а не
+    сообщает «сохранено только локально»."""
+    import gspread
+    repo, spreadsheet, sheets = _repo_with_spreadsheet(monkeypatch, 'game_state_misha')
+    other = MagicMock(name='ws:created-by-other')
+    calls = {'n': 0}
+
+    def worksheet(name):
+        calls['n'] += 1
+        if calls['n'] == 1:
+            raise gspread.WorksheetNotFound(name)
+        return other
+
+    spreadsheet.worksheet.side_effect = worksheet
+    response = MagicMock()
+    response.json.return_value = {'error': {'code': 400, 'message': 'already exists', 'status': 'INVALID_ARGUMENT'}}
+    spreadsheet.add_worksheet.side_effect = gspread.exceptions.APIError(response)
+    repo.save({'energy': 7})
+    other.update.assert_called_once()
+
+
+def test_load_meta_does_not_swallow_network_error(monkeypatch):
+    """Ревью 08.12.2026 — сбой чтения A1 не превращается в «меток нет, 0.0»:
+    иначе проверка конфликта пропускала чужое сохранение. Нечисловое A1
+    (старый формат) по-прежнему ведёт в поиск по строкам."""
+    ws = MagicMock()
+    repo = _mock_repo_with_ws(GameStateRepo, ws, monkeypatch)
+    ws.acell.side_effect = RuntimeError('429 quota')
+    with pytest.raises(RuntimeError):
+        repo.load_meta()
+    with pytest.raises(RuntimeError):
+        repo.save_safe({'energy': 1}, expected_last_modified=5.0)
+    ws.update.assert_not_called()
+    ws.acell.side_effect = None
+    ws.acell.return_value.value = 'Key'
+    ws.get_all_values.return_value = [['Key', 'Value'], ['last_modified', '12.5']]
+    assert repo.load_meta() == 12.5
+
+
+def test_single_write_over_leftover_legacy_rows_reads_the_blob(monkeypatch):
+    """6.3 (ревью) — запись без очистки поверх листа старого формата оставляет
+    строки ниже первой; чтение сейва и метки времени их не замечает."""
+    import json
+    ws = MagicMock()
+    repo = _mock_repo_with_ws(GameStateRepo, ws, monkeypatch)
+    blob = json.dumps({'energy': 77, 'last_modified': 500.0})
+    ws.get_all_values.return_value = [[500.0, blob], ['energy', '50'], ['last_modified', '1.0']]
+    ws.acell.return_value.value = 500.0
+    assert repo.load()['energy'] == 77
+    assert repo.load_meta() == 500.0
+

@@ -205,41 +205,74 @@ def _format_steps_entry(ts: float, user_id: str, steps: int, source: str) -> lis
 class GameStateRepo:
     """Snapshot-сохранение и загрузка GameState (как flat-dict) в Google Sheets.
 
-    Каждое `save()` полностью перезаписывает лист (clear + update).
-    `load()` читает все строки и восстанавливает типы.
+    `save()` пишет сейв одним запросом в A1:B1, без очистки листа (0.2.9m).
+    `load()` читает строки и восстанавливает типы.
     """
 
     def __init__(self,
                  spreadsheet_id: str = SPREADSHEET_ID,
-                 sheet_name: str = GAME_STATE_SHEET_NAME):
+                 sheet_name: str = GAME_STATE_SHEET_NAME,
+                 may_be_missing: bool = False):
         self.spreadsheet_id = spreadsheet_id
         self.sheet_name = sheet_name
+        # 4.53.2: у НОВОГО игрока листа ещё нет — это «сейва нет», а первое
+        # сохранение лист создаёт. Для листа владельца так нельзя: его
+        # отсутствие (переименовали, удалили, не та таблица) — ошибка, которую
+        # нужно увидеть, а не молча завести пустой лист. Поэтому по умолчанию
+        # False; True передаёт `storage.state_repo()` для не-владельца.
+        self.may_be_missing = may_be_missing
 
-    def _worksheet(self) -> gspread.Worksheet:
-        return _get_client().open_by_key(self.spreadsheet_id).worksheet(self.sheet_name)
+    def _worksheet(self, create: bool = False) -> Optional[gspread.Worksheet]:
+        """Лист с сейвом.
+
+        Листа нет и `may_be_missing` выключен (лист владельца) — ошибка
+        `WorksheetNotFound`, как раньше. С `may_be_missing`: возвращается None,
+        а с `create=True` лист создаётся. Если его тем временем создал другой
+        процесс, берём уже существующий.
+        """
+        spreadsheet = _get_client().open_by_key(self.spreadsheet_id)
+        try:
+            return spreadsheet.worksheet(self.sheet_name)
+        except gspread.WorksheetNotFound:
+            if not self.may_be_missing:
+                raise
+            if not create:
+                return None
+            try:
+                ws = spreadsheet.add_worksheet(title=self.sheet_name, rows=2, cols=2)
+                print(f"Создан лист сейва «{self.sheet_name}».")
+                return ws
+            except gspread.exceptions.APIError:
+                return spreadsheet.worksheet(self.sheet_name)
 
     def save(self, state_dict: dict) -> None:
-        """Записать flat-dict на лист game_state в blob layout (1.4.3 / 0.2.5).
+        """Записать flat-dict на лист сейва в blob layout (1.4.3 / 0.2.5).
 
         Layout:
         - A1: `last_modified` (float) — для fast `load_meta` без parse JSON.
         - B1: JSON-blob всего state.
 
-        Полная перезапись (`ws.clear()` перед update) — гарантирует что
-        legacy Key/Value rows (если до этого был старый формат) удалены.
-        Первый save после deploy 1.4.3 автоматически мигрирует layout.
+        Запись — ОДНИМ запросом, без предварительной очистки листа (6.3,
+        0.2.9m). Раньше было `clear()` + `update()`: между двумя запросами
+        лист был пуст — чтение в этот момент получало пустой сейв, а
+        `load_meta` — 0.0, из-за чего проверка конфликта пропускала чужое
+        сохранение. Blob целиком лежит в A1:B1, поэтому перезапись этих двух
+        ячеек и есть полное сохранение. Листа нет (новый игрок) — создаётся.
+
+        Старый Key/Value-формат (до 0.2.5) занимал десятки строк: при первой
+        записи поверх него строки ниже первой остались бы мусором. Чтение их
+        не использует (blob читается из первой строки), а лист владельца давно
+        в новом формате, поэтому отдельной очистки нет.
 
         `ValueInputOption.raw` — same reason что и до 1.4.3: float без
-        locale-парсинга. Для JSON-blob важно чтобы Sheets не интерпретировал
-        строку как formula (если начинается с `=`).
+        локальной интерпретации (запятая как десятичный разделитель).
         """
         import settings
         if settings.dry_run:   # 4.54.0.3 — smoke: не пишем в Sheets
             return
         ping = time.time()
         rows = _state_dict_to_blob_rows(state_dict)
-        ws = self._worksheet()
-        ws.clear()
+        ws = self._worksheet(create=True)
         ws.update(rows, value_input_option=ValueInputOption.raw)
         print(f"Save Data to Google Sheets. [{time.time() - ping:,.2f} sec]")
 
@@ -255,6 +288,8 @@ class GameStateRepo:
         ping = time.time()
         print("Loading...")
         ws = self._worksheet()
+        if ws is None:           # листа нет — у игрока ещё нет сейва
+            return {}
         rows = ws.get_all_values()
         if _is_legacy_kv_layout(rows):
             print("[migration 1.4.3] Detected legacy Key/Value layout — "
@@ -281,6 +316,8 @@ class GameStateRepo:
         save без `last_modified` пройдёт первый save_safe (expected тоже 0.0).
         """
         ws = self._worksheet()
+        if ws is None:           # листа нет — сохранений ещё не было
+            return 0.0
         # Fast-path: A1 в blob layout = last_modified (float).
         # 4.48.5.4 (0.2.5d) — UNFORMATTED_VALUE критично: cell A1 имеет дефолтное
         # форматирование "Number" (без decimals) → FORMATTED_VALUE возвращает
@@ -297,9 +334,12 @@ class GameStateRepo:
                 return float(cell)
         except (TypeError, ValueError):
             pass
-        except Exception:  # noqa: BLE001 — network/api errors → fallback на scan
-            pass
-        # Legacy fallback: scan rows ища `last_modified` row.
+        # Сетевую ошибку чтения A1 НЕ глотаем (ревью 08.12.2026): раньше она
+        # уводила в поиск по строкам, который на нынешнем формате ничего не
+        # находит и отдаёт 0.0 — проверка конфликта молча пропускала чужое
+        # сохранение. Теперь ошибка уходит наверх, сохранение идёт «только
+        # локально», таблица не перезаписывается.
+        # Legacy fallback (A1 не число — старый Key/Value формат): scan rows.
         rows = ws.get_all_values()
         for row in rows:
             if len(row) >= 2 and row[0] == 'last_modified':

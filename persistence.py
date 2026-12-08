@@ -135,10 +135,12 @@ def load_state_json() -> dict:
     Raises `FileNotFoundError` если файла нет — caller (`load_data_from_*`)
     делает fallback на CSV reader.
     """
-    with open(STATE_JSON_PATH, mode='r', encoding='utf-8') as file:
+    import storage
+    path = storage.local_path(STATE_JSON_PATH)       # 4.53.2 — файл текущего игрока
+    with open(path, mode='r', encoding='utf-8') as file:
         data = json.load(file)
     if not isinstance(data, dict):
-        raise ValueError(f"{STATE_JSON_PATH}: expected dict, got {type(data).__name__}")
+        raise ValueError(f"{path}: expected dict, got {type(data).__name__}")
     for key in _DATETIME_KEYS:
         v = data.get(key)
         if isinstance(v, str) and v:
@@ -174,9 +176,9 @@ def load_data_from_google_sheet_or_csv() -> dict:
     Локальный fallback (1.4.3 / 0.2.5): сначала пробуем `state.json` (новый
     primary format), при отсутствии файла — legacy `characteristic.csv`.
     """
-    from google_sheets_db import GameStateRepo  # lazy для тестов
+    import storage  # lazy: тянет gspread только при обращении
     try:
-        loaded = GameStateRepo().load()
+        loaded = storage.state_repo().load()
         if loaded:
             return loaded
         print("Google Sheets пуст. Загружаем данные из локального файла.")
@@ -190,9 +192,9 @@ def apply_loaded_state(state: GameState, loaded: dict) -> bool:
     """6.3 — применить загруженный из Sheets dict к живому state (CLI `l`).
 
     Пустой dict НЕ применяется (возвращает False, state не тронут):
-    `GameStateRepo.save` = clear + update, и load в окне между ними получает
-    `{}` без исключения — `update_from_dict({})` сбросил бы персонажа до
-    дефолтов. Та же проверка, что в `web.sync._load_non_empty`. (Стартовая
+    Пустой ответ бывал в окне между clear и update чужого сохранения (до
+    0.2.9m) и остаётся возможным при сбое чтения — `update_from_dict({})`
+    сбросил бы персонажа до дефолтов. Та же проверка, что в `web.sync._load_non_empty`. (Стартовая
     загрузка `load_data_from_google_sheet_or_csv` при пустом ответе берёт
     локальный файл — там живого state ещё нет.)
     """
@@ -204,11 +206,15 @@ def apply_loaded_state(state: GameState, loaded: dict) -> bool:
 
 def _load_local_fallback() -> dict:
     """1.4.3 / 0.2.5 — state.json primary, characteristic.csv legacy fallback."""
-    if os.path.exists(STATE_JSON_PATH):
+    import storage
+    from players import OWNER_ID, current_player_id
+    path = storage.local_path(STATE_JSON_PATH)       # 4.53.2 — файл текущего игрока
+    if os.path.exists(path):
         loaded = load_state_json()
-        print(f"Loaded Data from {STATE_JSON_PATH}.")
+        print(f"Loaded Data from {path}.")
         return loaded
-    if os.path.exists(CHARACTERISTIC_CSV_PATH):
+    # Старый CSV-сейв (до 0.2.5) бывает только у владельца.
+    if current_player_id() == OWNER_ID and os.path.exists(CHARACTERISTIC_CSV_PATH):
         loaded = load_characteristic()
         print(f"Loaded Data from {CHARACTERISTIC_CSV_PATH} (legacy fallback).")
         return loaded
@@ -243,11 +249,11 @@ def handle_stale_prompt() -> Literal["reload", "force", "cancel"]:
         return "cancel"  # safety guard
 
     # Load fresh для diff.
-    from google_sheets_db import GameStateRepo
+    import storage
     from sync_diff import diff_states, format_diff_brief, format_diff_cli, has_changes
 
     try:
-        fresh = GameStateRepo().load()
+        fresh = storage.state_repo().load()
     except Exception as e:  # noqa: BLE001
         print(f'\n⚠️ Не удалось загрузить fresh state для diff: {e}')
         print('Sheets недоступен — повторите попытку save позже.')
@@ -296,10 +302,10 @@ def handle_stale_prompt() -> Literal["reload", "force", "cancel"]:
             if confirm != 'yes':
                 print('Force отменён, возврат к меню выбора.')
                 continue
-            from google_sheets_db import GameStateRepo as _Repo
+            import storage
             state_dict = game.state.to_dict()
             try:
-                _Repo().save_safe(state_dict, expected_last_modified=None)
+                storage.state_repo().save_safe(state_dict, expected_last_modified=None)
             except Exception as e:  # noqa: BLE001
                 print(f'\n❌ Force save failed: {e}')
                 log_event('sync_conflict', source='cli', diff=diff_summary,
@@ -344,8 +350,7 @@ def save_characteristic() -> Literal["OK", "STALE"]:
     `load_characteristic()` для обратной совместимости и автомиграции на
     первом save — он будет удалён в 1.4.3.1 Legacy cleanup.
     """
-    from players import require_owner_storage
-    require_owner_storage("сохранение сейва")      # 4.53.1 — до хранения по игроку
+    import storage     # 4.53.2 — лист и файл текущего игрока
 
     if game.state is None:
         raise RuntimeError("game.state не инициализирован — вызови init_game_state() до save_characteristic().")
@@ -387,8 +392,8 @@ def save_characteristic() -> Literal["OK", "STALE"]:
     sheets_status: str = "OK"
     sheets_network_error = False
     try:
-        from google_sheets_db import GameStateRepo
-        sheets_status = GameStateRepo().save_safe(
+        import storage
+        sheets_status = storage.state_repo().save_safe(
             state_dict, expected_last_modified=game.state.last_modified
         )
     except Exception as e:  # noqa: BLE001 — best-effort sync
@@ -404,14 +409,25 @@ def save_characteristic() -> Literal["OK", "STALE"]:
     game.state.last_modified = state_dict.get('last_modified', game.state.last_modified)
 
     # Step 4: state.json write (1.4.3, 0.2.5).
+    from players import OWNER_ID, current_player_id
     try:
-        with open(STATE_JSON_PATH, mode='w', encoding='utf-8') as f:
+        local_file = storage.local_path(STATE_JSON_PATH, create_dir=True)   # 4.53.2
+        with open(local_file, mode='w', encoding='utf-8') as f:
             json.dump(state_dict, f, ensure_ascii=False, indent=2, default=_json_default)
     except PermissionError:
-        print(f"\nОшибка записи в файл '{STATE_JSON_PATH}'. "
-              "\nЗакройте файл и повторите попытку. Задержка 30 сек и повторный запуск.")
-        time.sleep(30)
-        return save_characteristic()  # retry
+        if current_player_id() != OWNER_ID:
+            # У другого игрока повтор с ожиданием не нужен: на сервере он держал
+            # бы запрос и заново писал в таблицу. Сейв в таблице уже есть.
+            print(f"[save] локальная копия не записана: нет доступа к '{storage.local_path(STATE_JSON_PATH)}'.")
+        else:
+            print(f"\nОшибка записи в файл '{storage.local_path(STATE_JSON_PATH)}'. "
+                  "\nЗакройте файл и повторите попытку. Задержка 30 сек и повторный запуск.")
+            time.sleep(30)
+            return save_characteristic()  # retry
+    except OSError as error:
+        # Папку игрока не создать, диск полон и т. п.: сохранение в таблицу уже
+        # прошло — не роняем его ошибкой локальной копии.
+        print(f"[save] локальная копия не записана: {error}")
 
     # Step 5: Snapshot для следующего STALE check'а.
     game.state.take_snapshot()

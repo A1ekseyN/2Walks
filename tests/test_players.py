@@ -139,34 +139,19 @@ def test_same_player_in_any_spelling_shares_one_state():
     assert normalize_player_id(OWNER_ID) == OWNER_ID         # владелец проходит своё же правило
 
 
-def test_storage_is_refused_for_non_owner(monkeypatch):
-    """До хранения по игроку (4.53.2) загрузка и сохранение за другого игрока
-    отказывают: иначе он получил бы сейв владельца, а сохранение затёрло бы
-    сейв владельца."""
-    import characteristics
-    import persistence
+def test_reload_is_still_refused_for_non_owner():
+    """После 4.53.2 сейв, шаги и история уже разделены по игрокам; перезагрузка
+    на веб-сервере — ещё нет (общий статус синхронизации, шаг 4.53.3), поэтому
+    за другого игрока она отказывает."""
     from web import sync as web_sync
 
     require_owner_storage('проверка')                        # владелец — можно
-    calls = []
-    monkeypatch.setattr(persistence, 'load_data_from_google_sheet_or_csv', lambda: calls.append('load') or {})
     with use_player('misha'):
-        with pytest.raises(RuntimeError, match='4.53.2'):
+        with pytest.raises(RuntimeError, match='4.53'):
             require_owner_storage('проверка')
-        with pytest.raises(RuntimeError, match='загрузка сейва'):
-            characteristics.init_game_state()
         game.state = GameState.default_new_game()
-        with pytest.raises(RuntimeError, match='сохранение сейва'):
-            persistence.save_characteristic()
         with pytest.raises(RuntimeError, match='перезагрузка сейва'):
             web_sync.try_reload_state()
-        with pytest.raises(RuntimeError, match='steps_log'):
-            characteristics.apply_steps_log_max_merge(game.state)
-        # Готовое состояние (тесты, будущий «новый игрок») принять можно.
-        game.state = None
-        injected = GameState.default_new_game()
-        assert characteristics.init_game_state(injected) is injected
-    assert calls == []
 
 
 def test_monkeypatch_works_with_state_property():

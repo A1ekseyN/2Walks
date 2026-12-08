@@ -18,7 +18,7 @@ Persistence (save_characteristic / load_characteristic / handle_stale_prompt) �
 from datetime import datetime
 from typing import Any, Optional
 
-from players import current_player_id, require_owner_storage
+from players import current_player_id
 from state import GameState
 
 
@@ -85,9 +85,6 @@ def init_game_state(state: Optional[GameState] = None) -> GameState:
     """
     if game.state is not None:
         return game.state
-    if state is None:
-        require_owner_storage("загрузка сейва")      # 4.53.1 — до хранения по игроку
-
     # 4.54.0.3 — предупреждение на старте, чтобы случайно не оставить DRY_RUN в проде.
     import settings
     if settings.dry_run:
@@ -275,12 +272,14 @@ def _backfill_longest_shift_from_history(state: GameState) -> None:
     """
     import json
     import os
+    import storage
     from config import HISTORY_FILE
-    if not os.path.exists(HISTORY_FILE):
+    history_file = storage.local_path(HISTORY_FILE)     # 4.53.2 — файл текущего игрока
+    if not os.path.exists(history_file):
         return
     try:
         max_hours = 0
-        with open(HISTORY_FILE, 'r', encoding='utf-8') as f:
+        with open(history_file, 'r', encoding='utf-8') as f:
             for line in f:
                 line = line.strip()
                 if not line:
@@ -311,15 +310,13 @@ def apply_steps_log_max_merge(state: GameState) -> None:
     Silent-fail при сетевой ошибке: если steps_log недоступен — оставляем
     state как есть. Лучше показать чуть-старое значение, чем падать.
     """
-    require_owner_storage("сверка со steps_log")   # 4.53.1 — журнал шагов пока общий
-
     # Lazy imports — google_sheets_db тянет gspread, не нужен в большинстве
     # тестов, плюс circular с persistence.
-    from google_sheets_db import StepsLogRepo
+    import storage
 
     today_str = datetime.now().strftime('%Y-%m-%d')
     try:
-        entries = StepsLogRepo().for_day(today_str)
+        entries = storage.steps_for_day(today_str)
     except Exception:
         return  # silent fail
 

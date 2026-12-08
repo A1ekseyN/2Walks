@@ -85,3 +85,13 @@ def _disable_triumphs_register_event_for_non_triumphs_tests(monkeypatch, request
     import triumphs
     monkeypatch.setattr(triumphs, 'register_event',
                         lambda state, event_type, **payload: [])
+
+
+@pytest.fixture(autouse=True)
+def _players_dir_in_tmp(monkeypatch, tmp_path_factory):
+    """4.53.2 — локальные файлы не-владельца (`players/<игрок>/`) во время тестов
+    пишутся во временную папку, а не в каталог проекта. Тест, которому нужна
+    своя папка, подменяет `storage.PLAYERS_DIR` сам."""
+    import storage
+    monkeypatch.setattr(storage, 'PLAYERS_DIR', str(tmp_path_factory.mktemp('players')))
+

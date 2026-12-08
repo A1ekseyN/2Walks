@@ -62,7 +62,7 @@ from functions_02 import (
     format_shift_length,
 )
 from skill_bonus import speed_skill_equipment_and_level_bonus
-from google_sheets_db import StepsLogRepo
+import storage
 from inventory import Wear_Equipped_Items
 from level import CharLevel
 from locations import icon_loc
@@ -223,10 +223,9 @@ def _persist_and_handle_stale(endpoint: str = "") -> Optional[str]:
             game.state.last_adventure_drop = None
         return None
     # Build brief diff для toast.
-    from google_sheets_db import GameStateRepo
     from sync_diff import diff_states, format_diff_brief, has_changes
     try:
-        fresh = GameStateRepo().load()
+        fresh = storage.state_repo().load()
     except Exception:  # noqa: BLE001
         fresh = {}
     snapshot = game.state.last_loaded_snapshot or {} if game.state else {}
@@ -250,12 +249,11 @@ def _stale_response() -> HTMLResponse:
     validator'ов. Double-load неэффективен (validator уже загружал для
     log_event), но STALE — rare event, оптимизация не критична.
     """
-    from google_sheets_db import GameStateRepo
     from sync_diff import diff_states, format_diff_brief, has_changes
     # Страница сейчас перезагрузится — эта загрузка обязана сходить в Sheets.
     invalidate_last_reload()
     try:
-        fresh = GameStateRepo().load()
+        fresh = storage.state_repo().load()
     except Exception:  # noqa: BLE001
         fresh = {}
     snapshot = game.state.last_loaded_snapshot or {} if game.state else {}
@@ -285,12 +283,11 @@ def _stale_response_full_page() -> HTMLResponse:
     Отличается от `_stale_response()`: тот возвращает фрагмент для HTMX swap,
     этот — full page для GET / навигации (F5, переход по адресу).
     """
-    from google_sheets_db import GameStateRepo
     from sync_diff import diff_states, format_diff_brief, has_changes
     # Страница сейчас перезагрузится — эта загрузка обязана сходить в Sheets.
     invalidate_last_reload()
     try:
-        fresh = GameStateRepo().load()
+        fresh = storage.state_repo().load()
     except Exception:  # noqa: BLE001
         fresh = {}
     snapshot = game.state.last_loaded_snapshot or {} if game.state else {}
@@ -349,10 +346,9 @@ def _stale_json_response() -> JSONResponse:
     интерпретируют stale=true как «попробуйте позже» — ретрай не делаем
     автоматически, чтобы не залить serverr.
     """
-    from google_sheets_db import GameStateRepo
     from sync_diff import diff_states, format_diff_brief, has_changes
     try:
-        fresh = GameStateRepo().load()
+        fresh = storage.state_repo().load()
     except Exception:  # noqa: BLE001
         fresh = {}
     snapshot = game.state.last_loaded_snapshot or {} if game.state else {}
@@ -916,7 +912,7 @@ def _apply_new_steps(steps_value: int, source: str = "web",
     # Пишем в Sheets первым — если упадёт, state не трогаем.
     log_ts = ts if ts is not None else datetime.now().timestamp()
     try:
-        StepsLogRepo().append(ts=log_ts, steps=steps_value, source=source)
+        storage.append_steps(ts=log_ts, steps=steps_value, source=source)
     except Exception as e:
         return StepsAppliedResult(
             applied=False,

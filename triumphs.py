@@ -844,10 +844,12 @@ def backfill_from_sheets_history(state) -> Optional[dict[str, int]]:
     if state is None:
         return None
     try:
-        from google_sheets_db import HistoryLogRepo
-        events = HistoryLogRepo().since(0)
+        import storage
+        events, total = storage.history_since_with_total(0)
     except Exception:  # noqa: BLE001 — Sheets unavailable / network error
         return None
     if not events:
-        return None
+        # Лист общий (4.53.2): у нового игрока своих событий нет, а чужие
+        # есть — это «добавить нечего», а не «историю не получили».
+        return {} if total > 0 else None
     return _replay_events_into_counters(state, events)

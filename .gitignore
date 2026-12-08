@@ -35,3 +35,6 @@ backup_before_*.json
 _bmad/
 _bmad-output/
 skills-lock.json
+
+# Локальные сейвы и история других игроков (4.53.2) — личные данные.
+players/

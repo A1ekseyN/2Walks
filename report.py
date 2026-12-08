@@ -196,8 +196,8 @@ def build_away_report(since_ts: float) -> list[dict]:
     if since_ts <= 0:
         return []  # legacy save без timestamp — не показываем report
     import history
-    from google_sheets_db import HistoryLogRepo
-    events = HistoryLogRepo().since(since_ts)
+    import storage
+    events = storage.history_since(since_ts)
     # 0.2.9b: только события ДРУГОГО интерфейса. Своё игрок видел сам; без этого
     # веб после перезапуска повторно показывал смену, завершённую в вебе же.
     # События без метки (записаны до 0.2.9b) показываем как раньше.
@@ -295,8 +295,8 @@ def read_recent_history(limit: Optional[int] = None) -> list[dict]:
     events: list[dict] = []
     # Primary — Sheets.
     try:
-        from google_sheets_db import HistoryLogRepo
-        events = HistoryLogRepo().since(0)
+        import storage
+        events = storage.history_since(0)
     except Exception:  # noqa: BLE001 — сеть / API / quota → fallback
         events = []
     # Fallback — local jsonl.
@@ -304,9 +304,10 @@ def read_recent_history(limit: Optional[int] = None) -> list[dict]:
         import json
         import os
         from config import HISTORY_FILE
-        if os.path.exists(HISTORY_FILE):
+        history_file = storage.local_path(HISTORY_FILE)     # 4.53.2 — файл текущего игрока
+        if os.path.exists(history_file):
             try:
-                with open(HISTORY_FILE, 'r', encoding='utf-8') as f:
+                with open(history_file, 'r', encoding='utf-8') as f:
                     for line in f:
                         line = line.strip()
                         if not line:

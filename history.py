@@ -32,7 +32,7 @@ import time
 from datetime import datetime
 from typing import Any, Optional
 
-from config import DEFAULT_USER_ID, HISTORY_FILE
+from config import HISTORY_FILE
 from players import current_player_id
 
 
@@ -78,7 +78,9 @@ def _build_event(event_type: str, payload: dict[str, Any]) -> dict[str, Any]:
 def _write_local(event: dict[str, Any]) -> None:
     """Append event в локальный JSONL. Sync, защита от падения игры при I/O ошибке."""
     try:
-        with open(HISTORY_FILE, 'a', encoding='utf-8') as f:
+        import storage
+        path = storage.local_path(HISTORY_FILE, create_dir=True)    # 4.53.2 — файл текущего игрока
+        with open(path, 'a', encoding='utf-8') as f:
             f.write(json.dumps(event, ensure_ascii=False) + '\n')
     except OSError as e:
         # Не валим игру — печатаем warning. Sheets-часть всё ещё может
@@ -93,8 +95,8 @@ def _write_sheets(event: dict[str, Any]) -> None:
     Re-sync missed events на восстановление Sheets — 4.6.3.
     """
     try:
-        from google_sheets_db import HistoryLogRepo
-        HistoryLogRepo().append(event)
+        import storage
+        storage.append_history(event)
     except Exception:
         # Silent — игра продолжает, лог есть локально.
         pass

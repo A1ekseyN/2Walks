@@ -37,6 +37,10 @@ from triumphs import (
 )
 from triumphs_data import CATEGORIES, SEALS, TRIUMPHS
 
+def _history_file() -> str:
+    """Локальный файл истории текущего игрока (4.53.2)."""
+    import storage
+    return storage.local_path(HISTORY_FILE)
 
 _SEP = '═' * 60
 _PINNED_CAP = 3
@@ -69,10 +73,10 @@ def _check_first_launch_backfill_prompt(state) -> bool:
     """
     if state.triumphs_backfill_dismissed:
         return False
-    if not os.path.exists(HISTORY_FILE):
+    if not os.path.exists(_history_file()):
         return False
     try:
-        size = os.path.getsize(HISTORY_FILE)
+        size = os.path.getsize(_history_file())
     except OSError:
         return False
     if size == 0:
@@ -82,7 +86,7 @@ def _check_first_launch_backfill_prompt(state) -> bool:
         return False
 
     try:
-        with open(HISTORY_FILE, 'r', encoding='utf-8') as f:
+        with open(_history_file(), 'r', encoding='utf-8') as f:
             event_count = sum(1 for _ in f if _.strip())
     except OSError:
         event_count = 0
@@ -129,7 +133,7 @@ def _do_backfill_local(state) -> None:
     """Backfill через local jsonl. Используется в first-launch prompt
     (legacy behavior) и как fallback в [b] menu option."""
     print(f'\n{Fore.LIGHTBLUE_EX}🔄 Сканирую local history.jsonl...{Style.RESET_ALL}')
-    feedback = backfill_from_history(state, history_jsonl_path=HISTORY_FILE)
+    feedback = backfill_from_history(state, history_jsonl_path=_history_file())
     _print_feedback(feedback, 'local jsonl')
     try:
         from persistence import save_characteristic
@@ -153,7 +157,7 @@ def _do_backfill_sheets(state) -> None:
         # машины. После 6.17 он безопасен: пересчёт только добавляет.
         print(f'{Fore.LIGHTYELLOW_EX}⚠ Sheets недоступен — '
               f'fallback на local jsonl.{Style.RESET_ALL}')
-        feedback = backfill_from_history(state, history_jsonl_path=HISTORY_FILE)
+        feedback = backfill_from_history(state, history_jsonl_path=_history_file())
         _print_feedback(feedback, 'local fallback')
     elif feedback:
         _print_feedback(feedback, 'Sheets cross-device')

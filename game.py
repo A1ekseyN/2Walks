@@ -30,7 +30,7 @@ from functions import (
     status_bar,
 )
 from forge import forge_check_done
-from google_sheets_db import GameStateRepo, StepsLogRepo
+import storage
 from gym import skill_training_check_done
 from inventory import inventory_menu
 from level import CharLevel
@@ -104,7 +104,7 @@ def play():
                     if choice == 'force':
                         # Force уже записал Sheets и обновил snapshot.
                         # steps_log append — для consistency с обычным OK flow.
-                        StepsLogRepo().append(
+                        storage.append_steps(
                             ts=steps_log_ts(state),  # 6.1 — в корзину дня состояния
                             steps=state.steps.today,
                             source='manual',
@@ -113,7 +113,7 @@ def play():
                     # cancel — возвращаем STALE наверх.
                     return "STALE"
                 # OK — обычный append в steps_log.
-                StepsLogRepo().append(
+                storage.append_steps(
                     ts=steps_log_ts(state),  # 6.1 — в корзину дня состояния
                     steps=state.steps.today,
                     source='manual',
@@ -140,7 +140,7 @@ def play():
                 # удерживающие ссылку, видят новые данные без rebind.
                 # 6.3 — пустой ответ (окно между clear и update чужого save)
                 # не применяем: update_from_dict({}) сбросил бы персонажа.
-                if not apply_loaded_state(state, GameStateRepo().load()):
+                if not apply_loaded_state(state, storage.state_repo().load()):
                     print('\n⚠️ Google Sheets вернул пустое состояние — загрузка '
                           'пропущена, текущее состояние сохранено. Попробуй ещё раз.')
 
