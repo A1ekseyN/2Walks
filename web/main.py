@@ -2145,6 +2145,9 @@ def _build_v2_gym_view(state, context: dict) -> dict:
             continue
         groups.append({
             "key": group_key, "emoji": emoji, "title": title, "skills": skills,
+            # Картинка группы в заголовке (0.3.0a) — квадрат во всю рамку, как
+            # портрет вакансии; нет файла — эмодзи.
+            "img": _v2_asset(f"gym-group-{group_key}"),
             "ready": any(s["ready"] for s in skills),
             "in_training": any(s["in_training"] for s in skills),
         })
@@ -3115,12 +3118,12 @@ import math
 # Медали категорий на экране «Достижения» (0.2.9a): категория → (файл символа,
 # цвет диска). Часть символов — общие значки интерфейса, часть — свои `cat-*`.
 _V2_TRIUMPH_MEDALS: dict[str, tuple[str, str]] = {
-    "steps": ("icon-steps", "#cfe9ff"), "adventures": ("cat-adventures", "#d6f2c4"),
+    "steps": ("cat-steps", "#cfe9ff"), "adventures": ("cat-adventures", "#d6f2c4"),
     "drops": ("cat-drops", "#e6dcff"), "gym": ("cat-gym", "#dfe6f4"),
-    "work": ("cat-work", "#f4e2c4"), "energy": ("icon-energy", "#fff3bf"),
-    "progression": ("icon-level", "#d9e4ff"), "streak": ("icon-streak", "#ffe6c2"),
+    "work": ("cat-work", "#f4e2c4"), "energy": ("cat-energy", "#fff3bf"),
+    "progression": ("cat-progression", "#d9e4ff"), "streak": ("cat-streak", "#ffe6c2"),
     "bank": ("cat-bank", "#d8f0ea"), "forge": ("cat-forge", "#ffe0cc"),
-    "money": ("icon-money", "#e2f4c8"), "collection": ("item-backpack", "#d7ecff"),
+    "money": ("cat-money", "#e2f4c8"), "collection": ("cat-collection", "#d7ecff"),
 }
 
 

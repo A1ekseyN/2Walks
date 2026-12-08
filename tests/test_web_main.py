@@ -11001,11 +11001,11 @@ def test_v2_triumphs_categories_show_progress_medals(tmp_path, monkeypatch):
         plain = client.get("/status", headers=_V2_TR).text
         assert 'class="tr-medal' not in plain and 'vac-art-gym' in plain
         monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
-        (tmp_path / "icon-steps.svg").write_text("<svg/>", encoding="utf-8")
+        (tmp_path / "cat-steps.svg").write_text("<svg/>", encoding="utf-8")
         (tmp_path / "cat-drops.svg").write_text("<svg/>", encoding="utf-8")
         body = client.get("/status", headers=_V2_TR).text
     steps = body.split('data-remember-id="steps"', 1)[1].split('</summary>', 1)[0]
-    assert 'tr-medal tr-medal-gold' in steps and 'icon-steps.svg' in steps
+    assert 'tr-medal tr-medal-gold' in steps and 'cat-steps.svg' in steps
     drops = body.split('data-remember-id="drops"', 1)[1].split('</summary>', 1)[0]
     assert 'tr-medal tr-medal-grey' in drops and 'cat-drops.svg' in drops
     gym = body.split('data-remember-id="gym"', 1)[1].split('</summary>', 1)[0]
@@ -12273,4 +12273,30 @@ def test_deleted_sheet_means_from_zero_even_with_local_copy(monkeypatch, tmp_pat
         assert client.get("/status", headers=_hdr("home", _SECOND)).status_code == 200
         with _use_player(_SECOND):
             assert game.state.money == 0 and game.state.last_modified == 0.0
+
+
+def test_v2_gym_group_header_shows_picture_when_present(tmp_path, monkeypatch):
+    """Заголовок группы навыков: есть картинка `gym-group-<группа>` — она во всю
+    рамку; нет — эмодзи, как раньше."""
+    import web.main as wm
+    _setup_state()
+    with TestClient(app) as client:
+        page = client.get("/status", headers={"X-2Walks-UI": "v2:gym"}).text
+        assert "gym-group-" not in page and "💪" in page
+        monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+        (tmp_path / "gym-group-body.webp").write_bytes(b"x")
+        page = client.get("/status", headers={"X-2Walks-UI": "v2:gym"}).text
+        assert 'vac-art vac-art-gym"><img src="/static/v2/img/gym-group-body.webp' in page
+        assert "gym-group-steps" not in page          # у группы без картинки — эмодзи
+
+
+def test_every_gym_group_has_a_picture_on_disk():
+    """У каждой группы из `_V2_GYM_GROUPS` есть своя картинка: новая группа без
+    картинки стояла бы с эмодзи среди нарисованных."""
+    from pathlib import Path
+
+    import web.main as wm
+    folder = Path(wm.__file__).parent / "static" / "v2" / "img"
+    missing = [key for key, *_ in wm._V2_GYM_GROUPS if not list(folder.glob(f"gym-group-{key}.*"))]
+    assert missing == []
 

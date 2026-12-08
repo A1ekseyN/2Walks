@@ -49,7 +49,7 @@
 {% else %}
     {# Смены нет: вакансии. Раскрыта одна за раз (атрибут name у <details>);
        в раскрытой — выбор часов и кнопка старта. #}
-    <section class="vacancies">
+    <section class="vacancies" data-list="work">
         {% for v in w.vacancies %}
         <details class="card vacancy" name="vacancy">
             <summary>

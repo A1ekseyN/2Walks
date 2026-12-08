@@ -656,8 +656,11 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
     font-size: 13px;
     font-weight: 900;
     white-space: nowrap;
+    /* Тень-«подставка», как у остальных плашек (голубая в Спортзале, зелёная в
+       Достижениях задают свою). */
+    box-shadow: 0 2px 0 #c98a00, 0 4px 10px rgba(201, 138, 0, 0.25);
 }
-.vac-max-none { background: #e3ddcd; color: var(--muted); }
+.vac-max-none { background: #e3ddcd; color: var(--muted); box-shadow: 0 2px 0 #c9c1ac, 0 4px 10px rgba(92, 74, 30, 0.1); }
 .vac-open { padding: 4px 14px 14px; border-top: 2px solid var(--card-line); padding-top: 12px; }
 .vacancy[open] > summary { background: #fffaf0; }
 
@@ -1121,7 +1124,7 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
     background: radial-gradient(circle at 35% 28%, #ffffff, var(--medal-bg, #e9edf4));
     border: 2px solid var(--rim-line);
 }
-.tr-medal-disc img { width: 28px; height: 28px; object-fit: contain; }
+.tr-medal-disc img { width: 30px; height: 30px; object-fit: contain; }
 .tr-cat-list { padding: 4px 14px 10px; border-top: 2px solid var(--card-line); background: #fffaf0; }
 .tr-row { display: grid; gap: 6px; padding: 10px 0; border-top: 2px solid var(--card-line); min-width: 0; }
 .tr-row:first-child { border-top: 0; }
@@ -1647,3 +1650,48 @@ body.reloading #save-overlay { opacity: 1; transition: none; }
 }
 .auth-version { margin: 14px 0 0; text-align: center; color: rgba(255, 255, 255, 0.8); font-size: 12px; }
 
+/* ---------- Ставки и цены в списках — столбцами ---------- */
+/* Значения одного вида стоят друг под другом во всех строках списка: шаги под
+   шагами, энергия под энергией. Раньше значения шли подряд, и «10.00 $/ч»,
+   будучи длиннее «2.00 $/ч», сдвигало всё, что правее. Ширины столбцов заданы
+   числом (в em — сжимаются вместе со шрифтом на узком телефоне), а не берутся
+   от содержимого, поэтому совпадают у всех записей. Столбцы стоят плотно и
+   прижаты влево (решение владельца: на всю ширину строки выглядело разреженно);
+   ширина — под самое длинное значение с небольшим зазором. */
+
+/* «Работа»: ставки занимают всю ширину под названием, плашка часов — в строке
+   названия. Иначе ширина ставок зависела бы от плашки («до 6 ч» / «нет
+   ресурсов»), и столбцы у разных вакансий разъезжались бы. */
+[data-list="work"] .vacancy > summary {
+    display: grid;
+    grid-template-columns: 56px minmax(0, 1fr) auto;
+    grid-template-areas: "art title badge" "art rates rates";
+    column-gap: 12px;
+    row-gap: 4px;
+    align-items: center;
+}
+[data-list="work"] .vac-art { grid-area: art; width: 56px; }
+[data-list="work"] .vac-body { display: contents; }
+[data-list="work"] .vac-title { grid-area: title; min-width: 0; align-self: end; }
+[data-list="work"] .vac-max { grid-area: badge; align-self: end; }
+[data-list="work"] .vac-rates {
+    grid-area: rates;
+    align-self: start;
+    display: grid;
+    grid-template-columns: 7.4em 6.3em auto;
+    gap: 0;
+    font-size: clamp(11.5px, 3.4vw, 13px);
+}
+
+/* «Приключение», список прогулок: шаги, энергия, время. */
+[data-list="walks"] .walk-rates { display: grid; grid-template-columns: 5.8em 3.8em auto; gap: 0; }
+
+/* «Спортзал», цена навыка: шаги, энергия, деньги, время (время — к правому краю). */
+.skill-rates { display: grid; grid-template-columns: 6em 3.8em 7.8em minmax(0, 1fr); gap: 0; }
+.skill-rates > span:last-child { justify-self: end; }
+
+/* Узкий телефон: «Экспедитор» и плашка «нет ресурсов» в одной строке не
+   помещаются — плашка становится мельче. */
+@media (max-width: 360px) {
+    [data-list="work"] .vac-max-none { padding: 3px 7px; font-size: 11px; }
+}

@@ -183,7 +183,7 @@
     {{ map_block }}
     {# Прогулки нет: список. Раскрыта одна за раз (как вакансии на «Работе»);
        в раскрытой — шансы на находку и кнопка с ценой. Запертые не раскрываются. #}
-    <section class="vacancies">
+    <section class="vacancies" data-list="walks">
         {% for w in a.walks %}
         {% if w.locked %}
         <div class="card walk-locked">

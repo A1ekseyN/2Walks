@@ -39,7 +39,7 @@
     {% for grp in g.groups %}
     <details class="card vacancy gym-group" name="gym-group" data-remember="gym-group" data-remember-id="{{ grp.key }}">
         <summary>
-            <span class="vac-art vac-art-gym"><span aria-hidden="true">{{ grp.emoji|v2icons }}</span></span>
+            <span class="vac-art vac-art-gym">{% if grp.img %}<img src="{{ grp.img }}" alt="">{% else %}<span aria-hidden="true">{{ grp.emoji|v2icons }}</span>{% endif %}</span>
             <span class="vac-body">
                 <span class="vac-title">{{ grp.title }}</span>
                 <span class="vac-rates">
