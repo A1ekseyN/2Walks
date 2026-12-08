@@ -18,7 +18,7 @@ Persistence (save_characteristic / load_characteristic / handle_stale_prompt) �
 from datetime import datetime
 from typing import Any, Optional
 
-from players import current_player_id
+from players import OWNER_ID, current_player_id
 from state import GameState
 
 
@@ -74,7 +74,48 @@ class _GameContainer:
 game = _GameContainer()
 
 
-def init_game_state(state: Optional[GameState] = None) -> GameState:
+def ensure_player_loaded() -> GameState:
+    """Состояние текущего игрока; если оно ещё не в памяти — загрузить (4.53.4).
+
+    Владелец загружается на старте процесса, остальные — при первом обращении.
+    У игрока без сейва (листа в таблице ещё нет) получается игра с нуля, и он
+    вносится в список игроков; его лист появится с первым сохранением.
+
+    Сбой чтения таблицы у не-владельца — исключение, а не «игра с нуля»: иначе
+    при обрыве сети игрок с сейвом увидел бы пустого персонажа.
+    """
+    if game.state is not None:
+        return game.state
+    if current_player_id() == OWNER_ID:
+        return init_game_state()
+    import storage
+    repo = storage.state_repo()
+    loaded = repo.load()
+    if not loaded:
+        # Пустой ответ — ещё не «сейва нет»: если у листа есть метка времени,
+        # сейв существует, а чтение не удалось. Начинать поверх него с нуля нельзя.
+        if repo.load_meta() > 0:
+            raise RuntimeError("таблица вернула пустой сейв при существующем листе")
+        # Листа нет — сейва нет, игра с нуля. Локальная копия (`players/<игрок>/`)
+        # здесь НЕ читается: иначе сейв, который владелец сбросил удалением
+        # листа, возвращался бы из неё.
+        loaded = {}
+    try:
+        state = init_game_state(loaded=loaded)
+    except Exception:
+        # init кладёт состояние в контейнер рано; недозагруженное состояние
+        # следующий запрос принял бы за готовое.
+        game.state = None
+        raise
+    try:
+        storage.register_current_player()
+    except Exception as error:  # noqa: BLE001 — список игроков справочный, игре не мешает
+        print(f"Не удалось внести игрока в список игроков: {error}")
+    return state
+
+
+def init_game_state(state: Optional[GameState] = None,
+                    loaded: Optional[dict] = None) -> GameState:
     """Идемпотентная инициализация игрового состояния.
 
     Вызывается в начале `__main__` (CLI) или из FastAPI startup hook.
@@ -97,8 +138,10 @@ def init_game_state(state: Optional[GameState] = None) -> GameState:
 
     # Lazy import: persistence импортирует `game` из этого модуля → circular
     # на module level, lazy внутри функции безопасно.
-    from persistence import load_data_from_google_sheet_or_csv
-    loaded = load_data_from_google_sheet_or_csv()
+    # `loaded` передаёт `ensure_player_loaded` — он уже прочитал сейв игрока.
+    if loaded is None:
+        from persistence import load_data_from_google_sheet_or_csv
+        loaded = load_data_from_google_sheet_or_csv()
     s = GameState.from_dict(loaded)
 
     # 4.2 — Capture prior_timestamp_last_enter (= last save time). Используется

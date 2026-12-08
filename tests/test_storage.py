@@ -432,3 +432,26 @@ def test_all_routes_are_serialized():
     assert yielding == []
     with_deps = [r.path for r in routes if r.dependant.dependencies]
     assert with_deps == []                    # синхронная зависимость тоже ушла бы в пул потоков
+
+
+# ----- 4.53.4: список игроков -----
+
+def test_register_current_player(monkeypatch):
+    """Игрок вносится в список один раз; уже внесённый и владелец — нет."""
+    from google_sheets_db import PlayersRepo
+    listed: list[str] = []
+    reads = {"n": 0}
+
+    def fake_all(self):
+        reads["n"] += 1
+        return [{'id': p, 'created_ts': 0.0, 'created': ''} for p in listed]
+
+    monkeypatch.setattr(PlayersRepo, 'all', fake_all)
+    monkeypatch.setattr(PlayersRepo, 'add', lambda self, player_id, created_ts: listed.append(player_id))
+    assert storage.register_current_player() is False and reads["n"] == 0     # владелец: список не читается
+    with use_player('misha'):
+        assert storage.register_current_player() is True
+        assert storage.register_current_player() is False                     # уже в списке
+    assert listed == ['misha']
+    assert [p['id'] for p in storage.known_players()] == ['misha']
+

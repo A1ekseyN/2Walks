@@ -24,6 +24,8 @@
 <header class="topbar topbar-screen">
     <a class="back" href="/" aria-label="Назад на главный экран"><span aria-hidden="true">‹</span></a>
     <h1 class="screen-title">{{ title }}</h1>
+    {# Пометка второго сейва на каждом экране: переключатель есть только на главном. #}
+    {% if save_is_new %}<a class="save-mark" href="/">С нуля</a>{% endif %}
 </header>
 <div class="resbar" aria-label="Ресурсы">
     <span class="res">{{ mini("🏃") }} {{ "{:,}".format(state.steps.can_use).replace(",", " ") }} / {{ "{:,}".format(max_steps).replace(",", " ") }}</span>

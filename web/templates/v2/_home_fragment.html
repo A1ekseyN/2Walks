@@ -10,9 +10,21 @@
     <a class="logo" href="/" aria-label="2Walks">
         {% if v2.logo %}<img src="{{ v2.logo }}" alt="2Walks">{% else %}<span class="logo-2">2</span><span class="logo-w">Walks</span> <span class="logo-shoe" aria-hidden="true">👟</span>{% endif %}
     </a>
-    {% if triumphs_view.title %}
-    <span class="title-badge"><span aria-hidden="true">👑</span> {{ triumphs_view.title }}</span>
-    {% endif %}
+    <span class="topbar-side">
+        {% if triumphs_view.title %}
+        <span class="title-badge"><span aria-hidden="true">👑</span> {{ triumphs_view.title }}</span>
+        {% endif %}
+        {# Переключатель сейвов владельца (4.53.4): основной ↔ игра с нуля. Обычная
+           форма (не htmx) — полная загрузка страницы уже для другого сейва. #}
+        <form class="save-switch-form" method="post" action="{{ v2.save.action }}">
+            <button type="submit" class="save-switch{% if v2.save.is_new %} is-new{% endif %}" role="switch"
+                    aria-checked="{{ 'true' if v2.save.is_new else 'false' }}"
+                    aria-label="Сейв: {{ 'с нуля' if v2.save.is_new else 'основной' }}. Переключить">
+                <span class="save-switch-label">{{ 'С нуля' if v2.save.is_new else 'Основной' }}</span>
+                <span class="save-switch-track" aria-hidden="true"><span class="save-switch-knob"></span></span>
+            </button>
+        </form>
+    </span>
 </header>
 
 {% include "v2/_notices.html" %}

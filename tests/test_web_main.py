@@ -6707,7 +6707,7 @@ def test_v2_home_uses_async_reload_and_shared_guard():
         body = client.get("/").text
     assert 'hx-get="/reload"' in body
     assert 'class="screen-home reloading"' in body
-    assert '''hx-headers='{"X-2Walks-UI": "v2"}\'''' in body
+    assert '''hx-headers='{"X-2Walks-UI": "v2", "X-2Walks-Save": "alex"}\'''' in body
     assert 'let mutationInFlight = false;' in body
     assert 'function formatRemaining(seconds)' in body
     assert 'id="save-overlay"' in body
@@ -11993,4 +11993,284 @@ def test_v2_map_window_closes_on_action_and_cleans_up():
     assert 'mapCardAt' not in js and 'is-top' not in js and '.is-top' not in css
     assert 'cursor: pointer' in css.split('\n.adv-backdrop {', 1)[1].split('}', 1)[0]
     assert 'opened.contains(tapAnchor.el)' in js
+
+
+# ----- 4.53.4: второй сейв владельца («с нуля») и переключатель -----
+
+from config import OWNER_SECOND_SAVE_ID as _SECOND
+from players import OWNER_ID as _OWNER
+from players import use_player as _use_player
+
+
+def _new_save_client(client):
+    client.cookies.set("2walks_save", _SECOND)
+    return client
+
+
+def _hdr(screen: str, player: str) -> dict:
+    return {"X-2Walks-UI": "v2" if screen == "home" else f"v2:{screen}", "X-2Walks-Save": player}
+
+
+def test_save_switch_sets_and_clears_cookie():
+    """`POST /save/new` ставит cookie второго сейва, `POST /save/main` снимает;
+    оба возвращают на главный. Неизвестный сейв — 404. GET сейв не переключает
+    (ссылку браузер может загрузить заранее сам)."""
+    _setup_state()
+    with TestClient(app) as client:
+        r = client.post("/save/new", follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == "/"
+        assert f"2walks_save={_SECOND}" in r.headers["set-cookie"]
+        assert "HttpOnly" in r.headers["set-cookie"]
+        r = client.post("/save/main", follow_redirects=False)
+        assert r.status_code == 303
+        assert "Max-Age=0" in r.headers["set-cookie"]
+        assert client.post("/save/other", follow_redirects=False).status_code == 404
+        assert client.get("/save/new", follow_redirects=False).status_code == 405
+
+
+def test_new_save_starts_from_zero_and_does_not_touch_main_save():
+    """Первое обращение ко второму сейву создаёт игру с нуля; основной сейв при
+    этом не меняется, а действие во втором сейве в основной не попадает."""
+    main = GameState.default_new_game()
+    main.money = 5000.0
+    main.gym.stamina = 7
+    main.steps.today = 9000
+    _setup_state(main)
+    with TestClient(app) as client:
+        assert "5 000.00" in client.get("/status", headers=_V2_HEADERS).text
+        _new_save_client(client)
+        body = client.get("/", headers=_V2_HEADERS).text
+        assert 'class="save-switch is-new"' in body and 'action="/save/main"' in body
+        assert f'"X-2Walks-Save": "{_SECOND}"' in body
+        with _use_player(_SECOND):
+            fresh = game.state
+            assert fresh is not None and fresh is not main
+            assert fresh.money == 0 and fresh.gym.stamina == 0 and fresh.inventory == []
+            assert fresh.char_level.level == 0 and fresh.energy == 50
+        r = client.post("/web/steps", data={"steps": "3000"}, headers=_hdr("home", _SECOND))
+        assert r.status_code == 200
+        with _use_player(_SECOND):
+            assert game.state.steps.today == 3000
+        assert game.state is main and main.steps.today == 9000 and main.money == 5000.0
+        client.cookies.clear()
+        body = client.get("/", headers=_V2_HEADERS).text
+        assert 'class="save-switch"' in body and 'action="/save/new"' in body
+        assert f'"X-2Walks-Save": "{_OWNER}"' in body
+
+
+def test_new_save_has_bank_and_forge_locked_and_every_screen_renders():
+    """У игрока с нуля Банк и Кузница закрыты, остальные локации — нет; ни один
+    экран не падает на пустом сейве, и на каждом экране есть пометка сейва."""
+    _setup_state()
+    with TestClient(app) as client:
+        _new_save_client(client)
+        from web.main import (_V2_SCREENS, _build_adventure_view, _build_bank_view,
+                              _build_forge_view)
+        for screen in _V2_SCREENS:
+            r = client.get("/status", headers=_hdr(screen, _SECOND))
+            assert r.status_code == 200, screen
+            if screen != "home":
+                assert 'class="save-mark"' in r.text, screen
+        with _use_player(_SECOND):
+            fresh = game.state
+            assert _build_bank_view(fresh)["locked_reason"]
+            assert _build_forge_view(fresh)["locked"] is True
+            assert _build_adventure_view(fresh)["adventures"][0]["locked"] is False
+        assert "bank-locked" in client.get("/status", headers=_hdr("bank", _SECOND)).text
+        assert "bank-locked" in client.get("/status", headers=_hdr("forge", _SECOND)).text
+        # Основной сейв пометки не показывает.
+        client.cookies.clear()
+        assert 'class="save-mark"' not in client.get("/status", headers=_hdr("work", _OWNER)).text
+
+
+def test_first_day_from_zero_can_be_played():
+    """Первый день с нуля проходится: шаги → смена сторожем → зарплата →
+    первая тренировка → первая прогулка. Всё через те же адреса, что жмёт игрок."""
+    from datetime import timedelta
+    _setup_state()
+    with TestClient(app) as client:
+        _new_save_client(client)
+        h = _hdr("home", _SECOND)
+        assert client.post("/web/steps", data={"steps": "12000"}, headers=h).status_code == 200
+        with _use_player(_SECOND):
+            st = game.state
+            assert st.steps.today == 12000 and st.money == 0
+        # Смена: сторож, 6 часов (200 шагов и 4 энергии в час, 2 $ в час).
+        r = client.post("/web/work/start", data={"work_type": "watchman", "hours": "6"}, headers=h)
+        assert r.status_code == 200
+        with _use_player(_SECOND):
+            assert st.work.active is True and st.work.hours == 6
+            st.work.end = datetime.now() - timedelta(seconds=1)      # смена закончилась
+        client.get("/status", headers=h)                             # финализация
+        with _use_player(_SECOND):
+            assert st.work.active is False and st.money == 12.0
+        # Первая тренировка: 1000 шагов, 5 энергии, 10 $ — денег со смены хватает.
+        r = client.post("/web/gym/start", data={"skill_name": "stamina"}, headers=h)
+        assert r.status_code == 200
+        with _use_player(_SECOND):
+            assert st.training.active is True and st.money == 2.0
+        # Первая прогулка: 2500 шагов, 10 энергии.
+        r = client.post("/web/adventure/start", data={"adv_name": "walk_easy"}, headers=h)
+        assert r.status_code == 200
+        with _use_player(_SECOND):
+            assert st.adventure.active is True
+            assert 11 <= st.energy <= 13          # 50 − 24 − 5 − 10, плюс восстановление за время теста
+        assert game.state.steps.today == 0 and game.state.work.active is False   # основной не тронут
+
+
+def test_unknown_cookie_value_is_the_owner():
+    """Допустимое значение cookie одно; с любым другим запрос идёт за владельца
+    и нового игрока не создаёт."""
+    _setup_state()
+    with TestClient(app) as client:
+        client.cookies.set("2walks_save", "hacker")
+        assert client.get("/status", headers=_V2_HEADERS).status_code == 200
+        assert game.loaded_player_ids() == [_OWNER]
+
+
+@pytest.mark.parametrize("cookie_player,page_player", [(_SECOND, _OWNER), (_OWNER, _SECOND)])
+def test_page_of_other_save_is_reloaded_instead_of_acting(cookie_player, page_player):
+    """Страница открыта для одного сейва, а выбран уже другой (переключили в
+    другой вкладке): действие не выполняется, страница перезагружается. В обе
+    стороны — иначе действие со страницы «с нуля» ушло бы в основной сейв."""
+    main = GameState.default_new_game()
+    _setup_state(main)
+    with TestClient(app) as client:
+        if cookie_player != _OWNER:
+            _new_save_client(client)
+        r = client.post("/web/steps", data={"steps": "4000"}, headers=_hdr("home", page_player))
+        assert r.headers.get("HX-Refresh") == "true" and r.text == ""
+        assert main.steps.today == 0
+        assert game.loaded_player_ids() == [_OWNER]              # второй сейв не загружался и не менялся
+
+
+def test_old_interface_page_also_names_its_save():
+    """Старый интерфейс тоже называет свой сейв в запросах (та же защита от
+    «чужой вкладки») и показывает пометку второго сейва."""
+    _setup_state()
+    with TestClient(app) as client:
+        body = client.get("/classic").text
+        assert f"""hx-headers='{{"X-2Walks-Save": "{_OWNER}"}}'""" in body and "Сейв «С нуля»" not in body
+        _new_save_client(client)
+        body = client.get("/classic").text
+        assert f"""hx-headers='{{"X-2Walks-Save": "{_SECOND}"}}'""" in body and "Сейв «С нуля»" in body
+
+
+def test_new_save_load_failure_is_503_and_switch_back_still_works(monkeypatch):
+    """Сейв второго игрока не прочитан (сеть) — это отказ, а не «игра с нуля»
+    поверх существующего сейва; вернуться к основному можно. Запрос страницы
+    (htmx) получает команду перезагрузиться — так игрок увидит сообщение."""
+    from google_sheets_db import GameStateRepo
+    _setup_state()
+
+    def failing_load(self):
+        if self.sheet_name.endswith(_SECOND):
+            raise RuntimeError("нет сети")
+        return game.state.to_dict()
+
+    monkeypatch.setattr(GameStateRepo, "load", failing_load)
+    with TestClient(app) as client:
+        _new_save_client(client)
+        r = client.get("/")
+        assert r.status_code == 503 and 'action="/save/main"' in r.text
+        r = client.get("/status", headers={**_hdr("home", _SECOND), "HX-Request": "true"})
+        assert r.status_code == 200 and r.headers.get("HX-Refresh") == "true"
+        with _use_player(_SECOND):
+            assert game.state is None
+        assert client.post("/save/main", follow_redirects=False).status_code == 303
+        assert client.get("/healthz").status_code == 200            # проверка живости от сейва не зависит
+
+
+def test_empty_read_of_existing_save_does_not_start_from_zero(monkeypatch):
+    """Пустой ответ при существующем листе (у листа есть метка времени) — отказ,
+    а не игра с нуля."""
+    from google_sheets_db import GameStateRepo
+    _setup_state()
+    monkeypatch.setattr(GameStateRepo, "load",
+                        lambda self: {} if self.sheet_name.endswith(_SECOND) else game.state.to_dict())
+    monkeypatch.setattr(GameStateRepo, "load_meta",
+                        lambda self: 500.0 if self.sheet_name.endswith(_SECOND) else 0.0)
+    with TestClient(app) as client:
+        _new_save_client(client)
+        assert client.get("/").status_code == 503
+        with _use_player(_SECOND):
+            assert game.state is None
+
+
+def test_half_loaded_state_is_dropped(monkeypatch):
+    """Загрузка упала на середине (состояние уже лежало в памяти): оно
+    выбрасывается, следующий запрос загружает заново, а не играет недозагруженным."""
+    import characteristics
+    _setup_state()
+    calls = {"n": 0}
+    real = characteristics.apply_steps_log_max_merge
+
+    def flaky(state):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("сбой посреди загрузки")
+        return real(state)
+
+    with TestClient(app) as client:
+        _new_save_client(client)
+        monkeypatch.setattr(characteristics, "apply_steps_log_max_merge", flaky)
+        assert client.get("/").status_code == 503
+        with _use_player(_SECOND):
+            assert game.state is None
+        assert client.get("/").status_code == 200
+        with _use_player(_SECOND):
+            assert game.state is not None
+
+
+def test_new_save_loads_existing_sheet(monkeypatch):
+    """Если у второго сейва уже есть лист — загружается он, а не игра с нуля."""
+    from google_sheets_db import GameStateRepo
+    _setup_state()
+    saved = GameState.default_new_game()
+    saved.money = 42.0
+    saved.date_last_enter = str(datetime.now().date())
+    saved.last_modified = 10.0
+    blob = saved.to_dict()
+    monkeypatch.setattr(GameStateRepo, "load",
+                        lambda self: dict(blob) if self.sheet_name.endswith(_SECOND) else game.state.to_dict())
+    with TestClient(app) as client:
+        _new_save_client(client)
+        assert client.get("/status", headers=_hdr("home", _SECOND)).status_code == 200
+        with _use_player(_SECOND):
+            assert game.state.money == 42.0
+
+
+def test_players_list_failure_does_not_block_play(monkeypatch):
+    """Список игроков справочный: сбой при его чтении игре не мешает."""
+    from google_sheets_db import PlayersRepo
+    _setup_state()
+    monkeypatch.setattr(PlayersRepo, "all", lambda self: (_ for _ in ()).throw(RuntimeError("нет сети")))
+    with TestClient(app) as client:
+        _new_save_client(client)
+        assert client.get("/status", headers=_hdr("home", _SECOND)).status_code == 200
+        with _use_player(_SECOND):
+            assert game.state is not None
+
+
+def test_deleted_sheet_means_from_zero_even_with_local_copy(monkeypatch, tmp_path):
+    """Сброс второго сейва = удалить его лист: локальная копия на сервере его не
+    возвращает."""
+    import json
+    import storage
+    from google_sheets_db import GameStateRepo
+    _setup_state()
+    old = GameState.default_new_game()
+    old.money = 999.0
+    old.last_modified = 50.0
+    folder = tmp_path / _SECOND
+    folder.mkdir()
+    (folder / "state.json").write_text(json.dumps(old.to_dict(), default=str), encoding="utf-8")
+    monkeypatch.setattr(storage, "PLAYERS_DIR", str(tmp_path))
+    monkeypatch.setattr(GameStateRepo, "load",
+                        lambda self: {} if self.sheet_name.endswith(_SECOND) else game.state.to_dict())
+    with TestClient(app) as client:
+        _new_save_client(client)
+        assert client.get("/status", headers=_hdr("home", _SECOND)).status_code == 200
+        with _use_player(_SECOND):
+            assert game.state.money == 0 and game.state.last_modified == 0.0
 

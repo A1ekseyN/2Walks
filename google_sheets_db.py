@@ -25,6 +25,7 @@ from config import (
     DEFAULT_USER_ID,
     GAME_STATE_SHEET_NAME,
     HISTORY_SHEET_NAME,
+    PLAYERS_SHEET_NAME,
     SPREADSHEET_ID,
     STEPS_LOG_SHEET_NAME,
 )
@@ -38,6 +39,8 @@ _STEPS_LOG_HEADER = ["ts", "user_id", "steps", "source"]
 
 # Заголовок history листа (4.6).
 _HISTORY_HEADER = ["ts", "datetime", "user_id", "game_version", "event_type", "payload_json"]
+# Заголовок листа players (4.53.4).
+_PLAYERS_HEADER = ["id", "created_ts", "created"]
 
 # Ключи, для которых `to_dict()` отдаёт datetime — нужно специально парсить при load.
 _DATETIME_KEYS = ('skill_training_time_end', 'working_end', 'adventure_end_timestamp')
@@ -379,6 +382,67 @@ class GameStateRepo:
         state_dict['last_modified'] = time.time()
         self.save(state_dict)
         return "OK"
+
+
+# ----------------------------------------------------------------------------
+# PlayersRepo — список игроков (4.53.4)
+# ----------------------------------------------------------------------------
+
+class PlayersRepo:
+    """Список игроков: id | created_ts | created.
+
+    Владельца в списке нет — он существует всегда. Запись появляется, когда
+    игрок создан; дальше (4.53.5) сюда же ляжет всё про вход.
+    """
+
+    def __init__(self,
+                 spreadsheet_id: str = SPREADSHEET_ID,
+                 sheet_name: str = PLAYERS_SHEET_NAME):
+        self.spreadsheet_id = spreadsheet_id
+        self.sheet_name = sheet_name
+
+    def _worksheet(self, create: bool = False) -> Optional[gspread.Worksheet]:
+        spreadsheet = _get_client().open_by_key(self.spreadsheet_id)
+        try:
+            return spreadsheet.worksheet(self.sheet_name)
+        except gspread.WorksheetNotFound:
+            if not create:
+                return None
+            ws = spreadsheet.add_worksheet(title=self.sheet_name, rows=100, cols=len(_PLAYERS_HEADER))
+            ws.update([_PLAYERS_HEADER], value_input_option=ValueInputOption.raw)
+            return ws
+
+    def all(self) -> list[dict]:
+        """Все записи списка. Листа нет — пустой список; сбой сети — исключение."""
+        ws = self._worksheet()
+        if ws is None:
+            return []
+        rows = ws.get_values(value_render_option=ValueRenderOption.unformatted)
+        result = []
+        for row in rows:
+            if not row or not str(row[0]).strip():
+                continue
+            # Заголовок узнаём по содержимому, а не по номеру строки: лист мог
+            # быть создан без заголовка (сбой между созданием и записью).
+            if str(row[0]).strip().lower() == _PLAYERS_HEADER[0]:
+                continue
+            try:
+                created_ts = float(row[1]) if len(row) > 1 else 0.0
+            except (ValueError, TypeError):
+                created_ts = 0.0
+            result.append({'id': str(row[0]).strip().lower(), 'created_ts': created_ts,
+                           'created': str(row[2]) if len(row) > 2 else ''})
+        return result
+
+    def add(self, player_id: str, created_ts: float) -> None:
+        """Добавить игрока. Fail-fast при сетевой ошибке."""
+        import settings
+        if settings.dry_run:   # smoke: в таблицу не пишем
+            return
+        ws = self._worksheet(create=True)
+        created = datetime.fromtimestamp(created_ts).strftime('%Y-%m-%d %H:%M:%S')
+        ws.append_row([player_id, repr(float(created_ts)), created],
+                      value_input_option=ValueInputOption.raw)
 
 
 # ----------------------------------------------------------------------------

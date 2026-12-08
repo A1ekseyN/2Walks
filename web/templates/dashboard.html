@@ -200,7 +200,8 @@
         @keyframes spin { to { transform: rotate(360deg); } }
     </style>
 </head>
-<body class="{% if auto_reload %}reloading{% endif %}">
+<body class="{% if auto_reload %}reloading{% endif %}" hx-headers='{"X-2Walks-Save": "{{ page_player }}"}'>
+{% if save_is_new %}<p style="margin:0;padding:4px 12px;background:#16a34a;color:#fff;font-weight:700;text-align:center;">Сейв «С нуля»</p>{% endif %}
 <main class="container">
     <hgroup>
         <h2>2Walks <small style="font-weight: 400;">v{{ version }}</small></h2>

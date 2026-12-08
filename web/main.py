@@ -43,7 +43,9 @@ from bonus import (
     equipment_bonus_stamina_steps,
     level_steps_bonus,
 )
-from characteristics import game, init_game_state
+from characteristics import ensure_player_loaded, game, init_game_state
+from config import OWNER_SECOND_SAVE_ID
+from players import OWNER_ID, current_player_id, reset_current_player, set_current_player
 from skill_training_data import skill_training_table
 from gym import (
     Skill_Training,
@@ -777,6 +779,86 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="2Walks Web", version=VERSION, lifespan=lifespan)
 
+
+# ----- Переключатель сейвов владельца (4.53.4) -----
+# До появления входа (4.53.5) игрок запроса определяется по cookie: её ставит
+# кнопка в шапке главного экрана (`GET /save/<main|new>`). Допустимое значение
+# одно — второй сейв владельца; любое другое значение — владелец. Вместе со
+# входом этот способ заменяется настоящим.
+_SAVE_COOKIE = "2walks_save"
+# Каждая страница нового интерфейса называет в запросах свой сейв. Если сейв
+# сменили в другой вкладке, действие со старой страницы пришлось бы на другой
+# сейв (продажа предмета по номеру строки!) — такой запрос не выполняется,
+# страница перезагружается.
+_SAVE_HEADER = "x-2walks-save"
+
+
+def _save_slot(player_id: str) -> str:
+    return "new" if player_id == OWNER_SECOND_SAVE_ID else "main"
+
+
+# Пути, которым игрок не нужен: статика, проверка живости и само переключение
+# (вернуться к основному сейву должно быть можно, даже когда второй не грузится).
+_NO_PLAYER_PATHS = ("/static", "/save/", "/healthz")
+
+
+class _PlayerMiddleware:
+    """Назначает запросу игрока и загружает его состояние при первом обращении.
+
+    Чистый ASGI-middleware — намеренно: он выполняется в задаче самого запроса,
+    поэтому назначенного игрока видит обработчик (у `BaseHTTPMiddleware` и
+    синхронной зависимости — другой контекст, см. `players`). Загрузка
+    синхронная, без `await`: запросы по-прежнему идут по одному.
+    """
+
+    def __init__(self, asgi_app):
+        self.app = asgi_app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["path"].startswith(_NO_PLAYER_PATHS):
+            await self.app(scope, receive, send)
+            return
+        request = Request(scope)
+        player = (OWNER_SECOND_SAVE_ID
+                  if request.cookies.get(_SAVE_COOKIE) == OWNER_SECOND_SAVE_ID else OWNER_ID)
+        # Страница называет игрока, для которого открыта (а не «основной / новый»:
+        # так проверка годится для любого числа игроков).
+        page_player = request.headers.get(_SAVE_HEADER)
+        if page_player and page_player != player:
+            # Страница открыта для другого сейва — перезагрузить её целиком.
+            response = HTMLResponse("", status_code=200, headers={"HX-Refresh": "true"})
+            await response(scope, receive, send)
+            return
+        if player == OWNER_ID:
+            await self.app(scope, receive, send)
+            return
+        token = set_current_player(player)
+        try:
+            try:
+                ensure_player_loaded()
+            except Exception as error:  # noqa: BLE001 — сейв не прочитан: не играть «с нуля» поверх него
+                import traceback
+                print(f"Не удалось загрузить сейв игрока {player!r}: {error}")
+                traceback.print_exc()
+                if request.headers.get("hx-request"):
+                    # htmx не показывает ответ с ошибкой — перезагрузить страницу
+                    # целиком, чтобы игрок увидел сообщение и ссылку ниже.
+                    response = HTMLResponse("", status_code=200, headers={"HX-Refresh": "true"})
+                    await response(scope, receive, send)
+                    return
+                response = HTMLResponse(
+                    "Не удалось загрузить сейв из таблицы. Обнови страницу чуть позже "
+                    '<form method="post" action="/save/main"><button>Вернуться к основному сейву</button></form>',
+                    status_code=503)
+                await response(scope, receive, send)
+                return
+            await self.app(scope, receive, send)
+        finally:
+            reset_current_player(token)
+
+
+app.add_middleware(_PlayerMiddleware)
+
 # Static files (0.2.4l) — apple-touch-icon (180×180 PNG для iOS home-screen),
 # CSS / future assets. Mount по пути /static. Файл генерируется через
 # scripts/generate_favicon.py (один раз, Pillow — dev-only зависимость).
@@ -1139,6 +1221,10 @@ def _dashboard_context(request: Request, steps_error: Optional[str] = None,
 
     return {
         "request": request,
+        # Игрок, для которого отрисована страница: уходит в заголовок каждого её
+        # запроса (`X-2Walks-Save`) — и в новом, и в старом интерфейсе.
+        "page_player": current_player_id(),
+        "save_is_new": current_player_id() == OWNER_SECOND_SAVE_ID,
         "version": VERSION,
         "state": state,
         "icon_loc": icon_loc(state),
@@ -3169,6 +3255,10 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
         "title": _V2_SCREENS[screen]["title"],
         "fragment": _V2_SCREENS[screen]["fragment"],
         "header": "v2" if screen == "home" else f"v2:{screen}",
+        # Переключатель сейвов владельца (4.53.4): какой сейв открыт и куда
+        # ведёт нажатие. `slot` уходит в заголовок каждого запроса страницы.
+        "save": {"is_new": current_player_id() == OWNER_SECOND_SAVE_ID,
+                 "action": "/save/main" if current_player_id() == OWNER_SECOND_SAVE_ID else "/save/new"},
         "css": _v2_static("app.css"),
         "js": _v2_static("app.js"),
         "steps_pct": _v2_pct(state.steps.can_use, context["max_steps"]),
@@ -3281,6 +3371,26 @@ for _screen in _V2_SCREENS:
     if _screen != "home":
         app.add_api_route(_v2_path(_screen), _make_screen_route(_screen),
                           methods=["GET"], response_class=HTMLResponse)
+
+
+@app.post("/save/{slot}")
+async def switch_save(slot: str):
+    """Переключить сейв владельца: `main` — основной, `new` — игра с нуля.
+
+    Только ставит (или снимает) cookie и возвращает на главный экран; сам сейв
+    «с нуля» создаётся при первом обращении к нему. Адрес называет нужный сейв,
+    а не «другой» — повторный запрос ничего не меняет. POST, а не GET: ссылку
+    браузер может загрузить заранее сам, и сейв переключился бы без нажатия.
+    """
+    if slot not in ("main", "new"):
+        raise HTTPException(status_code=404, detail="Нет такого сейва")
+    response = RedirectResponse("/", status_code=303)
+    if slot == "new":
+        response.set_cookie(_SAVE_COOKIE, OWNER_SECOND_SAVE_ID, max_age=365 * 24 * 3600,
+                            httponly=True, samesite="lax", path="/")
+    else:
+        response.delete_cookie(_SAVE_COOKIE, path="/")
+    return response
 
 
 @app.get("/v2")

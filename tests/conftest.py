@@ -95,3 +95,27 @@ def _players_dir_in_tmp(monkeypatch, tmp_path_factory):
     import storage
     monkeypatch.setattr(storage, 'PLAYERS_DIR', str(tmp_path_factory.mktemp('players')))
 
+
+@pytest.fixture(autouse=True)
+def _players_list_stub_and_cleanup(monkeypatch, request):
+    """4.53.4 — список игроков в тестах не ходит в настоящую таблицу (пустой
+    список, добавление — no-op), а состояния не-владельцев, оставшиеся в памяти
+    после теста, выбрасываются: иначе игрок, «созданный» одним тестом, достался
+    бы следующему. `test_sheets_repo.py` проверяет сам репозиторий — там подмены
+    нет."""
+    from characteristics import game
+    from players import OWNER_ID
+    if 'test_sheets_repo' not in str(request.node.fspath):
+        from google_sheets_db import PlayersRepo
+        monkeypatch.setattr(PlayersRepo, 'all', lambda self: [])
+        monkeypatch.setattr(PlayersRepo, 'add', lambda self, player_id, created_ts: None)
+    yield
+    for pid in list(game._states):
+        if pid != OWNER_ID:
+            del game._states[pid]
+    import sys
+    web_sync = sys.modules.get('web.sync')       # и их статусы синхронизации
+    if web_sync is not None:
+        for pid in list(web_sync._last_reload_by_player):
+            if pid != OWNER_ID:
+                del web_sync._last_reload_by_player[pid]

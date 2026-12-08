@@ -789,3 +789,76 @@ def test_single_write_over_leftover_legacy_rows_reads_the_blob(monkeypatch):
     assert repo.load()['energy'] == 77
     assert repo.load_meta() == 500.0
 
+
+# ----- 4.53.4: список игроков -----
+
+def _players_repo(monkeypatch, existing_rows=None):
+    import gspread
+    import google_sheets_db
+    from google_sheets_db import PlayersRepo
+    sheets = {}
+    if existing_rows is not None:
+        ws = MagicMock()
+        ws.get_values.return_value = existing_rows
+        sheets['players'] = ws
+    spreadsheet = MagicMock()
+
+    def worksheet(name):
+        if name not in sheets:
+            raise gspread.WorksheetNotFound(name)
+        return sheets[name]
+
+    def add_worksheet(title, rows, cols):
+        sheets[title] = MagicMock()
+        return sheets[title]
+
+    spreadsheet.worksheet.side_effect = worksheet
+    spreadsheet.add_worksheet.side_effect = add_worksheet
+    client = MagicMock()
+    client.open_by_key.return_value = spreadsheet
+    monkeypatch.setattr(google_sheets_db, '_get_client', lambda: client)
+    return PlayersRepo(), spreadsheet, sheets
+
+
+def test_players_list_without_sheet_is_empty_and_reading_does_not_create_it(monkeypatch):
+    repo, spreadsheet, sheets = _players_repo(monkeypatch)
+    assert repo.all() == []
+    spreadsheet.add_worksheet.assert_not_called()
+
+
+def test_players_list_reads_rows_and_skips_blank(monkeypatch):
+    repo, _, _ = _players_repo(monkeypatch, [['id', 'created_ts', 'created'],
+                                             ['alex2', '1765000000.5', '2026-12-08 10:00:00'],
+                                             [''], ['misha']])
+    assert repo.all() == [
+        {'id': 'alex2', 'created_ts': 1765000000.5, 'created': '2026-12-08 10:00:00'},
+        {'id': 'misha', 'created_ts': 0.0, 'created': ''},
+    ]
+
+
+def test_players_list_without_header_keeps_first_row_and_normalizes_ids(monkeypatch):
+    """Лист без заголовка (сбой между созданием и записью заголовка): первая
+    строка — игрок, а не заголовок. Имя, набранное руками с большой буквы,
+    совпадает с обычным."""
+    repo, _, _ = _players_repo(monkeypatch, [[' Alex2 ', '5', '']])
+    assert [p['id'] for p in repo.all()] == ['alex2']
+
+
+def test_players_add_creates_sheet_with_header_and_appends_raw(monkeypatch):
+    from gspread.utils import ValueInputOption
+    repo, _, sheets = _players_repo(monkeypatch)
+    repo.add('alex2', 1765000000.5)
+    ws = sheets['players']
+    assert ws.update.call_args.args[0] == [['id', 'created_ts', 'created']]
+    row = ws.append_row.call_args.args[0]
+    assert row[0] == 'alex2' and row[1] == '1765000000.5'
+    assert ws.append_row.call_args.kwargs['value_input_option'] == ValueInputOption.raw
+
+
+def test_players_add_is_noop_in_dry_run(monkeypatch):
+    import settings
+    repo, spreadsheet, sheets = _players_repo(monkeypatch)
+    monkeypatch.setattr(settings, 'dry_run', True)
+    repo.add('alex2', 1.0)
+    assert sheets == {}
+

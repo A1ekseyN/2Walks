@@ -97,6 +97,33 @@ def append_history(event: dict) -> None:
     HistoryLogRepo().append(event)
 
 
+def known_players() -> list[dict]:
+    """Записи списка игроков (без владельца — он существует всегда).
+
+    Сбой сети — исключение: «список пуст» и «список не прочитан» — разное.
+    """
+    from google_sheets_db import PlayersRepo
+    return PlayersRepo().all()
+
+
+def register_current_player() -> bool:
+    """Внести текущего игрока в список игроков, если его там ещё нет (4.53.4).
+
+    Возвращает True, если запись добавлена. Владельца не вносит.
+    """
+    import time
+
+    from google_sheets_db import PlayersRepo
+    pid = current_player_id()
+    if pid == OWNER_ID:
+        return False
+    repo = PlayersRepo()
+    if any(p['id'] == pid for p in repo.all()):
+        return False
+    repo.add(pid, time.time())
+    return True
+
+
 def local_path(default_path: str, create_dir: bool = False) -> str:
     """Путь локального файла текущего игрока.
 

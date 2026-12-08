@@ -15,8 +15,13 @@ HISTORY_SHEET_NAME = "history"                 # 4.6 — лог значимых
 HISTORY_FILE = "history.jsonl"                 # 4.6 — локальный append-only JSONL лог (рядом с characteristic.csv)
 CREDENTIALS_PATH = "credentials/2walks_service_account.json"
 
-# User identity (single-player). Переход на multi-user — задача 4.53.
+# Владелец — первый игрок. Остальные игроки — задача 4.53 (см. docs/players.md).
 DEFAULT_USER_ID = "alex"
+# Второй сейв владельца — «игра с нуля» (4.53.4). Между ним и основным сейвом
+# переключает кнопка в шапке главного экрана; до появления входа (4.53.5) это
+# единственный игрок, кроме владельца, которым можно играть.
+OWNER_SECOND_SAVE_ID = "alex2"
+PLAYERS_SHEET_NAME = "players"                 # 4.53.4 — список игроков: id | created_ts | created
 
 # Web interface (FastAPI, задача 4.48). Локально — 127.0.0.1, на VPS будет 0.0.0.0
 # через переменную окружения WEB_HOST.

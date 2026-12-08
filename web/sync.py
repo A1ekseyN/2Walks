@@ -115,8 +115,8 @@ def try_reload_state() -> ReloadStatus:
     if game.state is None:
         # init_game_state() ещё не отработал — это shouldn't happen в нормальном
         # потоке (lifespan вызывает его до первого запроса), но safety first.
-        # У не-владельца состояние загружается при первом обращении — шаг 4.53.4;
-        # до него такой запрос сюда не доходит (входа ещё нет).
+        # У не-владельца состояние загружает `_PlayerMiddleware` до обработчика
+        # (4.53.4), так что и для него сюда попадать не должны.
         status = ReloadStatus(ok=False, at=datetime.now(),
                               error=f"game.state not initialized (игрок {current_player_id()!r})")
     else:
