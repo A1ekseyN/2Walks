@@ -344,6 +344,9 @@ def save_characteristic() -> Literal["OK", "STALE"]:
     `load_characteristic()` для обратной совместимости и автомиграции на
     первом save — он будет удалён в 1.4.3.1 Legacy cleanup.
     """
+    from players import require_owner_storage
+    require_owner_storage("сохранение сейва")      # 4.53.1 — до хранения по игроку
+
     if game.state is None:
         raise RuntimeError("game.state не инициализирован — вызови init_game_state() до save_characteristic().")
 

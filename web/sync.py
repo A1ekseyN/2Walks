@@ -88,6 +88,9 @@ def try_reload_state() -> ReloadStatus:
     одинаковую картину. Активные сессии (work/training/adventure) при
     rollover не трогаем — таймер продолжает идти через midnight как в CLI.
     """
+    from players import require_owner_storage
+    require_owner_storage("перезагрузка сейва")    # 4.53.1 — до хранения по игроку
+
     global _last_reload
     if game.state is None:
         # init_game_state() ещё не отработал — это shouldn't happen в нормальном

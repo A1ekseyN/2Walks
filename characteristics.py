@@ -18,6 +18,7 @@ Persistence (save_characteristic / load_characteristic / handle_stale_prompt) �
 from datetime import datetime
 from typing import Any, Optional
 
+from players import current_player_id, require_owner_storage
 from state import GameState
 
 
@@ -36,8 +37,38 @@ from state import GameState
 
 class _GameContainer:
     """Wrapper-объект чтобы импортёры держали стабильную ссылку, а
-    атрибут `state` мог быть переприсвоен после init."""
-    state: Optional[GameState] = None
+    атрибут `state` мог быть переприсвоен после init.
+
+    4.53.1 (0.2.9l): состояние хранится ПО ИГРОКУ. `game.state` — состояние
+    текущего игрока (`players.current_player_id()`): весь код, который читает и
+    присваивает `game.state`, продолжает работать без правок, а два игрока не
+    видят состояние друг друга. Пока вход не сделан, текущий игрок всегда
+    владелец — поведение прежнее.
+    """
+
+    def __init__(self) -> None:
+        self._states: dict[str, GameState] = {}
+
+    @property
+    def state(self) -> Optional[GameState]:
+        return self._states.get(current_player_id())
+
+    @state.setter
+    def state(self, value: Optional[GameState]) -> None:
+        if value is None:
+            self._states.pop(current_player_id(), None)
+        else:
+            self._states[current_player_id()] = value
+
+    # Удаления (`del game.state`) нет намеренно. В тестах подменять состояние
+    # через присваивание или `monkeypatch.setattr(game, 'state', ...)`;
+    # `unittest.mock.patch.object(game, 'state', ...)` со свойством не дружит
+    # (на выходе удаляет атрибут и прежнее значение не возвращает) — пусть
+    # падает громко, а не теряет состояние молча.
+
+    def loaded_player_ids(self) -> list[str]:
+        """Игроки, чьё состояние сейчас загружено в память процесса."""
+        return sorted(list(self._states))
 
 
 game = _GameContainer()
@@ -54,6 +85,8 @@ def init_game_state(state: Optional[GameState] = None) -> GameState:
     """
     if game.state is not None:
         return game.state
+    if state is None:
+        require_owner_storage("загрузка сейва")      # 4.53.1 — до хранения по игроку
 
     # 4.54.0.3 — предупреждение на старте, чтобы случайно не оставить DRY_RUN в проде.
     import settings
@@ -278,6 +311,8 @@ def apply_steps_log_max_merge(state: GameState) -> None:
     Silent-fail при сетевой ошибке: если steps_log недоступен — оставляем
     state как есть. Лучше показать чуть-старое значение, чем падать.
     """
+    require_owner_storage("сверка со steps_log")   # 4.53.1 — журнал шагов пока общий
+
     # Lazy imports — google_sheets_db тянет gspread, не нужен в большинстве
     # тестов, плюс circular с persistence.
     from google_sheets_db import StepsLogRepo

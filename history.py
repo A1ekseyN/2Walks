@@ -33,6 +33,7 @@ from datetime import datetime
 from typing import Any, Optional
 
 from config import DEFAULT_USER_ID, HISTORY_FILE
+from players import current_player_id
 
 
 # Версия схемы события. Если поменяем структуру (e.g. nested payload, разные
@@ -67,7 +68,7 @@ def _build_event(event_type: str, payload: dict[str, Any]) -> dict[str, Any]:
         'ts': now,
         'date': dt.strftime('%Y-%m-%d'),
         'time': dt.strftime('%H:%M:%S'),
-        'user_id': DEFAULT_USER_ID,
+        'user_id': current_player_id(),       # 4.53.1 — событие принадлежит текущему игроку
         'game_version': VERSION,
         'type': event_type,
         'payload': payload,
