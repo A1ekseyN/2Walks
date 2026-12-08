@@ -45,10 +45,8 @@
    открытия. Идущая подсвечена; пока идёт прогулка, точки не нажимаются.
    Карта высокая (3:4) — занимает экран между шапкой и вкладками; список
    прогулок — ниже, прокруткой. При открытии экрана ничего не выбрано и
-   карточки нет (решение владельца). Карточка выезжает ПОВЕРХ карты: сверху,
-   если выбрана точка из нижней половины, и снизу — если из верхней
-   (data-map-card), так выбранная точка остаётся видна. Закрыть — крестик или
-   повторное нажатие на точку. #}
+   окна нет (решение владельца). Нажатие на точку открывает окно прогулки
+   поверх затемнения (см. ниже). #}
 <section class="card adv-map" aria-label="Карта приключений">
     <div class="adv-map-view"{% if a.map.img %} style="background-image: url('{{ a.map.img }}')"{% endif %}>
         {# Дом в начале тропы — ссылка на главный экран. #}
@@ -69,7 +67,7 @@
             {{ map_label(n) }}
         </span>
         {% else %}
-        <button type="button" class="map-node {{ cls }}" data-map-pick="{{ n.name }}" data-map-card="{{ n.card_at }}" aria-pressed="false"
+        <button type="button" class="map-node {{ cls }}" data-map-pick="{{ n.name }}" aria-pressed="false"
                 style="left: {{ n.x }}%; top: {{ n.y }}%" aria-label="{{ n.title }}{% if n.locked %} — закрыто{% elif n.check %} — {{ n.check.text }}{% endif %}{% if n.steps_ok is sameas false %}, не хватает шагов{% endif %}{% if n.short_energy %}, не хватает энергии{% endif %}">
             <span class="map-dot">{% if n.locked %}<span aria-hidden="true">🔒</span>{% elif n.img %}<img src="{{ n.img }}" alt="">{% else %}<span aria-hidden="true">{{ n.emoji }}</span>{% endif %}</span>
             {% if n.check %}<span class="map-check map-check-{{ n.check.kind }}" aria-hidden="true">✓</span>{% endif %}
@@ -80,11 +78,11 @@
         {% if not a.active %}
         {# Карточка выбранной прогулки. Все семь готовит сервер, показывается одна —
            без запроса. Без JS карточки скрыты, работает список ниже. #}
-        {# Карточка — окно по центру экрана поверх затемнения (0.2.9i, решение
-           владельца): карту она всё равно закрывала, зато помещается большая
-           картинка места. Нажатие на затемнение закрывает, как крестик. #}
+        {# Окно прогулки — поверх затемнения, сразу под полоской ресурсов (0.2.9i,
+           решение владельца): она остаётся яркой, запас виден рядом с ценой.
+           Нажатие на затемнение закрывает, как крестик и Escape. #}
         <div class="adv-backdrop" data-map-backdrop data-map-close hidden></div>
-        <div class="card panel adv-pick" data-map-panes hidden>
+        <div class="card panel adv-pick" data-map-panes role="dialog" aria-modal="true" aria-label="Прогулка" hidden>
             {# Шапка карточки: листание прогулок стрелками (и свайпом по карточке —
                app.js), счётчик «N из M», крестик. На краях стрелка гаснет. #}
             <div class="adv-nav">
@@ -214,7 +212,7 @@
                     <span class="vac-rates walk-rates">
                         <span{% if w.missing.steps > 0 %} class="rate-short"{% endif %}>{{ ui.mini("🏃") }} {{ ui.num(w.cost_steps) }}</span>
                         <span{% if w.missing.energy > 0 %} class="rate-short"{% endif %}>{{ ui.mini("🔋") }} {{ w.cost_energy }}</span>
-                        <span>🕑 {{ format_minutes(w.cost_time_min) }}</span>
+                        <span>{{ ui.mini("🕑") }} {{ format_minutes(w.cost_time_min) }}</span>
                     </span>
                 </span>
             </summary>
@@ -227,7 +225,7 @@
                     {{ ui.price_button("Начать", steps=w.cost_steps, energy=w.cost_energy, time=format_minutes(w.cost_time_min)) }}
                 </form>
                 {% else %}
-                <p class="hint hint-warn">Не хватает:{% if w.missing.steps > 0 %} 🏃 {{ ui.num(w.missing.steps) }}{% endif %}{% if w.missing.energy > 0 %} 🔋 {{ w.missing.energy }}{% endif %}</p>
+                <p class="hint hint-warn">Не хватает:{% if w.missing.steps > 0 %} {{ ui.mini("🏃") }} {{ ui.num(w.missing.steps) }}{% endif %}{% if w.missing.energy > 0 %} {{ ui.mini("🔋") }} {{ w.missing.energy }}{% endif %}</p>
                 {% endif %}
             </div>
         </details>

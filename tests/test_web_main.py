@@ -7503,7 +7503,7 @@ def test_v2_adventure_without_resources_shows_shortfall_and_no_button():
         body = client.get("/status", headers=_V2_ADV).text
     assert '<span class="rate-short"><span aria-hidden="true">🏃</span> 2 500</span>' in body   # нехватка — красным в строке цены
     # Энергию к моменту рендера восполняет регенерация — проверяем шаги.
-    assert 'Не хватает: 🏃 2 400' in body
+    assert f'Не хватает: {_emo("🏃")} 2 400' in body
     assert 'hx-post="/web/adventure/start"' not in body
 
 
@@ -11055,18 +11055,17 @@ def test_v2_adventure_map_nodes(tmp_path, monkeypatch):
         panes = body.split('data-map-panes', 1)[1].split('</section>', 1)[0]
         # Пока ничего не выбрано, блока карточки нет (скрыт целиком), подсказки нет;
         # закрыть выбранную — крестик.
-        assert 'data-map-panes hidden' in body and 'Нажми на точку' not in body
+        assert 'data-map-panes role="dialog" aria-modal="true" aria-label="Прогулка" hidden' in body and 'Нажми на точку' not in body
         assert 'data-map-close' in panes
         # Листание прогулок: стрелки, счётчик и свайп по карточке.
         assert 'data-map-step="-1"' in panes and 'data-map-step="1"' in panes and 'data-map-count' in panes
         # Дом в начале тропы — ссылка на главный экран.
         assert re.search(r'<a class="map-home" href="/"[^>]*aria-label="На главный экран"', body)
-        # Высокая карта (3:4): карточка лежит ВНУТРИ карты и выезжает с той стороны,
-        # где нет выбранной точки — нижние точки → сверху, верхние → снизу.
+        # Окна прогулок лежат в разметке карты; сторона «сверху / снизу» больше
+        # не используется (0.2.9i: окно — под полоской ресурсов).
         view = body.split('class="adv-map-view"', 1)[1]
         assert view.index('data-map-panes') < view.index('</section>')
-        assert 'data-map-pick="walk_easy" data-map-card="top"' in body
-        assert 'data-map-pick="walk_30k" data-map-card="bottom"' in body
+        assert 'data-map-card' not in body
         for name, (x, y, label) in wm._V2_ADVENTURE_MAP.items():
             assert 0 < x < 100 and 0 < y < 100, name
         assert [v[2] for v in wm._V2_ADVENTURE_MAP.values()] == ['Озеро', 'Район', 'Лес', '15к', '20к', '25к', '30к']
@@ -11265,7 +11264,7 @@ def test_v2_adventure_map_raster_layout(tmp_path, monkeypatch):
         (tmp_path / "adventure-map.webp").write_bytes(b"x")
         photo = client.get("/status", headers=hdr).text
     x, y, _ = wm._V2_ADVENTURE_MAP["walk_easy"]
-    assert f'data-map-pick="walk_easy" data-map-card="top" aria-pressed="false"\n                style="left: {x}%; top: {y}%"' in drawn
+    assert f'data-map-pick="walk_easy" aria-pressed="false"\n                style="left: {x}%; top: {y}%"' in drawn
     assert 'class="map-home" href="/"' in drawn and '🏠' in drawn.split('class="map-home"', 1)[1].split('</a>', 1)[0]
     x, y, _ = wm._V2_ADVENTURE_MAP_RASTER["walk_easy"]
     assert f'style="left: {x}%; top: {y}%"' in photo and "adventure-map.webp" in photo
@@ -11662,11 +11661,13 @@ def test_v2icons_filter_escapes_text_and_keeps_emoji_without_picture(tmp_path, m
     """Фильтр `v2icons`: текст экранируется; нет картинки — эмодзи остаётся."""
     import web.main as wm
     monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
-    assert str(wm._v2_icons('🏃 <b>5</b>')) == '🏃 &lt;b&gt;5&lt;/b&gt;'
+    assert str(wm._v2_icons(None, '🏃 <b>5</b>')) == '🏃 &lt;b&gt;5&lt;/b&gt;'
     (tmp_path / "icon-steps.svg").write_text("<svg/>", encoding="utf-8")
-    out = str(wm._v2_icons('🏃 нужно 5 · 🕑'))
+    out = str(wm._v2_icons(None, '🏃 нужно 5 · 🕑'))
     assert out.startswith('<img src="/static/v2/img/icon-steps.svg') and 'нужно 5 · 🕑' in out
-    assert wm._v2_icons(None) == ''
+    assert wm._v2_icons(None, None) == ''
+    # Таблица из данных экрана (собрана один раз на ответ) — берётся она.
+    assert str(wm._v2_icons({'v2': {'emoji_img': {'🏃': '/x.svg'}}}, '🏃 1')) == '<img src="/x.svg" alt="" class="mini-ico"> 1'
 
 
 def test_v2_gym_screen_resource_icons_come_from_one_table(tmp_path, monkeypatch):
@@ -11819,10 +11820,13 @@ def test_v2_adventure_map_has_home_button_on_picture_map(tmp_path, monkeypatch):
 
 
 def test_v2_short_steps_format():
-    """0.2.9i — цена коротко для подписи точки. Округление — обычное, не вниз."""
+    """0.2.9i — цена коротко для подписи точки и нехватки. Округление — ВВЕРХ до
+    десятой (ревью 08.12.2026): подпись не обещает меньше, чем спишется, а
+    нехватка «(−2.5к)» не меньше настоящей."""
     from web.main import _v2_short_steps
     assert [_v2_short_steps(n) for n in (950, 1000, 2275, 2250, 4550, 9100, 10000, 13650, 27300)] == \
         ['950', '1к', '2.3к', '2.3к', '4.6к', '9.1к', '10к', '13.7к', '27.3к']
+    assert [_v2_short_steps(n) for n in (2201, 2249, 1049, 2449, 25749)] == ['2.3к', '2.3к', '1.1к', '2.5к', '25.8к']
 
 
 def test_v2_adventure_map_labels_show_price_and_missing_resources():
@@ -11848,10 +11852,10 @@ def test_v2_adventure_map_labels_show_price_and_missing_resources():
     easy = label(body, 'walk_easy')
     assert not cost['walk_easy']['missing']['steps'] and not cost['walk_easy']['missing']['energy']
     # Значок шагов стоит ПЕРЕД числом; цена зелёная; батареи нет.
-    assert easy.startswith(f'Озеро · <span class="map-price map-price-ok">{_emo("🏃")}{wm_short(cost["walk_easy"]["cost_steps"])}</span>')
+    assert easy.startswith(f'Озеро · <span class="map-price map-price-ok">{_emo("🏃")}{_wm_short(cost["walk_easy"]["cost_steps"])}</span>')
     assert 'map-short' not in easy
     far = label(body, 'walk_30k')
-    assert far.startswith(f'30к · <span class="map-price map-price-no">{_emo("🏃")}{wm_short(cost["walk_30k"]["cost_steps"])}</span>')
+    assert far.startswith(f'30к · <span class="map-price map-price-no">{_emo("🏃")}{_wm_short(cost["walk_30k"]["cost_steps"])}</span>')
     assert f'<span class="map-short" aria-hidden="true">{_emo("🔋")}</span>' in far
     assert 'не хватает шагов, не хватает энергии' in body.split('data-map-pick="walk_30k"', 1)[1].split('>', 1)[0]
     assert 'не хватает' not in body.split('data-map-pick="walk_easy"', 1)[1].split('>', 1)[0]
@@ -11865,7 +11869,7 @@ def test_v2_adventure_map_labels_show_price_and_missing_resources():
     assert '<span class="map-price">' in walking
 
 
-def wm_short(steps):
+def _wm_short(steps):
     from web.main import _v2_short_steps
     return _v2_short_steps(int(steps))
 
@@ -11914,7 +11918,7 @@ def test_v2_adventure_card_price_row_carries_shortage():
     steps = f'{easy["cost_steps"]:,}'.replace(",", " ")
     # 2 500 шагов при 100 в запасе: не хватает 2 400 → коротко «2.4к».
     assert easy["missing"]["steps"] == easy["cost_steps"] - 100
-    assert f'class="rate-short">{_emo("🏃")} {steps} (−{wm_short(easy["missing"]["steps"])})</span>' in rates
+    assert f'class="rate-short">{_emo("🏃")} {steps} (−{_wm_short(easy["missing"]["steps"])})</span>' in rates
     # Энергия — точным числом; проверяем на 30к: её цена выше любого запаса в тесте.
     import re
     far = body.split('data-map-pane="walk_30k"', 1)[1].split('data-map-pane="', 1)[0]
@@ -11954,4 +11958,39 @@ def test_session_modal_icons_come_from_shared_table_in_v2_only(tmp_path, monkeyp
     assert '⏱ Прошло' in modal                          # нарисованного значка нет — остаётся эмодзи
     classic = old.split('id="modal-work-session"', 1)[1].split('</dialog>', 1)[0]
     assert '💰 Ставка/час' in classic and 'icon-money.svg' not in classic
+
+
+def test_v2_work_hours_summary_uses_shared_icons(tmp_path, monkeypatch):
+    """0.2.9g (ревью 08.12.2026) — итог выбора часов на «Работе» («7h · −1512 ·
+    −34 · +20 $») берёт значки из общей таблицы: проверяем сам блок `.hours-sum`
+    (прежний тест рендерил экран без формы часов)."""
+    import web.main as wm
+    _setup_state(_state_for_work())
+    monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+    for name in ("icon-steps", "icon-energy", "icon-money"):
+        (tmp_path / f"{name}.svg").write_text("<svg/>", encoding="utf-8")
+    with TestClient(app) as client:
+        body = client.get("/status", headers={"X-2Walks-UI": "v2:work"}).text
+    block = body.split('class="hours-sum"', 1)[1].split('</div>', 1)[0]
+    for emoji, name in (("🏃", "icon-steps"), ("🔋", "icon-energy"), ("💰", "icon-money")):
+        assert f'{name}.svg' in block and emoji not in block, name
+
+
+def test_v2_map_window_closes_on_action_and_cleans_up():
+    """0.2.9i (ревью 08.12.2026) — ПРОВЕРКА НАЛИЧИЯ (JS-раннера нет): окно прогулки
+    закрывается при любом действии и когда окон на странице нет (прогулка
+    идёт) — иначе полоска ресурсов оставалась поднятой, а окно открывалось само
+    поверх итога; затемнение нажимается на iPhone; мёртвой «стороны карточки»
+    в скрипте нет. Поведение проверено в браузере."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / 'web' / 'static' / 'v2'
+    js = (root / 'app.js').read_text(encoding='utf-8')
+    css = (root / 'app.css').read_text(encoding='utf-8')
+    gone = js.split('function applyMapPick()', 1)[1].split('var found = false;', 1)[0]
+    assert 'mapPicked = null;' in gone and 'placeMapWindow(false);' in gone
+    assert 'addEventListener("htmx:beforeSwap"' in js
+    assert 'e.key === "Escape" && mapPicked' in js
+    assert 'mapCardAt' not in js and 'is-top' not in js and '.is-top' not in css
+    assert 'cursor: pointer' in css.split('\n.adv-backdrop {', 1)[1].split('}', 1)[0]
+    assert 'opened.contains(tapAnchor.el)' in js
 

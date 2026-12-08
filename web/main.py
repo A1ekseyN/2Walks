@@ -22,6 +22,9 @@ from pathlib import Path
 import re
 from typing import Any, Optional
 
+from decimal import ROUND_CEILING, Decimal
+
+from jinja2 import pass_context
 from markupsafe import Markup, escape
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, HTMLResponse, JSONResponse
@@ -1513,12 +1516,16 @@ def _v2_emoji_img() -> dict[str, str]:
     return {emoji: url for emoji, url in found if url}
 
 
-def _v2_icons(text: Any) -> Markup:
+@pass_context
+def _v2_icons(context: Any, text: Any) -> Markup:
     """Фильтр `v2icons`: в готовой строке заменяет эмодзи ресурсов на те же
     значки, что ставит `ui.mini`. Текст экранируется; без картинок строка
-    остаётся как была."""
+    остаётся как была. Таблицу берёт из данных экрана (`v2.emoji_img` — она
+    собирается один раз на ответ); вне экрана — собирает сам."""
     out = str(escape("" if text is None else text))
-    for emoji, url in _v2_emoji_img().items():
+    v2 = context.get("v2") if context is not None else None
+    table = v2.get("emoji_img") if isinstance(v2, dict) and "emoji_img" in v2 else _v2_emoji_img()
+    for emoji, url in table.items():
         out = out.replace(emoji, f'<img src="{escape(url)}" alt="" class="mini-ico">')
     return Markup(out)
 
@@ -1757,13 +1764,13 @@ _V2_ADVENTURE_MAP_RASTER_HOME: tuple[float, float] = (17.4, 78.7)
 
 
 def _v2_short_steps(steps: int) -> str:
-    """Шаги коротко для подписи на карте: 2 275 → «2.3к», 13 650 → «13.7к»,
-    10 000 → «10к», 950 → «950». Округление обычное (половина — вверх): подпись
-    не должна обещать меньше, чем спишется."""
+    """Шаги коротко для подписи на карте и нехватки в окне: 2 275 → «2.3к»,
+    13 650 → «13.7к», 10 000 → «10к», 950 → «950». Округление — ВВЕРХ до
+    десятой: подпись не обещает меньше, чем спишется, а нехватка «(−2.5к)» не
+    меньше настоящей (ввёл столько — хватит)."""
     if steps < 1000:
         return str(int(steps))
-    from decimal import Decimal, ROUND_HALF_UP
-    k = (Decimal(int(steps)) / 1000).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    k = (Decimal(int(steps)) / 1000).quantize(Decimal("0.1"), rounding=ROUND_CEILING)
     text = str(k)
     return (text[:-2] if text.endswith(".0") else text) + "к"
 
@@ -1874,8 +1881,6 @@ def _build_v2_adventure_view(state, context: dict) -> dict:
             # Не хватает энергии — батарея после цены.
             "short_energy": (not base["active"] and not w["locked"]
                              and bool((w.get("missing") or {}).get("energy"))),
-            # Карточка выезжает с той стороны карты, где нет выбранной точки.
-            "card_at": "top" if spot[1] >= 50 else "bottom",
             "title": w["label"], "emoji": w["emoji"], "img": w["img"],
             "locked": bool(w["locked"]), "current": w["name"] == active_name,
             "done_count": w["done_count"],

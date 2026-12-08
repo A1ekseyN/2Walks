@@ -63,7 +63,7 @@
             <hr>
             <div class="session-row"><span>{{ ic("🔁") }} Пройдено раз</span><strong>{{ state.adventure.counters.get(state.adventure.name, 0) }}</strong></div>
             {% for adv in adventure_view.adventures %}{% if adv.name == state.adventure.name and adv.probabilities %}
-            <div style="margin-top: 0.4rem;"><small>🎁 Может выпасть:</small><br>
+            <div style="margin-top: 0.4rem;"><small>{{ ic("🎁") }} Может выпасть:</small><br>
                 <small>{% for grade, pct in adv.probabilities %}{{ grade }} [{{ pct }}]{% if not loop.last %} · {% endif %}{% endfor %}</small>
             </div>
             {% endif %}{% endfor %}

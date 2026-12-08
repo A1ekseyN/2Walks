@@ -148,7 +148,9 @@
         document.querySelectorAll("details[name][open]").forEach(function (other) {
             if (other !== opened && other.getAttribute("name") === name) other.open = false;
         });
-        keepTapAnchor();
+        /* Только для блока, на который нажали: чужой toggle (восстановление
+           запомненного блока) страницу не двигает. */
+        if (tapAnchor && opened.contains(tapAnchor.el)) keepTapAnchor();
     }, true);
 
     /* Нажатый заголовок остаётся на месте (0.2.9h, просьба владельца). Раскрытие
@@ -182,15 +184,13 @@
         if (block) block.remove();
     });
 
-    /* Карта приключений: нажатие на точку показывает карточку этой прогулки под
-       картой (data-map-pick → data-map-pane) и подсвечивает точку; страница не
-       прокручивается. Закрыть — крестик (data-map-close) или повторное нажатие
-       на ту же точку; без выбора блока карточки нет вовсе. Листание — стрелки
-       (data-map-step) и свайп по карточке. Выбор держится, пока открыт экран (переживает ответ
-       сервера — например, отказ «не хватает»); при новом заходе ничего не
-       выбрано — так решил владелец. */
+    /* Карта приключений: нажатие на точку открывает окно этой прогулки
+       (data-map-pick → data-map-pane) поверх затемнения, под полоской ресурсов,
+       и подсвечивает точку. Закрыть — крестик, нажатие на затемнение
+       (data-map-close) или Escape. Листание — стрелки (data-map-step) и свайп
+       по окну. Окно закрывается и при любом действии (кнопка «Начать»): ответ
+       сервера — идущая прогулка или отказ — не должен оказаться под окном. */
     var mapPicked = null;
-    var mapCardAt = null;        // сторона карточки; при листании не меняется
     function mapNames(panes) {
         return Array.prototype.map.call(panes.querySelectorAll("[data-map-pane]"), function (pane) {
             return pane.getAttribute("data-map-pane");
@@ -204,7 +204,9 @@
         var bar = document.querySelector(".resbar");
         var panes = document.querySelector("[data-map-panes]");
         if (!bar || !panes) return;
-        panes.style.setProperty("--adv-top", Math.round(bar.getBoundingClientRect().bottom + 14) + "px");
+        /* Не выше верха экрана: если полоска не прилипла, окно не уедет за край. */
+        var top = Math.max(58, Math.round(bar.getBoundingClientRect().bottom + 14));
+        panes.style.setProperty("--adv-top", top + "px");
     }
     window.addEventListener("scroll", function () {
         if (document.body.classList.contains("map-open")) placeMapWindow(true);
@@ -215,7 +217,14 @@
 
     function applyMapPick() {
         var panes = document.querySelector("[data-map-panes]");
-        if (!panes) return;
+        if (!panes) {
+            /* Окон на странице нет (прогулка идёт): снимаем всё, что держало
+               окно, иначе полоска ресурсов осталась бы поднятой, а окно само
+               открылось бы поверх итога прогулки. */
+            mapPicked = null;
+            placeMapWindow(false);
+            return;
+        }
         var found = false;
         panes.querySelectorAll("[data-map-pane]").forEach(function (pane) {
             var on = pane.getAttribute("data-map-pane") === mapPicked;
@@ -225,20 +234,12 @@
         panes.hidden = !found;                 // ничего не выбрано — блока нет
         var backdrop = document.querySelector("[data-map-backdrop]");
         if (backdrop) backdrop.hidden = !found; // затемнение — вместе с карточкой
-        var nodeSide = "bottom";
         document.querySelectorAll("[data-map-pick]").forEach(function (node) {
             var on = found && node.getAttribute("data-map-pick") === mapPicked;
             node.classList.toggle("is-picked", on);
-            if (on) nodeSide = node.getAttribute("data-map-card") || "bottom";
             node.setAttribute("aria-pressed", on ? "true" : "false");
         });
         placeMapWindow(found);
-        if (!found) mapCardAt = null;
-        // Карточка — с той стороны карты, где нет выбранной точки. При листании
-        // стрелками / свайпом остаётся там, где открылась (иначе стрелки уезжали
-        // бы из-под пальца) — так решил владелец.
-        if (found && !mapCardAt) mapCardAt = nodeSide;
-        panes.classList.toggle("is-top", mapCardAt === "top");
         // Счётчик «N из M» и стрелки: на краях стрелка гаснет, по кругу не листаем.
         var names = mapNames(panes);
         var index = names.indexOf(mapPicked);
@@ -255,7 +256,7 @@
         var names = mapNames(panes);
         var next = names.indexOf(mapPicked) + delta;
         if (next < 0 || next >= names.length) return;
-        mapPicked = names[next];               // сторона карточки (mapCardAt) сохраняется
+        mapPicked = names[next];
         applyMapPick();
     }
     document.body.addEventListener("click", function (e) {
@@ -274,8 +275,16 @@
         if (!node) return;
         var name = node.getAttribute("data-map-pick");
         mapPicked = mapPicked === name ? null : name;    // повторное нажатие закрывает
-        mapCardAt = null;                                // выбор точкой — сторона по точке
         applyMapPick();
+    });
+    document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && mapPicked) { mapPicked = null; applyMapPick(); }
+    });
+    /* Действие (не GET) закрывает окно: свежий фрагмент — идущая прогулка или
+       плашка с отказом — показывается без окна поверх. */
+    document.body.addEventListener("htmx:beforeSwap", function (e) {
+        var cfg = e.detail && e.detail.requestConfig;
+        if (cfg && String(cfg.verb || "").toLowerCase() !== "get") mapPicked = null;
     });
     /* Свайп по карточке влево / вправо листает прогулки (то же, что стрелки).
        Жест засчитывается, если палец прошёл по горизонтали 40+ px и заметно

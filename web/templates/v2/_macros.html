@@ -14,7 +14,7 @@
 {# Значок в строке текста: нарисованная картинка для этого эмодзи (если есть
    в v2.emoji_img), иначе сам эмодзи. #}
 {% macro mini(emoji) -%}
-{% set img = v2_emoji_img().get(emoji) %}{% if img %}<img src="{{ img }}" alt="" class="mini-ico">{% else %}<span aria-hidden="true">{{ emoji }}</span>{% endif %}
+{% set img = (v2.emoji_img if v2 is defined and v2 else v2_emoji_img()).get(emoji) %}{% if img %}<img src="{{ img }}" alt="" class="mini-ico">{% else %}<span aria-hidden="true">{{ emoji }}</span>{% endif %}
 {%- endmacro %}
 
 {# Шапка экрана локации: «Назад» на главный, название и полоска ресурсов

@@ -1153,9 +1153,9 @@ button.map-node { margin: 0; padding: 0; border: 0; background: none; font: inhe
    красная — нет. Батарея после цены — не хватает энергии. */
 .map-price { white-space: nowrap; }
 .map-price .mini-ico, .map-short .mini-ico { width: 1.2em; height: 1.2em; vertical-align: -0.2em; }
+.map-price .mini-ico { margin-right: 3px; }      /* зазор между значком шагов и числом */
 .map-price-ok { color: #1a7a1a; }
 .map-price-no { color: #c0271a; }
-.map-price .mini-ico { margin-right: 3px; }      /* зазор между значком шагов и числом */
 .map-short { margin-left: 3px; }
 .map-node.is-picked .map-price-ok { color: #d5ffc9; }
 .map-node.is-picked .map-price-no { color: #ffd6cf; }
@@ -1180,13 +1180,13 @@ button.map-node:active .map-dot { transform: translateY(2px); box-shadow: 0 1px 
 /* Выбранная на карте точка — синее кольцо (жёлтое занято идущей прогулкой). */
 .map-node.is-picked .map-dot { border-color: #fff; box-shadow: 0 0 0 4px rgba(30, 134, 240, 0.9), 0 3px 8px rgba(20, 36, 74, 0.45); }
 .map-node.is-picked .map-label { background: var(--blue); color: #fff; }
-/* Карточка выбранной прогулки под картой. */
-/* Карточка лежит поверх карты: у нижнего края (по умолчанию) или у верхнего
-   (.is-top — когда выбрана точка из нижней половины). */
+/* Окно выбранной прогулки. */
 /* Окно по центру экрана поверх затемнения (0.2.9i). Ниже панели вкладок по
    z-index (у неё 50): вкладки остаются доступными. Высота — с запасом под
    шапку и вкладки; если не помещается, окно прокручивается. */
-.adv-backdrop { position: fixed; inset: 0; z-index: 40; background: rgba(8, 20, 50, 0.5); }
+/* cursor: pointer — без него Safari на iPhone не отдаёт нажатие по обычному
+   <div> обработчику на <body>, и затемнение не закрывало бы окно. */
+.adv-backdrop { position: fixed; inset: 0; z-index: 40; background: rgba(8, 20, 50, 0.5); cursor: pointer; }
 .adv-backdrop[hidden] { display: none; }
 /* Окно стоит сразу под полоской ресурсов (зазор 14) — её и шапку поднимаем над
    затемнением, пока окно открыто: запас шагов и энергии виден рядом с ценой
@@ -1201,7 +1201,8 @@ body.map-open .resbar { position: sticky; top: 8px; }
     position: fixed; left: 50%; top: var(--adv-top, 132px); z-index: 41; margin: 0;
     width: min(369px, calc(100vw - 24px)); transform: translateX(-50%);
     display: grid; gap: 10px; overflow-y: auto;
-    max-height: calc(100vh - var(--adv-top, 132px) - 100px); max-height: calc(100dvh - var(--adv-top, 132px) - 100px);
+    /* Не меньше 160: в альбомной ориентации окно не схлопывается в полоску. */
+    max-height: max(160px, calc(100vh - var(--adv-top, 132px) - 100px)); max-height: max(160px, calc(100dvh - var(--adv-top, 132px) - 100px));
     box-shadow: 0 6px 0 rgba(8, 20, 50, 0.35), 0 16px 40px rgba(8, 20, 50, 0.5);
 }
 .adv-pick[hidden] { display: none; }
