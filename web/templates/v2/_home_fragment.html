@@ -16,6 +16,7 @@
         {% endif %}
         {# Переключатель сейвов владельца (4.53.4): основной ↔ игра с нуля. Обычная
            форма (не htmx) — полная загрузка страницы уже для другого сейва. #}
+        {% if v2.save.on %}
         <form class="save-switch-form" method="post" action="{{ v2.save.action }}">
             <button type="submit" class="save-switch{% if v2.save.is_new %} is-new{% endif %}" role="switch"
                     aria-checked="{{ 'true' if v2.save.is_new else 'false' }}"
@@ -24,6 +25,7 @@
                 <span class="save-switch-track" aria-hidden="true"><span class="save-switch-knob"></span></span>
             </button>
         </form>
+        {% endif %}
     </span>
 </header>
 

@@ -140,4 +140,19 @@
     {{ breakdown(ch.stats, sign=False) }}
 </section>
 
+{# ---------- Вход (4.53.5) ---------- #}
+{% if auth_on %}
+<section class="card panel ch-card" id="ch-account">
+    <div class="bank-head">
+        <h2 class="panel-title">Игрок: {{ login_name }}</h2>
+    </div>
+    <p class="hint">Твой адрес для входа с другого устройства (там понадобится код):</p>
+    <p class="ch-address">{{ login_address }}</p>
+    {# Обычная форма, не htmx: после выхода открывается страница входа. #}
+    <form method="post" action="/logout" onsubmit="return confirm('Выйти на этом устройстве? Чтобы войти снова, понадобится код.');">
+        <button type="submit" class="btn btn-ghost btn-wide">Выйти на этом устройстве</button>
+    </form>
+</section>
+{% endif %}
+
 {% include "v2/_tabbar.html" %}

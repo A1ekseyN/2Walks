@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ru">
+{# Страницы входа (4.53.5): вход по имени и коду, личный адрес /play/<имя>,
+   регистрация по приглашению, новый код. Игры здесь нет — только форма. #}
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="light">
+    <meta name="format-detection" content="telephone=no, date=no, address=no, email=no">
+    <meta name="theme-color" content="#2f7fe0">
+    <meta name="robots" content="noindex">
+    <title>2Walks — вход</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏃</text></svg>">
+    <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+    <link rel="stylesheet" href="{{ css }}">
+</head>
+<body class="screen-auth">
+<main class="page auth-page">
+    <header class="topbar">
+        <span class="logo"><span class="logo-2">2</span><span class="logo-w">Walks</span> <span class="logo-shoe" aria-hidden="true">👟</span></span>
+    </header>
+
+    <section class="card panel auth-card">
+        {% if mode == "message" %}
+        <h1 class="panel-title">Не получилось</h1>
+        <p class="auth-error" role="alert">{{ error }}</p>
+        <p class="hint">Уже играешь? <a href="/login">Войти</a></p>
+        {% else %}
+        <h1 class="panel-title">
+            {%- if mode == "join" %}Добро пожаловать{% elif mode == "pin" %}Новый код{% else %}Вход{% endif -%}
+        </h1>
+        {% if mode == "join" %}
+        <p class="hint">Придумай имя и код из цифр. Код понадобится, чтобы войти с другого устройства.</p>
+        {% elif mode == "pin" %}
+        <p class="hint">Игрок: <b>{{ name }}</b>. Придумай код из цифр — он понадобится, чтобы войти с другого устройства.</p>
+        {% elif mode == "play" %}
+        <p class="hint">Игрок: <b>{{ name }}</b>. Введи свой код.</p>
+        {% endif %}
+        {% if error %}<p class="auth-error" role="alert">{{ error }}</p>{% endif %}
+
+        <form method="post" action="{{ action }}" class="auth-form" autocomplete="off">
+            {% if mode == "login" or mode == "join" %}
+            <label class="auth-label" for="auth-name">Имя</label>
+            <input class="auth-input" id="auth-name" name="name" type="text" value="{{ name }}" required
+                   minlength="2" maxlength="20" autocapitalize="none" autocorrect="off" spellcheck="false"
+                   {% if mode == "join" %}placeholder="буквы, цифры, _ и -"{% endif %}>
+            {% elif mode == "play" %}
+            <input type="hidden" name="name" value="{{ name }}">
+            <input type="hidden" name="fixed" value="1">
+            {% endif %}
+
+            <label class="auth-label" for="auth-pin">Код{% if mode in ("join", "pin") %} (4–6 цифр){% endif %}</label>
+            <input class="auth-input" id="auth-pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,6}"
+                   minlength="4" maxlength="6" required
+                   autocomplete="{{ 'new-password' if mode in ('join', 'pin') else 'current-password' }}">
+
+            {% if mode in ("join", "pin") %}
+            <label class="auth-label" for="auth-pin2">Код ещё раз</label>
+            <input class="auth-input" id="auth-pin2" name="pin_repeat" type="password" inputmode="numeric" pattern="[0-9]{4,6}"
+                   minlength="4" maxlength="6" required autocomplete="new-password">
+            {% endif %}
+
+            <button type="submit" class="btn btn-wide">
+                {%- if mode == "join" %}Начать игру{% elif mode == "pin" %}Сохранить код{% else %}Войти{% endif -%}
+            </button>
+        </form>
+        {% if mode == "play" %}<p class="hint"><a href="/login">Войти под другим именем</a></p>{% endif %}
+        {% endif %}
+    </section>
+    <p class="auth-version">v{{ version }}</p>
+</main>
+</body>
+</html>

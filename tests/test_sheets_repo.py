@@ -831,8 +831,8 @@ def test_players_list_reads_rows_and_skips_blank(monkeypatch):
                                              ['alex2', '1765000000.5', '2026-12-08 10:00:00'],
                                              [''], ['misha']])
     assert repo.all() == [
-        {'id': 'alex2', 'created_ts': 1765000000.5, 'created': '2026-12-08 10:00:00'},
-        {'id': 'misha', 'created_ts': 0.0, 'created': ''},
+        {'id': 'alex2', 'created_ts': 1765000000.5, 'created': '2026-12-08 10:00:00', 'pin_hash': '', 'name': ''},
+        {'id': 'misha', 'created_ts': 0.0, 'created': '', 'pin_hash': '', 'name': ''},
     ]
 
 
@@ -849,7 +849,7 @@ def test_players_add_creates_sheet_with_header_and_appends_raw(monkeypatch):
     repo, _, sheets = _players_repo(monkeypatch)
     repo.add('alex2', 1765000000.5)
     ws = sheets['players']
-    assert ws.update.call_args.args[0] == [['id', 'created_ts', 'created']]
+    assert ws.update.call_args.args[0] == [['id', 'created_ts', 'created', 'pin_hash', 'name']]
     row = ws.append_row.call_args.args[0]
     assert row[0] == 'alex2' and row[1] == '1765000000.5'
     assert ws.append_row.call_args.kwargs['value_input_option'] == ValueInputOption.raw
@@ -861,4 +861,110 @@ def test_players_add_is_noop_in_dry_run(monkeypatch):
     monkeypatch.setattr(settings, 'dry_run', True)
     repo.add('alex2', 1.0)
     assert sheets == {}
+
+
+# ----- 4.53.5: код входа в списке игроков, лист приглашений -----
+
+def test_players_set_pin_updates_existing_row_and_widens_old_sheet(monkeypatch):
+    """Код записывается в строку игрока; лист, созданный в три колонки (до
+    входа), расширяется."""
+    repo, _, sheets = _players_repo(monkeypatch, [['id', 'created_ts', 'created'],
+                                                  ['alex2', '5', ''], ['misha', '6', '']])
+    ws = sheets['players']
+    ws.col_count = 3
+    repo.set_pin('misha', 'scrypt$aa$bb', 7.0)
+    ws.add_cols.assert_called_once_with(2)
+    assert ws.update.call_args.args[:2] == ([['scrypt$aa$bb']], 'D3')          # имя не передано — не трогается
+    ws.append_row.assert_not_called()
+    repo.set_pin('misha', 'scrypt$cc$dd', 8.0, 'Misha')
+    assert ws.update.call_args.args[:2] == ([['scrypt$cc$dd', 'Misha']], 'D3:E3')
+
+
+def test_players_set_pin_adds_missing_player(monkeypatch):
+    repo, _, sheets = _players_repo(monkeypatch, [['id', 'created_ts', 'created', 'pin_hash']])
+    repo.set_pin('alex', 'scrypt$aa$bb', 7.0)
+    row = sheets['players'].append_row.call_args.args[0]
+    assert row[0] == 'alex' and row[3] == 'scrypt$aa$bb'
+
+
+def test_players_list_reads_pin_hash(monkeypatch):
+    repo, _, _ = _players_repo(monkeypatch, [['id', 'created_ts', 'created', 'pin_hash', 'name'],
+                                             ['misha', '6', '', 'scrypt$aa$bb', 'Misha']])
+    assert repo.all()[0]['pin_hash'] == 'scrypt$aa$bb' and repo.all()[0]['name'] == 'Misha'
+
+
+def _invites_repo(monkeypatch, existing_rows=None):
+    import gspread
+    import google_sheets_db
+    from google_sheets_db import InvitesRepo
+    sheets = {}
+    if existing_rows is not None:
+        ws = MagicMock()
+        ws.get_values.return_value = existing_rows
+        sheets['invites'] = ws
+    spreadsheet = MagicMock()
+
+    def worksheet(name):
+        if name not in sheets:
+            raise gspread.WorksheetNotFound(name)
+        return sheets[name]
+
+    def add_worksheet(title, rows, cols):
+        sheets[title] = MagicMock()
+        return sheets[title]
+
+    spreadsheet.worksheet.side_effect = worksheet
+    spreadsheet.add_worksheet.side_effect = add_worksheet
+    client = MagicMock()
+    client.open_by_key.return_value = spreadsheet
+    monkeypatch.setattr(google_sheets_db, '_get_client', lambda: client)
+    return InvitesRepo(), spreadsheet, sheets
+
+
+def test_invites_read_add_and_mark_used(monkeypatch):
+    from gspread.utils import ValueInputOption
+    repo, spreadsheet, sheets = _invites_repo(monkeypatch)
+    assert repo.all() == []
+    spreadsheet.add_worksheet.assert_not_called()                 # чтение лист не создаёт
+    repo.add('hash1', 'invite', '', 100.0, 200.0)
+    ws = sheets['invites']
+    assert ws.append_row.call_args.args[0] == ['hash1', 'invite', '', '100.0', '200.0', '']
+    assert ws.append_row.call_args.kwargs['value_input_option'] == ValueInputOption.raw
+
+    repo, _, sheets = _invites_repo(monkeypatch, [
+        ['token_hash', 'kind', 'player_id', 'created_ts', 'expires_ts', 'used_ts'],
+        ['hash1', 'invite', '', '100.0', '200.0', ''],
+        ['hash2', 'pin', 'Misha', '100.0', '200.0', '150.0']])
+    assert repo.all() == [
+        {'token_hash': 'hash1', 'kind': 'invite', 'player_id': '', 'created_ts': 100.0, 'expires_ts': 200.0, 'used_ts': 0.0},
+        {'token_hash': 'hash2', 'kind': 'pin', 'player_id': 'misha', 'created_ts': 100.0, 'expires_ts': 200.0, 'used_ts': 150.0}]
+    repo.mark_used('hash1', 160.0)
+    assert sheets['invites'].update.call_args.args[:2] == ([['160.0']], 'F2')
+
+
+def test_invites_mark_used_of_unknown_link_is_an_error(monkeypatch):
+    """Пометить несуществующую ссылку молча нельзя — она осталась бы рабочей."""
+    import pytest as _pytest
+    repo, spreadsheet, _ = _invites_repo(monkeypatch)
+    with _pytest.raises(LookupError):
+        repo.mark_used('nope', 1.0)
+    spreadsheet.add_worksheet.assert_not_called()
+    repo, _, _ = _invites_repo(monkeypatch, [['token_hash'], ['hash1', 'invite']])
+    with _pytest.raises(LookupError):
+        repo.mark_used('nope', 1.0)
+
+
+def test_login_writes_are_noop_in_dry_run(monkeypatch):
+    """DRY_RUN: код игрока и приглашения в настоящую таблицу не пишутся."""
+    import settings
+    monkeypatch.setattr(settings, 'dry_run', True)
+    repo, _, sheets = _players_repo(monkeypatch, [['id', 'created_ts', 'created', 'pin_hash'], ['misha', '6', '', 'old']])
+    repo.set_pin('misha', 'new', 7.0)
+    sheets['players'].update.assert_not_called()
+    sheets['players'].append_row.assert_not_called()
+    irepo, spreadsheet, isheets = _invites_repo(monkeypatch, [['token_hash'], ['hash1', 'invite']])
+    irepo.add('hash2', 'invite', '', 1.0, 2.0)
+    irepo.mark_used('hash1', 3.0)
+    isheets['invites'].append_row.assert_not_called()
+    isheets['invites'].update.assert_not_called()
 

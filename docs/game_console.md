@@ -278,7 +278,8 @@ def enter_location(loc, enter_fn, can_reopen=False, call_map_on_switch=True):
 
 - Spreadsheet ID: `1l1SfzodtHAAIVsmsQjZPK2YEltilVzu5psv0_2p4MLM`.
   - Лист `game_state` — snapshot состояния (Key/Value layout). Переименован из `Sheet1`.
-  - Лист `players` — список игроков, кроме владельца (с 0.2.9o): `id | created_ts | created`. Сейв каждого такого игрока — на своём листе `game_state_<игрок>`; см. `docs/players.md`.
+  - Лист `players` — список игроков: `id | created_ts | created | pin_hash | name` (с 0.2.9o; отпечаток кода входа и имя как введено — с 0.3.0; владелец попадает сюда, когда задаёт себе код). Сейв каждого игрока, кроме владельца, — на своём листе `game_state_<игрок>`.
+  - Лист `invites` — одноразовые ссылки (с 0.3.0): `token_hash | kind | player_id | created_ts | expires_ts | used_ts`. В таблице — отпечаток ссылки, не сама ссылка. См. `docs/players.md`.
   - Лист `steps_log` — append-only лог замеров шагов. Колонки: `ts | user_id | steps | source`. `ts` — Unix timestamp (`float`), `source` — `'manual'` (CLI) / `'auto'` (отложено для iPhone) / `'web'` (будущий POST /api/steps).
 - Файл ключей: `credentials/2walks_service_account.json`.
 **API через классы:**

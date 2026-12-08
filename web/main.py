@@ -21,6 +21,7 @@ from datetime import datetime
 from pathlib import Path
 import re
 from typing import Any, Optional
+from urllib.parse import quote
 
 from decimal import ROUND_CEILING, Decimal
 
@@ -45,7 +46,10 @@ from bonus import (
 )
 from characteristics import ensure_player_loaded, game, init_game_state
 from config import OWNER_SECOND_SAVE_ID
-from players import OWNER_ID, current_player_id, reset_current_player, set_current_player
+from players import (
+    OWNER_ID, current_player_id, normalize_player_id, reset_current_player, set_current_player,
+)
+from web import auth as web_auth
 from skill_training_data import skill_training_table
 from gym import (
     Skill_Training,
@@ -797,9 +801,58 @@ def _save_slot(player_id: str) -> str:
     return "new" if player_id == OWNER_SECOND_SAVE_ID else "main"
 
 
-# Пути, которым игрок не нужен: статика, проверка живости и само переключение
-# (вернуться к основному сейву должно быть можно, даже когда второй не грузится).
-_NO_PLAYER_PATHS = ("/static", "/save/", "/healthz")
+def _no_player_path(path: str) -> bool:
+    """Пути, которым игрок не нужен: статика и проверка живости. Совпадение —
+    точное или по папке: будущий адрес вроде `/statistics` сюда попасть не должен."""
+    return path == "/healthz" or path.startswith("/static/")
+
+
+# Страницы входа и регистрации (4.53.5) — открыты без входа.
+_AUTH_PATHS = ("/login", "/logout")
+_AUTH_PREFIXES = ("/join/", "/play/")
+
+
+def _auth_path(path: str) -> bool:
+    """Страница входа. У `/join/…` и `/play/…` — ровно один отрезок после
+    приставки: `/play/../reload` страницей входа не считается."""
+    if path in _AUTH_PATHS:
+        return True
+    for prefix in _AUTH_PREFIXES:
+        if path.startswith(prefix):
+            rest = path[len(prefix):]
+            return bool(rest) and "/" not in rest and rest not in (".", "..")
+    return False
+
+
+def _not_logged_in(request: Request):
+    """Ответ на запрос без входа: страница — на форму входа, запрос страницы
+    (htmx) — команда перейти туда же, `/api` — отказ в JSON."""
+    if request.url.path.startswith("/api/"):
+        return JSONResponse({"ok": False, "error": "нужен вход"}, status_code=401)
+    if request.headers.get("hx-request"):
+        return HTMLResponse("", status_code=200, headers={"HX-Redirect": "/login"})
+    return RedirectResponse("/login", status_code=303)
+
+
+def _header_player(player_id: str) -> str:
+    """Имя игрока для заголовка запроса. Имя может быть кириллицей, а заголовок
+    обязан быть латиницей — браузер иначе отказывается отправлять запрос."""
+    return quote(player_id, safe="")
+
+
+def _login_context(request: Request) -> dict:
+    """Под каким именем вошли (у владельца — одно на оба сейва) и личный адрес."""
+    player = OWNER_ID if _owner_side(current_player_id()) else current_player_id()
+    shown = web_auth.shown_name_for_token(request.cookies.get(web_auth.SESSION_COOKIE))
+    # Полный адрес — с тем началом, по которому игрок сейчас открыл игру
+    # (локально, в домашней сети и на сервере оно разное).
+    return {"login_name": shown or web_auth.display_name(player),
+            "login_address": str(request.base_url).rstrip("/") + "/play/" + web_auth.login_id_of(player)}
+
+
+def _owner_side(player_id: str) -> bool:
+    """Игрок — владелец (любой из двух его сейвов)."""
+    return player_id in (OWNER_ID, OWNER_SECOND_SAVE_ID)
 
 
 class _PlayerMiddleware:
@@ -815,16 +868,44 @@ class _PlayerMiddleware:
         self.app = asgi_app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope["path"].startswith(_NO_PLAYER_PATHS):
+        path = scope.get("path", "")
+        if scope["type"] != "http" or _no_player_path(path):
             await self.app(scope, receive, send)
             return
         request = Request(scope)
-        player = (OWNER_SECOND_SAVE_ID
-                  if request.cookies.get(_SAVE_COOKIE) == OWNER_SECOND_SAVE_ID else OWNER_ID)
+        second = request.cookies.get(_SAVE_COOKIE) == OWNER_SECOND_SAVE_ID
+        if web_auth.REQUIRED:
+            # Вход (4.53.5): игрок — тот, чьё устройство запомнено. Страницы
+            # входа и регистрации открыты всем; остальное без входа не отдаётся.
+            if _auth_path(path):
+                # Форму входа нельзя отправить с чужого сайта: иначе страница-
+                # ловушка вошла бы в браузере игрока под чужим именем, и он
+                # вносил бы свои шаги в чужой сейв.
+                if scope.get("method") == "POST" and request.headers.get("sec-fetch-site") == "cross-site":
+                    await HTMLResponse("Запрос с другого сайта отклонён.", status_code=403)(scope, receive, send)
+                    return
+                await self.app(scope, receive, send)
+                return
+            logged = web_auth.player_for_token(request.cookies.get(web_auth.SESSION_COOKIE))
+            if logged is None:
+                await _not_logged_in(request)(scope, receive, send)
+                return
+            if path.startswith("/save/") and logged != OWNER_ID:
+                # Переключатель сейвов — только у владельца.
+                await HTMLResponse("Нет такой страницы", status_code=404)(scope, receive, send)
+                return
+            player = OWNER_SECOND_SAVE_ID if (logged == OWNER_ID and second) else logged
+        else:
+            player = OWNER_SECOND_SAVE_ID if second else OWNER_ID
+        if path.startswith("/save/"):
+            # Только меняет cookie — сейв для этого не нужен (и вернуться к
+            # основному должно быть можно, даже когда второй не грузится).
+            await self.app(scope, receive, send)
+            return
         # Страница называет игрока, для которого открыта (а не «основной / новый»:
         # так проверка годится для любого числа игроков).
         page_player = request.headers.get(_SAVE_HEADER)
-        if page_player and page_player != player:
+        if page_player and page_player != _header_player(player):
             # Страница открыта для другого сейва — перезагрузить её целиком.
             response = HTMLResponse("", status_code=200, headers={"HX-Refresh": "true"})
             await response(scope, receive, send)
@@ -842,13 +923,14 @@ class _PlayerMiddleware:
                 traceback.print_exc()
                 if request.headers.get("hx-request"):
                     # htmx не показывает ответ с ошибкой — перезагрузить страницу
-                    # целиком, чтобы игрок увидел сообщение и ссылку ниже.
+                    # целиком, чтобы игрок увидел сообщение ниже.
                     response = HTMLResponse("", status_code=200, headers={"HX-Refresh": "true"})
                     await response(scope, receive, send)
                     return
+                back = ('<form method="post" action="/save/main"><button>Вернуться к основному сейву</button></form>'
+                        if player == OWNER_SECOND_SAVE_ID else "")
                 response = HTMLResponse(
-                    "Не удалось загрузить сейв из таблицы. Обнови страницу чуть позже "
-                    '<form method="post" action="/save/main"><button>Вернуться к основному сейву</button></form>',
+                    "Не удалось загрузить сейв из таблицы. Обнови страницу чуть позже. " + back,
                     status_code=503)
                 await response(scope, receive, send)
                 return
@@ -1223,8 +1305,11 @@ def _dashboard_context(request: Request, steps_error: Optional[str] = None,
         "request": request,
         # Игрок, для которого отрисована страница: уходит в заголовок каждого её
         # запроса (`X-2Walks-Save`) — и в новом, и в старом интерфейсе.
-        "page_player": current_player_id(),
+        "page_player": _header_player(current_player_id()),
         "save_is_new": current_player_id() == OWNER_SECOND_SAVE_ID,
+        # Вход (4.53.5): под каким именем вошли (у владельца — одно на оба сейва).
+        "auth_on": web_auth.REQUIRED,
+        **_login_context(request),
         "version": VERSION,
         "state": state,
         "icon_loc": icon_loc(state),
@@ -3257,7 +3342,8 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
         "header": "v2" if screen == "home" else f"v2:{screen}",
         # Переключатель сейвов владельца (4.53.4): какой сейв открыт и куда
         # ведёт нажатие. `slot` уходит в заголовок каждого запроса страницы.
-        "save": {"is_new": current_player_id() == OWNER_SECOND_SAVE_ID,
+        "save": {"on": _owner_side(current_player_id()),      # переключатель — только у владельца
+                 "is_new": current_player_id() == OWNER_SECOND_SAVE_ID,
                  "action": "/save/main" if current_player_id() == OWNER_SECOND_SAVE_ID else "/save/new"},
         "css": _v2_static("app.css"),
         "js": _v2_static("app.js"),
@@ -3371,6 +3457,122 @@ for _screen in _V2_SCREENS:
     if _screen != "home":
         app.add_api_route(_v2_path(_screen), _make_screen_route(_screen),
                           methods=["GET"], response_class=HTMLResponse)
+
+
+# ----- Вход (4.53.5) -----
+
+def _auth_page(request: Request, mode: str, *, name: str = "", error: str = "",
+               action: str = "", status_code: int = 200):
+    """Страница входа / регистрации. `mode`: login — имя и код; play — код для
+    известного имени; join — имя и новый код; pin — новый код; message — только текст."""
+    return templates.TemplateResponse(request, "v2/auth.html", {
+        "mode": mode, "name": name, "error": error, "action": action,
+        "css": _v2_static("app.css"), "version": VERSION,
+    }, status_code=status_code, headers={"Cache-Control": "no-store"})
+
+
+def _logged_in_response(request: Request, player_id: str, shown: str = ""):
+    """Запомнить устройство и открыть игру. `shown` — имя для показа, если оно
+    уже известно (только что введено при регистрации)."""
+    token = web_auth.create_session(player_id, replaces=request.cookies.get(web_auth.SESSION_COOKIE),
+                                    shown=shown or web_auth.display_name(player_id))
+    response = RedirectResponse("/", status_code=303)
+    secure = (request.url.scheme == "https"
+              or request.headers.get("x-forwarded-proto", "").split(",")[0].strip() == "https")
+    response.set_cookie(web_auth.SESSION_COOKIE, token, max_age=web_auth.SESSION_MAX_AGE,
+                        httponly=True, samesite="lax", secure=secure, path="/")
+    # Вошёл другой человек на том же устройстве — выбор сейва прежнего не наследуется.
+    response.delete_cookie(_SAVE_COOKIE, path="/")
+    return response
+
+
+def _session_player(request: Request) -> Optional[str]:
+    return web_auth.player_for_token(request.cookies.get(web_auth.SESSION_COOKIE))
+
+
+@app.get("/login", response_class=HTMLResponse)
+async def login_page(request: Request):
+    """Форма входа: имя и код."""
+    if not web_auth.REQUIRED or _session_player(request) is not None:
+        return RedirectResponse("/", status_code=303)
+    return _auth_page(request, "login", action="/login")
+
+
+@app.post("/login", response_class=HTMLResponse)
+async def login_submit(request: Request, name: str = Form(""), pin: str = Form(""),
+                       fixed: str = Form("")):
+    """Вход по имени и коду. `fixed` — имя пришло из адреса `/play/<имя>`:
+    при отказе показываем ту же страницу."""
+    player_id, error = web_auth.login(name, pin)
+    if player_id is None:
+        if fixed:
+            return _auth_page(request, "play", name=name, error=error or "", action="/login", status_code=401)
+        return _auth_page(request, "login", name=name, error=error or "", action="/login", status_code=401)
+    return _logged_in_response(request, player_id)
+
+
+@app.get("/play/{name}", response_class=HTMLResponse)
+async def play_page(request: Request, name: str):
+    """Личный адрес игрока: запомненное устройство сразу попадает в игру,
+    новое — вводит код. Существует ли такое имя, страница не выдаёт."""
+    try:
+        login_id = normalize_player_id(name)
+    except ValueError:
+        return _auth_page(request, "login", action="/login")
+    logged = _session_player(request)
+    if not web_auth.REQUIRED or (logged is not None and logged == web_auth.player_for_login(login_id)):
+        return RedirectResponse("/", status_code=303)
+    return _auth_page(request, "play", name=login_id, action="/login")
+
+
+@app.post("/logout")
+async def logout(request: Request):
+    """Выйти на этом устройстве."""
+    web_auth.drop_session(request.cookies.get(web_auth.SESSION_COOKIE))
+    response = RedirectResponse("/login", status_code=303)
+    response.delete_cookie(web_auth.SESSION_COOKIE, path="/")
+    response.delete_cookie(_SAVE_COOKIE, path="/")
+    return response
+
+
+_BAD_LINK = web_auth.BAD_LINK
+
+
+@app.get("/join/{token}", response_class=HTMLResponse)
+async def join_page(request: Request, token: str):
+    """Приглашение (новый игрок выбирает имя и код) или ссылка для нового кода."""
+    try:
+        invite = web_auth.find_invite(token)
+    except Exception as error:  # noqa: BLE001
+        print(f"Приглашение: таблица не прочитана: {error}")
+        return _auth_page(request, "message", error="Нет связи с таблицей. Открой ссылку ещё раз чуть позже.",
+                          status_code=503)
+    if invite is None:
+        return _auth_page(request, "message", error=_BAD_LINK, status_code=404)
+    if invite["kind"] == "pin":
+        return _auth_page(request, "pin", name=web_auth.display_name(invite["player_id"]),
+                          action=f"/join/{token}")
+    return _auth_page(request, "join", action=f"/join/{token}")
+
+
+@app.post("/join/{token}", response_class=HTMLResponse)
+async def join_submit(request: Request, token: str, name: str = Form(""), pin: str = Form(""),
+                      pin_repeat: str = Form("")):
+    player_id, error, invite = web_auth.accept_invite(token, name, pin, pin_repeat)
+    if player_id is None:
+        if invite is None:
+            # Ссылки нет (или она уже погашена) — форму показывать незачем.
+            return _auth_page(request, "message", error=error or _BAD_LINK,
+                              status_code=404 if error == _BAD_LINK else 503)
+        # Вид формы и имя — из самой ссылки, а не из запроса.
+        status = 503 if error == web_auth.NO_TABLE else 400
+        if invite["kind"] == "pin":
+            return _auth_page(request, "pin", name=web_auth.display_name(invite["player_id"]), error=error or "",
+                              action=f"/join/{token}", status_code=status)
+        return _auth_page(request, "join", name=name, error=error or "",
+                          action=f"/join/{token}", status_code=status)
+    return _logged_in_response(request, player_id,
+                               shown=name.strip() if invite and invite["kind"] != "pin" else "")
 
 
 @app.post("/save/{slot}")

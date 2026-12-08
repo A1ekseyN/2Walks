@@ -12,12 +12,20 @@ HOST       ?= aleksey@aleksey-H61M-DS2H.local
 REMOTE_DIR ?= ~/2Walks
 SERVICE    ?= 2walks
 
-.PHONY: deploy status logs help
+.PHONY: deploy status logs help invite invite-owner
 
 ## deploy: git pull + pip install + restart сервиса на сервере
 # ssh -t — выделяет TTY, иначе `sudo` не может запросить пароль ("a terminal is required").
 deploy:
 	ssh -t $(HOST) "cd $(REMOTE_DIR) && git pull && .venv/bin/pip install -r requirements.txt && sudo systemctl restart $(SERVICE) && echo '--- STATUS ---' && systemctl is-active $(SERVICE)"
+
+## invite: ссылка-приглашение новому игроку (запускать на Mac; пишет в таблицу)
+invite:
+	.venv/bin/python scripts/invite.py
+
+## invite-owner: ссылка, по которой владелец задаёт себе код
+invite-owner:
+	.venv/bin/python scripts/invite.py --owner
 
 ## status: показать состояние systemd-юнита на сервере
 status:

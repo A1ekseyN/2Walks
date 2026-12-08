@@ -25,6 +25,7 @@ from config import (
     DEFAULT_USER_ID,
     GAME_STATE_SHEET_NAME,
     HISTORY_SHEET_NAME,
+    INVITES_SHEET_NAME,
     PLAYERS_SHEET_NAME,
     SPREADSHEET_ID,
     STEPS_LOG_SHEET_NAME,
@@ -39,8 +40,10 @@ _STEPS_LOG_HEADER = ["ts", "user_id", "steps", "source"]
 
 # Заголовок history листа (4.6).
 _HISTORY_HEADER = ["ts", "datetime", "user_id", "game_version", "event_type", "payload_json"]
-# Заголовок листа players (4.53.4).
-_PLAYERS_HEADER = ["id", "created_ts", "created"]
+# Заголовок листа players (4.53.4; `pin_hash` — с 4.53.5).
+_PLAYERS_HEADER = ["id", "created_ts", "created", "pin_hash", "name"]
+# Заголовок листа invites (4.53.5).
+_INVITES_HEADER = ["token_hash", "kind", "player_id", "created_ts", "expires_ts", "used_ts"]
 
 # Ключи, для которых `to_dict()` отдаёт datetime — нужно специально парсить при load.
 _DATETIME_KEYS = ('skill_training_time_end', 'working_end', 'adventure_end_timestamp')
@@ -389,10 +392,14 @@ class GameStateRepo:
 # ----------------------------------------------------------------------------
 
 class PlayersRepo:
-    """Список игроков: id | created_ts | created.
+    """Список игроков: id | created_ts | created | pin_hash | name.
 
-    Владельца в списке нет — он существует всегда. Запись появляется, когда
-    игрок создан; дальше (4.53.5) сюда же ляжет всё про вход.
+    `name` — имя так, как игрок его ввёл (с большими буквами); `id` — оно же
+    в едином виде, по нему игрок и ищется.
+
+    Запись появляется, когда игрок создан. `pin_hash` — отпечаток кода входа
+    (4.53.5); пустой — войти этим игроком нельзя (второй сейв владельца).
+    Владелец попадает в список, когда задаёт себе код.
     """
 
     def __init__(self,
@@ -412,6 +419,12 @@ class PlayersRepo:
             ws.update([_PLAYERS_HEADER], value_input_option=ValueInputOption.raw)
             return ws
 
+    @staticmethod
+    def _is_header(row: list) -> bool:
+        # Заголовок узнаём по содержимому, а не по номеру строки: лист мог
+        # быть создан без заголовка (сбой между созданием и записью).
+        return str(row[0]).strip().lower() == _PLAYERS_HEADER[0]
+
     def all(self) -> list[dict]:
         """Все записи списка. Листа нет — пустой список; сбой сети — исключение."""
         ws = self._worksheet()
@@ -420,29 +433,122 @@ class PlayersRepo:
         rows = ws.get_values(value_render_option=ValueRenderOption.unformatted)
         result = []
         for row in rows:
-            if not row or not str(row[0]).strip():
-                continue
-            # Заголовок узнаём по содержимому, а не по номеру строки: лист мог
-            # быть создан без заголовка (сбой между созданием и записью).
-            if str(row[0]).strip().lower() == _PLAYERS_HEADER[0]:
+            if not row or not str(row[0]).strip() or self._is_header(row):
                 continue
             try:
                 created_ts = float(row[1]) if len(row) > 1 else 0.0
             except (ValueError, TypeError):
                 created_ts = 0.0
             result.append({'id': str(row[0]).strip().lower(), 'created_ts': created_ts,
-                           'created': str(row[2]) if len(row) > 2 else ''})
+                           'created': str(row[2]) if len(row) > 2 else '',
+                           'pin_hash': str(row[3]).strip() if len(row) > 3 else '',
+                           'name': str(row[4]).strip() if len(row) > 4 else ''})
         return result
 
-    def add(self, player_id: str, created_ts: float) -> None:
+    def add(self, player_id: str, created_ts: float, pin_hash: str = '', name: str = '') -> None:
         """Добавить игрока. Fail-fast при сетевой ошибке."""
         import settings
         if settings.dry_run:   # smoke: в таблицу не пишем
             return
         ws = self._worksheet(create=True)
         created = datetime.fromtimestamp(created_ts).strftime('%Y-%m-%d %H:%M:%S')
-        ws.append_row([player_id, repr(float(created_ts)), created],
+        ws.append_row([player_id, repr(float(created_ts)), created, pin_hash, name],
                       value_input_option=ValueInputOption.raw)
+
+    def set_pin(self, player_id: str, pin_hash: str, created_ts: float, name: str = '') -> None:
+        """Записать отпечаток кода игрока; игрока нет в списке — добавить.
+        `name` (имя как введено) пишется, только если передано."""
+        import settings
+        if settings.dry_run:
+            return
+        ws = self._worksheet(create=True)
+        rows = ws.get_values(value_render_option=ValueRenderOption.unformatted)
+        for number, row in enumerate(rows, start=1):
+            if row and not self._is_header(row) and str(row[0]).strip().lower() == player_id:
+                # Лист, созданный до 4.53.5, — в три колонки: четвёртой может не быть.
+                if ws.col_count < len(_PLAYERS_HEADER):
+                    ws.add_cols(len(_PLAYERS_HEADER) - ws.col_count)
+                if name:
+                    ws.update([[pin_hash, name]], f'D{number}:E{number}', value_input_option=ValueInputOption.raw)
+                else:
+                    ws.update([[pin_hash]], f'D{number}', value_input_option=ValueInputOption.raw)
+                return
+        self.add(player_id, created_ts, pin_hash, name)
+
+
+# ----------------------------------------------------------------------------
+# InvitesRepo — приглашения и ссылки для нового кода (4.53.5)
+# ----------------------------------------------------------------------------
+
+class InvitesRepo:
+    """Одноразовые ссылки: token_hash | kind | player_id | created_ts | expires_ts | used_ts.
+
+    `kind`: `invite` — новый игрок (имя выбирает сам), `pin` — задать код
+    существующему игроку `player_id` (владелец; забытый код). В таблице лежит
+    отпечаток ссылки, а не сама ссылка: по таблице войти нельзя.
+    """
+
+    def __init__(self,
+                 spreadsheet_id: str = SPREADSHEET_ID,
+                 sheet_name: str = INVITES_SHEET_NAME):
+        self.spreadsheet_id = spreadsheet_id
+        self.sheet_name = sheet_name
+
+    def _worksheet(self, create: bool = False) -> Optional[gspread.Worksheet]:
+        spreadsheet = _get_client().open_by_key(self.spreadsheet_id)
+        try:
+            return spreadsheet.worksheet(self.sheet_name)
+        except gspread.WorksheetNotFound:
+            if not create:
+                return None
+            ws = spreadsheet.add_worksheet(title=self.sheet_name, rows=100, cols=len(_INVITES_HEADER))
+            ws.update([_INVITES_HEADER], value_input_option=ValueInputOption.raw)
+            return ws
+
+    @staticmethod
+    def _num(row: list, index: int) -> float:
+        try:
+            return float(row[index]) if len(row) > index and str(row[index]).strip() else 0.0
+        except (ValueError, TypeError):
+            return 0.0
+
+    def all(self) -> list[dict]:
+        """Все ссылки. Листа нет — пустой список; сбой сети — исключение."""
+        ws = self._worksheet()
+        if ws is None:
+            return []
+        result = []
+        for row in ws.get_values(value_render_option=ValueRenderOption.unformatted):
+            if not row or not str(row[0]).strip() or str(row[0]).strip() == _INVITES_HEADER[0]:
+                continue
+            result.append({'token_hash': str(row[0]).strip(),
+                           'kind': str(row[1]).strip() if len(row) > 1 else '',
+                           'player_id': str(row[2]).strip().lower() if len(row) > 2 else '',
+                           'created_ts': self._num(row, 3), 'expires_ts': self._num(row, 4),
+                           'used_ts': self._num(row, 5)})
+        return result
+
+    def add(self, token_hash: str, kind: str, player_id: str,
+            created_ts: float, expires_ts: float) -> None:
+        import settings
+        if settings.dry_run:
+            return
+        ws = self._worksheet(create=True)
+        ws.append_row([token_hash, kind, player_id, repr(float(created_ts)),
+                       repr(float(expires_ts)), ''], value_input_option=ValueInputOption.raw)
+
+    def mark_used(self, token_hash: str, used_ts: float) -> None:
+        import settings
+        if settings.dry_run:
+            return
+        ws = self._worksheet()
+        rows = ws.get_values(value_render_option=ValueRenderOption.unformatted) if ws is not None else []
+        for number, row in enumerate(rows, start=1):
+            if row and str(row[0]).strip() == token_hash:
+                ws.update([[repr(float(used_ts))]], f'F{number}', value_input_option=ValueInputOption.raw)
+                return
+        # Молча «пометить» несуществующую ссылку нельзя — она осталась бы рабочей.
+        raise LookupError("ссылка не найдена в листе приглашений")
 
 
 # ----------------------------------------------------------------------------

@@ -1603,3 +1603,47 @@ body.reloading #save-overlay { opacity: 1; transition: none; }
     .tile, .btn, .journey-walker { transition: none; }
     .save-overlay-spinner { animation-duration: 2s; }
 }
+
+/* ---------- Страницы входа (4.53.5) ---------- */
+.auth-page { max-width: 420px; margin: 0 auto; }
+.auth-card { margin-top: 18px; }
+.auth-form { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.auth-label { margin-top: 8px; font-size: 14px; font-weight: 800; color: var(--navy); }
+.auth-input {
+    width: 100%;
+    padding: 12px 14px;
+    border: 2px solid rgba(18, 32, 74, 0.25);
+    border-radius: 14px;
+    background: #fff;
+    color: var(--navy);
+    font: inherit;
+    font-size: 18px;           /* от 16px — иначе iPhone приближает страницу при вводе */
+    font-weight: 700;
+    box-sizing: border-box;
+}
+.auth-input:focus { outline: none; border-color: #2f7fe0; }
+.auth-form .btn { margin-top: 16px; }
+.auth-error {
+    margin: 10px 0 0;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: #fee2e2;
+    color: #991b1b;
+    font-weight: 700;
+}
+.auth-card > .hint { margin-top: 12px; }
+#ch-account form { margin-top: 10px; }
+.ch-address {
+    margin: 6px 0 0;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: rgba(18, 32, 74, 0.07);
+    color: var(--navy);
+    font-size: 14px;
+    font-weight: 800;
+    overflow-wrap: anywhere;      /* длинный адрес переносится, а не раздвигает карточку */
+    user-select: all;             /* одно нажатие выделяет адрес целиком — удобно копировать */
+    -webkit-user-select: all;
+}
+.auth-version { margin: 14px 0 0; text-align: center; color: rgba(255, 255, 255, 0.8); font-size: 12px; }
+

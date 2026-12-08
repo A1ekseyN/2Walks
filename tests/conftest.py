@@ -108,7 +108,7 @@ def _players_list_stub_and_cleanup(monkeypatch, request):
     if 'test_sheets_repo' not in str(request.node.fspath):
         from google_sheets_db import PlayersRepo
         monkeypatch.setattr(PlayersRepo, 'all', lambda self: [])
-        monkeypatch.setattr(PlayersRepo, 'add', lambda self, player_id, created_ts: None)
+        monkeypatch.setattr(PlayersRepo, 'add', lambda self, player_id, created_ts, pin_hash='', name='': None)
     yield
     for pid in list(game._states):
         if pid != OWNER_ID:
@@ -119,3 +119,25 @@ def _players_list_stub_and_cleanup(monkeypatch, request):
         for pid in list(web_sync._last_reload_by_player):
             if pid != OWNER_ID:
                 del web_sync._last_reload_by_player[pid]
+
+
+@pytest.fixture(autouse=True)
+def _auth_off_and_isolated(monkeypatch, request, tmp_path_factory):
+    """4.53.5 — вход. По умолчанию в тестах он выключен (запросы идут за
+    владельца, как до 4.53.5): сотни тестов веб-интерфейса проверяют игру, а не
+    вход. `test_auth.py` включает его сам. В любом случае: файл запомненных
+    устройств — во временной папке, лист приглашений в настоящую таблицу не
+    пишется (кроме `test_sheets_repo.py`, который проверяет сам репозиторий)."""
+    from web import auth
+    monkeypatch.setattr(auth, 'REQUIRED', False)
+    monkeypatch.setattr(auth, 'SCRYPT_N', 2 ** 4)      # настоящая цена проверки кода замедляет тесты втрое
+    monkeypatch.setattr(auth, 'SESSIONS_FILE', str(tmp_path_factory.mktemp('auth') / 'auth_sessions.json'))
+    auth._reset_for_tests()
+    if 'test_sheets_repo' not in str(request.node.fspath):
+        from google_sheets_db import InvitesRepo, PlayersRepo
+        monkeypatch.setattr(InvitesRepo, 'all', lambda self: [])
+        monkeypatch.setattr(InvitesRepo, 'add', lambda self, *a, **k: None)
+        monkeypatch.setattr(InvitesRepo, 'mark_used', lambda self, *a, **k: None)
+        monkeypatch.setattr(PlayersRepo, 'set_pin', lambda self, *a, **k: None)
+    yield
+    auth._reset_for_tests()
