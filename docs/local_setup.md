@@ -419,6 +419,11 @@ python drop_test_montecarlo.py
 
 # Миграция Google Sheets — idempotent, безопасно запускать повторно
 python migrate_sheets.py
+
+# Копия всех листов таблицы в один файл (только читает таблицу).
+# Запускать перед выкладкой, которая меняет сохранение. Как восстановить
+# сейв из копии — docs/players.md, раздел «Копия таблицы».
+.venv/bin/python scripts/backup_sheets.py
 ```
 
 ---

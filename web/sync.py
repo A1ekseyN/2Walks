@@ -25,6 +25,7 @@ from characteristics import apply_steps_log_max_merge, game
 from persistence import save_characteristic
 from functions import save_game_date_last_enter
 import storage
+from players import current_player_id
 
 
 @dataclass
@@ -36,37 +37,58 @@ class ReloadStatus:
     error: Optional[str] = None
 
 
-# Кэш последнего попытки reload — UI читает через get_last_reload().
-_last_reload: Optional[ReloadStatus] = None
+# Статус последней синхронизации — у каждого игрока свой (4.53.3, 0.2.9n): по
+# нему решается, читать ли таблицу заново, и показывается «Cloud sync failed».
+# С общим статусом свежая синхронизация одного игрока выдавалась бы за свежую
+# у другого, а сбой у одного показывался бы всем. UI читает через get_last_reload().
+# Блокировки нет: запросы обрабатываются по одному (см. `players`, решение
+# владельца) — тест `test_all_routes_are_serialized` следит, чтобы так и было.
+_last_reload_by_player: dict[str, ReloadStatus] = {}
+
+
+def _set_last_reload(status: Optional[ReloadStatus]) -> None:
+    if status is None:
+        _last_reload_by_player.pop(current_player_id(), None)
+    else:
+        _last_reload_by_player[current_player_id()] = status
 
 
 def get_last_reload() -> Optional[ReloadStatus]:
-    """Последний `ReloadStatus` или None, если reload ещё не вызывался."""
-    return _last_reload
+    """Последний `ReloadStatus` текущего игрока или None, если он ещё не
+    синхронизировался."""
+    return _last_reload_by_player.get(current_player_id())
 
 
 # Пауза перед повторным чтением пустого ответа (тесты ставят 0).
 _EMPTY_LOAD_RETRY_SEC = 0.4
 
 
-def _load_non_empty() -> dict:
-    """6.3 — загрузка из Sheets с защитой от пустого чтения.
+def _load_non_empty() -> Optional[dict]:
+    """Загрузка сейва текущего игрока из Sheets с защитой от пустого чтения.
 
-    До 0.2.9m сохранение шло в два запроса (`clear()` + `update()`), и чтение
-    между ними получало `{}` БЕЗ исключения. Запись теперь одним запросом, но
-    пустой ответ остаётся возможным (сбой чтения), и применять его нельзя. Применять
-    такой результат нельзя — `update_from_dict({})` сбросил бы state в памяти
-    до дефолтов («пустой персонаж», фантомная смена дня). Поднимаем ошибку:
+    Возвращает сейв или `None` — «сейва ещё нет» (4.53.3). Так бывает только у
+    не-владельца, который ещё ни разу не сохранялся и не загружался из таблицы
+    (`last_modified` состояния в памяти равен нулю): листа у него нет или лист
+    создан, но первая запись не прошла. Это не сбой: вызывающий оставляет
+    состояние в памяти как есть и продолжает синхронизацию.
+
+    Во всех остальных случаях пустой ответ применять нельзя (6.3):
+    `update_from_dict({})` сбросил бы state в памяти до дефолтов («пустой
+    персонаж», фантомная смена дня). Одна повторная попытка, затем ошибка:
     `try_reload_state` оставит текущий state и вернёт ok=False, следующий
-    запрос загрузит заново. Зеркало guard'а `if loaded:` в
-    `persistence.load_data_from_google_sheet_or_csv`.
+    запрос загрузит заново. Сюда же попадает лист, который был и пропал
+    (удалён, переименован): у игрока, который уже сохранялся, это сбой, а не
+    повод молча завести новый лист. Та же защита при старте —
+    `if loaded:` в `persistence.load_data_from_google_sheet_or_csv`.
     """
-    loaded = storage.state_repo().load()
+    repo = storage.state_repo()
+    loaded = repo.load()
     if not loaded:
-        # Окно длится доли секунды — одна повторная попытка делает гонку
-        # незаметной для игрока (иначе — плашка «Cloud sync failed»).
+        never_saved = not (game.state is not None and game.state.last_modified)
+        if repo.may_be_missing and never_saved:
+            return None
         time.sleep(_EMPTY_LOAD_RETRY_SEC)
-        loaded = storage.state_repo().load()
+        loaded = repo.load()
     if not loaded:
         raise RuntimeError("таблица вернула пустое состояние — показано прежнее")
     return loaded
@@ -89,18 +111,19 @@ def try_reload_state() -> ReloadStatus:
     одинаковую картину. Активные сессии (work/training/adventure) при
     rollover не трогаем — таймер продолжает идти через midnight как в CLI.
     """
-    from players import require_owner_storage
-    require_owner_storage("перезагрузка сейва")    # состояние синхронизации пока общее — до 4.53.3
 
-    global _last_reload
     if game.state is None:
         # init_game_state() ещё не отработал — это shouldn't happen в нормальном
         # потоке (lifespan вызывает его до первого запроса), но safety first.
-        status = ReloadStatus(ok=False, at=datetime.now(), error="game.state not initialized")
+        # У не-владельца состояние загружается при первом обращении — шаг 4.53.4;
+        # до него такой запрос сюда не доходит (входа ещё нет).
+        status = ReloadStatus(ok=False, at=datetime.now(),
+                              error=f"game.state not initialized (игрок {current_player_id()!r})")
     else:
         try:
             loaded = _load_non_empty()
-            game.state.update_from_dict(loaded)
+            if loaded is not None:           # None — сейва ещё нет (новый игрок)
+                game.state.update_from_dict(loaded)
             # Day rollover (4.54.0.2). save_game_date_last_enter idempotent —
             # на тот же день no-op, кроме пересчёта can_use.
             # 6.2 (0.2.8): смена дня — ДО сверки со steps_log (см. ниже).
@@ -123,8 +146,15 @@ def try_reload_state() -> ReloadStatus:
                         # Повторное чтение не удалось (пусто / сеть), а день в
                         # памяти уже сменён и не сохранён. Возвращаем состояние
                         # первой загрузки — следующий запрос повторит всё заново.
-                        game.state.update_from_dict(loaded)
+                        if loaded is not None:
+                            game.state.update_from_dict(loaded)
                         raise
+                    if fresh is None:
+                        # Конфликт сохранения, а сейва в таблице «нет» —
+                        # противоречие; успехом это считать нельзя.
+                        if loaded is not None:
+                            game.state.update_from_dict(loaded)
+                        raise RuntimeError("конфликт сохранения при смене дня")
                     game.state.update_from_dict(fresh)
                     old_date = game.state.date_last_enter
                     save_game_date_last_enter(game.state)
@@ -145,7 +175,7 @@ def try_reload_state() -> ReloadStatus:
             status = ReloadStatus(ok=True, at=datetime.now())
         except Exception as e:
             status = ReloadStatus(ok=False, at=datetime.now(), error=str(e))
-    _last_reload = status
+    _set_last_reload(status)
     return status
 
 
@@ -155,9 +185,9 @@ def invalidate_last_reload() -> None:
     «синхронизировались недавно». Без этого новый интерфейс (быстрый переход
     через `GET /status`, см. `web.main._v2_shell`) после STALE-тоста и
     перезагрузки страницы показывал бы откатившееся действие как выполненное и
-    упирался в тот же конфликт до истечения окна свежести."""
-    global _last_reload
-    _last_reload = None
+    упирался в тот же конфликт до истечения окна свежести. Только для текущего
+    игрока: конфликт одного не заставляет остальных читать таблицу заново."""
+    _set_last_reload(None)
 
 
 def persist_state_to_cloud() -> Literal["OK", "STALE"]:
@@ -184,6 +214,5 @@ def persist_state_to_cloud() -> Literal["OK", "STALE"]:
 
 
 def _reset_for_tests() -> None:
-    """Сброс кэша last_reload между тестами. Не использовать в production."""
-    global _last_reload
-    _last_reload = None
+    """Сброс статусов синхронизации между тестами. Не использовать в production."""
+    _last_reload_by_player.clear()

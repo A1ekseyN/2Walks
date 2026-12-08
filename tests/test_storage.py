@@ -253,3 +253,182 @@ def test_failed_local_copy_does_not_fail_the_save(monkeypatch):
         assert persistence.save_characteristic() == "OK"
     assert saved == ['game_state_misha']
 
+
+# ----- 4.53.3: состояние веб-синхронизации — по игроку -----
+
+@pytest.fixture
+def web_sync(monkeypatch):
+    """Модуль синхронизации с чистыми статусами. Запись в таблицу подменена:
+    тесты не должны писать в настоящую таблицу, даже если между подготовкой и
+    вызовом наступит полночь и сработает смена дня. Записи копятся в
+    `web_sync.saved` — список имён листов."""
+    from web import sync
+    sync._reset_for_tests()
+    monkeypatch.setattr(sync, '_EMPTY_LOAD_RETRY_SEC', 0)
+    saved: list[str] = []
+
+    def fake_save_safe(self, state_dict, expected_last_modified):
+        saved.append(self.sheet_name)
+        state_dict['last_modified'] = 123.0
+        return "OK"
+
+    monkeypatch.setattr(GameStateRepo, 'save_safe', fake_save_safe)
+    monkeypatch.setattr(persistence, 'STATE_JSON_PATH', 'state.json')
+    sync.saved = saved
+    yield sync
+    sync._reset_for_tests()
+    del sync.saved
+
+
+def _today() -> str:
+    from datetime import date
+    return date.today().isoformat()
+
+
+def test_sync_status_is_per_player(web_sync, monkeypatch):
+    """Свежая синхронизация одного игрока не считается свежей у другого, сбой у
+    одного не показывается другому, а конфликт сбрасывает статус только своему."""
+    mine = GameState.default_new_game()
+    mine.date_last_enter = _today()
+    game.state = mine
+    monkeypatch.setattr(GameStateRepo, 'load', lambda self: mine.to_dict())
+    assert web_sync.get_last_reload() is None
+    assert web_sync.try_reload_state().ok is True
+    assert web_sync.get_last_reload().ok is True
+
+    with use_player('misha'):
+        assert web_sync.get_last_reload() is None                 # у второго игрока статуса ещё нет
+        theirs = GameState.default_new_game()
+        theirs.date_last_enter = _today()
+        game.state = theirs
+        monkeypatch.setattr(GameStateRepo, 'load', lambda self: (_ for _ in ()).throw(RuntimeError('нет сети')))
+        failed = web_sync.try_reload_state()
+        assert failed.ok is False and 'нет сети' in failed.error
+        assert web_sync.get_last_reload() is failed
+
+    assert web_sync.get_last_reload().ok is True                  # сбой второго владельцу не показан
+    with use_player('misha'):
+        web_sync.invalidate_last_reload()
+        assert web_sync.get_last_reload() is None
+    assert web_sync.get_last_reload().ok is True                  # сброс второго владельца не задел
+    web_sync.invalidate_last_reload()
+    assert web_sync.get_last_reload() is None
+
+
+def test_reload_for_player_who_never_saved_is_not_a_failure(web_sync, monkeypatch):
+    """Новый игрок ещё ни разу не сохранялся (листа нет, либо лист создан, а
+    первая запись не прошла): перезагрузка — не сбой, состояние в памяти
+    остаётся, шаги из журнала подтягиваются. Раньше это было бы «Cloud sync
+    failed» навсегда."""
+    monkeypatch.setattr(GameStateRepo, 'load', lambda self: {})
+    monkeypatch.setattr(StepsLogRepo, 'for_day',
+                        lambda self, date_str, user_id=OWNER_ID: [{'ts': 1.0, 'steps': 4000}] if user_id == 'misha' else [])
+    with use_player('misha'):
+        state = GameState.default_new_game()
+        state.date_last_enter = _today()
+        state.money = 5.0
+        assert state.last_modified == 0.0
+        game.state = state
+        status = web_sync.try_reload_state()
+        assert status.ok is True and status.error is None
+        assert game.state is state and state.money == 5.0
+        assert state.steps.today == 4000
+    assert web_sync.saved == []                                   # день не менялся — записи нет
+
+
+def test_first_reload_of_new_player_rolls_the_day_and_creates_their_save(web_sync, monkeypatch):
+    """У только что созданного игрока дата пустая: первая перезагрузка ставит
+    сегодняшний день и сохраняет — в ЕГО лист, один раз (так появляется сейв
+    нового игрока)."""
+    monkeypatch.setattr(GameStateRepo, 'load', lambda self: {})
+    with use_player('misha'):
+        state = GameState.default_new_game()
+        assert state.date_last_enter in ('', None)
+        game.state = state
+        status = web_sync.try_reload_state()
+        assert status.ok is True
+        assert state.date_last_enter == _today()
+        assert state.last_modified == 123.0                       # сейв появился
+    assert web_sync.saved == ['game_state_misha']
+
+
+def test_conflict_with_no_save_in_table_is_a_failure(web_sync, monkeypatch):
+    """Сохранение смены дня ответило «конфликт», а сейва в таблице при повторном
+    чтении «нет» — противоречие: это сбой, а не успешная синхронизация."""
+    monkeypatch.setattr(GameStateRepo, 'load', lambda self: {})
+    monkeypatch.setattr(GameStateRepo, 'save_safe', lambda self, d, expected_last_modified: "STALE")
+    with use_player('misha'):
+        game.state = GameState.default_new_game()
+        status = web_sync.try_reload_state()
+        assert status.ok is False and 'конфликт' in status.error
+
+
+def test_empty_answer_is_a_failure_for_owner_and_for_player_who_has_a_save(web_sync, monkeypatch):
+    """Пустой ответ у владельца и у игрока, который уже сохранялся (лист пропал,
+    сбой чтения), — сбой: состояние не сбрасывается, плашка покажется, новый
+    лист молча не заводится."""
+    monkeypatch.setattr(GameStateRepo, 'load', lambda self: {})
+    for player in (OWNER_ID, 'misha'):
+        with use_player(player):
+            state = GameState.default_new_game()
+            state.date_last_enter = _today()
+            state.money = 77.0
+            state.last_modified = 500.0                           # уже сохранялся
+            game.state = state
+            status = web_sync.try_reload_state()
+            assert status.ok is False and 'пуст' in status.error
+            assert state.money == 77.0
+    # Владелец без единого сохранения в памяти — тоже сбой: его лист обязан быть.
+    fresh_owner = GameState.default_new_game()
+    fresh_owner.date_last_enter = _today()
+    game.state = fresh_owner
+    assert web_sync.try_reload_state().ok is False
+    assert web_sync.saved == []
+
+
+def test_two_players_reload_their_own_saves(web_sync, monkeypatch):
+    """Перезагрузка каждого игрока читает ЕГО лист."""
+    sheets = {}
+    for name, money in (('game_state', 1000.0), ('game_state_misha', 5.0)):
+        s = GameState.default_new_game()
+        s.date_last_enter = _today()
+        s.money = money
+        sheets[name] = s.to_dict()
+    monkeypatch.setattr(GameStateRepo, 'load', lambda self: dict(sheets[self.sheet_name]))
+    game.state = GameState.default_new_game()
+    with use_player('misha'):
+        game.state = GameState.default_new_game()
+        assert web_sync.try_reload_state().ok is True
+        assert game.state.money == 5.0
+    assert web_sync.try_reload_state().ok is True
+    assert game.state.money == 1000.0
+
+
+def test_reload_of_unloaded_player_names_the_player(web_sync):
+    """Состояние не-владельца ещё не загружено (загрузка при первом обращении —
+    шаг 4.53.4): статус называет игрока, а не падает молча."""
+    with use_player('misha'):
+        status = web_sync.try_reload_state()
+        assert status.ok is False and 'misha' in status.error
+
+
+def test_all_routes_are_serialized():
+    """Блокировок на игрока нет, потому что запросы обрабатываются по одному:
+    каждый обработчик — `async def` без `await` внутри, значит, выполняется на
+    одном потоке от начала до конца (решение владельца 08.12.2026). Обычный
+    `def`-обработчик FastAPI отдаёт в пул потоков, а `await` посреди работы
+    пропускает другой запрос — и то и другое ломает это правило молча."""
+    import inspect
+
+    from fastapi.routing import APIRoute
+
+    from web.main import app
+
+    routes = [r for r in app.routes if isinstance(r, APIRoute)]
+    assert len(routes) > 50
+    not_async = [r.path for r in routes if not inspect.iscoroutinefunction(r.endpoint)]
+    assert not_async == []
+    yielding = [r.path for r in routes if 'await ' in inspect.getsource(r.endpoint)]
+    assert yielding == []
+    with_deps = [r.path for r in routes if r.dependant.dependencies]
+    assert with_deps == []                    # синхронная зависимость тоже ушла бы в пул потоков

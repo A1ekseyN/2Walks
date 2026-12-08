@@ -281,7 +281,7 @@ def enter_location(loc, enter_fn, can_reopen=False, call_map_on_switch=True):
   - Лист `steps_log` — append-only лог замеров шагов. Колонки: `ts | user_id | steps | source`. `ts` — Unix timestamp (`float`), `source` — `'manual'` (CLI) / `'auto'` (отложено для iPhone) / `'web'` (будущий POST /api/steps).
 - Файл ключей: `credentials/2walks_service_account.json`.
 **API через классы:**
-- `GameStateRepo.save(state_dict)` — пишет flat-dict (от `state.to_dict()`) на лист `game_state`. Перед записью делает `clear()`, потом `update(rows)`.
+- `GameStateRepo.save(state_dict)` — пишет сейв (от `state.to_dict()`) на лист сейва одним запросом `update` в A1:B1, без очистки листа (с 0.2.9m; раньше — `clear()` + `update()`). Игровой код берёт репозиторий через `storage.state_repo()` — лист текущего игрока; см. `docs/players.md`.
 - `GameStateRepo.load() -> dict` — читает лист, восстанавливает типы (int/float/bool/None/list/dict/datetime), возвращает flat dict для `GameState.from_dict()` / `state.update_from_dict()`.
 - `StepsLogRepo.append(ts, steps, source, user_id='alex')` — добавляет одну строку в `steps_log` (через gspread `append_row`).
 - `StepsLogRepo.for_day(date_str, user_id='alex') -> list[dict]` — возвращает все записи за день для пользователя.

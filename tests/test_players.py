@@ -7,7 +7,7 @@ import pytest
 from characteristics import game
 import players
 from players import (
-    OWNER_ID, current_player_id, normalize_player_id, require_owner_storage,
+    OWNER_ID, current_player_id, normalize_player_id,
     reset_current_player, set_current_player, use_player,
 )
 from state import GameState
@@ -137,21 +137,6 @@ def test_same_player_in_any_spelling_shares_one_state():
         assert game.state is state
     assert game.loaded_player_ids() == ['misha']
     assert normalize_player_id(OWNER_ID) == OWNER_ID         # владелец проходит своё же правило
-
-
-def test_reload_is_still_refused_for_non_owner():
-    """После 4.53.2 сейв, шаги и история уже разделены по игрокам; перезагрузка
-    на веб-сервере — ещё нет (общий статус синхронизации, шаг 4.53.3), поэтому
-    за другого игрока она отказывает."""
-    from web import sync as web_sync
-
-    require_owner_storage('проверка')                        # владелец — можно
-    with use_player('misha'):
-        with pytest.raises(RuntimeError, match='4.53'):
-            require_owner_storage('проверка')
-        game.state = GameState.default_new_game()
-        with pytest.raises(RuntimeError, match='перезагрузка сейва'):
-            web_sync.try_reload_state()
 
 
 def test_monkeypatch_works_with_state_property():
