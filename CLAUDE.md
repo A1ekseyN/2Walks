@@ -34,6 +34,10 @@ python google_sheets_db.py
 # One-time migration of Google Sheets layout (renames Sheet1 → game_state, creates steps_log)
 python migrate_sheets.py
 
+# Симулятор игры (4.71): игра без человека на настоящих формулах, таблицы «веха → день»
+# (около трёх минут; --quick быстрее). Ничего не пишет. Итоги – docs/simulator.md
+.venv/bin/python simulator.py
+
 # Drop-rate Monte-Carlo simulation (5 luck × 7 difficulty × 10k iterations on real Drop_Item)
 python drop_test_montecarlo.py
 
