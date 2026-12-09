@@ -170,9 +170,9 @@
         </form>
         <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; padding-right: 1.4rem;">
             <div>
-                <strong>🎁 {{ triumphs_view.unclaimed.count }} закрытых не собрано</strong>
+                <strong>🎁 {{ triumphs_view.unclaimed.headline }}</strong>
                 <small style="display: block; color: var(--pico-muted-color);">
-                    {{ triumphs_view.unclaimed.sample_names | join(', ') }}{% if triumphs_view.unclaimed.more > 0 %} и ещё {{ triumphs_view.unclaimed.more }}{% endif %}
+                    {{ triumphs_view.unclaimed.line }}{% if triumphs_view.unclaimed.desc %} · {{ triumphs_view.unclaimed.desc }}{% endif %}
                 </small>
             </div>
             <form hx-post="/web/triumphs/claim_all" hx-target="#status-bar" hx-swap="innerHTML" style="margin: 0;">

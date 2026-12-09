@@ -37,8 +37,32 @@
         <form hx-post="/web/triumphs/dismiss_unclaimed" hx-target="#status-bar" hx-swap="innerHTML" class="note-close">
             <button type="submit" title="Скрыть на сегодня" aria-label="Скрыть на сегодня">×</button>
         </form>
-        <strong>🎁 {{ triumphs_view.unclaimed.count }} закрытых не собрано</strong>
-        <small>{{ triumphs_view.unclaimed.sample_names | join(', ') }}{% if triumphs_view.unclaimed.more > 0 %} и ещё {{ triumphs_view.unclaimed.more }}{% endif %}</small>
+        {% set u = triumphs_view.unclaimed %}
+        <strong>🎁 {{ u.headline }}</strong>
+        {% if u.award_name %}
+        {# Одно достижение – как награда: слева медаль раздела, справа название со
+           ступенью в одну строку и под ними описание (решение владельца: описание
+           стоит рядом с названием, а не под медалью). Кнопка – ниже, как у
+           остальных плашек. #}
+        <div class="note-award">
+            {% if v2.award_medal %}
+            <span class="tr-medal tr-medal-{{ v2.award_medal.rim }}">
+                <span class="tr-medal-disc" style="--medal-bg: {{ v2.award_medal.bg }};">
+                    {% if v2.award_medal.img %}<img src="{{ v2.award_medal.img }}" alt="">{% else %}<span aria-hidden="true">{{ v2.award_medal.emoji }}</span>{% endif %}
+                </span>
+            </span>
+            {% endif %}
+            <span class="note-award-text">
+                <span class="note-award-head">
+                    <span class="note-award-name">{{ u.award_name }}</span>
+                    {% if u.award_tier %}<small>{{ u.award_tier_word }} <b>{{ u.award_tier_nums }}</b>{% if u.award_tier_total %} из <b>{{ u.award_tier_total }}</b>{% endif %}</small>{% endif %}
+                </span>
+                {% if u.desc %}<small class="note-desc">{{ u.desc }}</small>{% endif %}
+            </span>
+        </div>
+        {% else %}
+        <small>{{ u.line }}</small>
+        {% endif %}
         {# Сначала посмотреть, что собираешь, — сбор на экране достижений
            (решение владельца): ссылка открывает его на вкладке «Несобранные». #}
         <div class="btn-row">

@@ -3127,6 +3127,23 @@ _V2_TRIUMPH_MEDALS: dict[str, tuple[str, str]] = {
 }
 
 
+def _v2_award_medal(context: dict) -> Optional[dict]:
+    """Медаль раздела для плашки о выполненном достижении: тот же символ, фон и
+    обод, что у раздела на экране «Достижения». None – показывать нечего
+    (несобранного нет, достижений несколько или раздел неизвестен)."""
+    tv = context.get("triumphs_view") or {}
+    key = (tv.get("unclaimed") or {}).get("award_category")
+    if not key:
+        return None
+    cat = next((c for c in tv.get("categories", []) if c.get("key") == key), None)
+    symbol, medal_bg = _V2_TRIUMPH_MEDALS.get(key, (None, "#e9edf4"))
+    if cat is None:
+        return None
+    emoji = str(cat.get("label", "🏆")).partition(" ")[0]
+    return {"img": _v2_asset(symbol) if symbol else None, "bg": medal_bg, "emoji": emoji,
+            "rim": _v2_medal_rim(int(cat["unlocked_tiers"]), int(cat["total_tiers"]))}
+
+
 def _v2_medal_rim(claimed: int, total: int) -> str:
     """Обод медали по доле СОБРАННЫХ ступеней категории: `grey` — ничего,
     `bronze` — меньше половины, `silver` — от половины, `gold` — всё собрано."""
@@ -3345,6 +3362,8 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
         "header": "v2" if screen == "home" else f"v2:{screen}",
         # Переключатель сейвов владельца (4.53.4): какой сейв открыт и куда
         # ведёт нажатие. `slot` уходит в заголовок каждого запроса страницы.
+        # Медаль раздела в плашке «Достижение выполнено» на главном (0.3.0b).
+        "award_medal": _v2_award_medal(context) if screen == "home" else None,
         "save": {"on": _owner_side(current_player_id()),      # переключатель — только у владельца
                  "is_new": current_player_id() == OWNER_SECOND_SAVE_ID,
                  "action": "/save/main" if current_player_id() == OWNER_SECOND_SAVE_ID else "/save/new"},
@@ -6364,10 +6383,53 @@ def _build_triumphs_view(state) -> dict:
         else:
             name = str(TRIUMPHS.get(tid, {}).get('name', tid))
         sample_names.append(name)
+    # Текст плашки (0.3.0b). Раньше — «N закрытых не собрано» и голое название:
+    # непонятно новичку и неверно для единицы («1 закрытых»). Теперь заголовок
+    # без числа в косвенном падеже, а у одного достижения — какая ступень и за что.
+    from triumphs_data import TRIUMPH_DESCRIPTIONS
+    # У одного достижения название, ступень и раздел отдаются отдельно: новый
+    # интерфейс показывает их «наградой» – медаль раздела и крупное название
+    # (решение владельца 09.12.2026), старый – одной строкой `line`.
+    award_name = award_tier = award_category = ''
+    # Ступень по частям – новый интерфейс выделяет числа жирным.
+    award_tier_word = award_tier_nums = ''
+    award_tier_total = 0
+    if len(seen) == 1:
+        only_id, only_kind = seen[0]
+        headline = 'Достижение выполнено'
+        if only_kind == 'seal':
+            award_name = f"Печать «{SEALS.get(only_id, {}).get('name', only_id)}»"
+            award_category = str(only_id)               # печать называется по разделу
+            line = award_name
+            desc = 'Все достижения раздела пройдены до конца'
+        else:
+            spec = TRIUMPHS.get(only_id, {})
+            tiers = sorted(int(e.get('tier') or 0) for e in unclaimed
+                           if e.get('triumph_id') == only_id and e.get('kind', 'triumph') == 'triumph')
+            which = (f'ступень {tiers[0]}' if len(tiers) == 1 else f'ступени {tiers[0]}–{tiers[-1]}') if tiers else ''
+            total = len(spec.get('tiers') or [])
+            award_name = str(spec.get('name', only_id))
+            award_tier = which + (f' из {total}' if which and total else '')
+            if tiers:
+                award_tier_word = 'ступень' if len(tiers) == 1 else 'ступени'
+                award_tier_nums = str(tiers[0]) if len(tiers) == 1 else f'{tiers[0]}–{tiers[-1]}'
+                award_tier_total = total
+            award_category = str(spec.get('category', ''))
+            line = award_name + (f' – {award_tier}' if award_tier else '')
+            desc = str(TRIUMPH_DESCRIPTIONS.get(only_id, ''))
+    else:
+        headline = f'Выполнено достижений: {len(seen)}'
+        more = max(0, len(seen) - 3)
+        line = ', '.join(sample_names) + (f' и ещё {more}' if more else '')
+        desc = ''
     unclaimed_view = {
         'count': len(unclaimed),
         'sample_names': sample_names,
         'more': max(0, len(seen) - 3),
+        'headline': headline, 'line': line, 'desc': desc,
+        'award_name': award_name, 'award_tier': award_tier, 'award_category': award_category,
+        'award_tier_word': award_tier_word, 'award_tier_nums': award_tier_nums,
+        'award_tier_total': award_tier_total,
     }
 
     # Categories — sub-collapsibles в main section.

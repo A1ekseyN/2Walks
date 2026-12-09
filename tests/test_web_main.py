@@ -6182,7 +6182,8 @@ def test_unclaimed_banner_visible_when_queue_nonempty():
         response = client.get("/status")
     body = response.text
     assert 'id="triumphs-unclaimed"' in body
-    assert '2 закрытых' in body
+    assert 'Достижение выполнено' in body and 'Marathoner – ступени 1–2 из 5' in body
+    assert 'закрытых' not in body
     assert '/web/triumphs/claim_all' in body
     # 4.62.7.6 — крестик = серверный dismiss (HTMX POST), а не localStorage.
     assert '/web/triumphs/dismiss_unclaimed' in body
@@ -10312,7 +10313,14 @@ def test_v2_home_unclaimed_banner_links_to_screen_instead_of_collecting():
         home = client.get("/status", headers=_V2_HEADERS).text
     banner = home.split('id="triumphs-unclaimed"', 1)[1].split('</section>', 1)[0]
     assert '<a href="/triumphs#unclaimed" class="btn">Посмотреть и собрать</a>' in banner
-    assert 'claim_all' not in banner and '2 закрытых не собрано' in banner
+    assert banner.count('href="/triumphs#unclaimed"') == 1
+    # Описание стоит справа от медали, в одном столбце с названием и ступенью.
+    text = banner.split('class="note-award-text"', 1)[1].split('<div class="btn-row">', 1)[0]
+    assert 'note-award-name' in text and 'class="note-desc"' in text
+    assert 'claim_all' not in banner
+    assert 'Достижение выполнено' in banner
+    assert '<span class="note-award-name">Marathoner</span>' in banner and '<small>ступени <b>2–3</b> из <b>5</b></small>' in banner
+    assert 'class="tr-medal tr-medal-' in banner            # медаль раздела
 
 
 def test_v2_no_links_to_old_interface_sections_remain():
@@ -11019,7 +11027,7 @@ def test_v2_triumph_rows_show_description():
     """0.2.9a: под названием достижения — короткое описание, что оно считает."""
     body = _tr_body(_state_for_triumphs())
     row = _tr_pane(body, "all").split('<span class="tr-name">Wayfarer</span>', 1)[1].split('</li>', 1)[0]
-    assert '<p class="tr-desc">Проходи шаги — считается всё, что введено с браслета</p>' in row
+    assert '<p class="tr-desc">Проходи шаги – считается всё, что введено с браслета</p>' in row
     assert body.count('class="tr-desc"') >= 61
 
 
@@ -12299,4 +12307,72 @@ def test_every_gym_group_has_a_picture_on_disk():
     folder = Path(wm.__file__).parent / "static" / "v2" / "img"
     missing = [key for key, *_ in wm._V2_GYM_GROUPS if not list(folder.glob(f"gym-group-{key}.*"))]
     assert missing == []
+
+
+def test_unclaimed_banner_wording():
+    """Плашка о несобранных достижениях понятна новичку: у одного достижения —
+    какая ступень и за что оно; у нескольких — сколько и какие; для печати —
+    что это печать. Слова «закрытых» и числа в неверном падеже больше нет."""
+    from triumphs_data import TRIUMPH_DESCRIPTIONS
+    from web.main import _build_triumphs_view
+
+    def view(entries):
+        st = GameState.default_new_game()
+        st.unclaimed_unlocks = entries
+        return _build_triumphs_view(st)['unclaimed']
+
+    one = view([{'triumph_id': 'dedicated', 'tier': 1, 'unlocked_ts': 1.0, 'kind': 'triumph'}])
+    assert one['headline'] == 'Достижение выполнено'
+    assert one['line'] == 'Dedicated – ступень 1 из 5' and one['desc'] == TRIUMPH_DESCRIPTIONS['dedicated']
+    assert (one['award_name'], one['award_tier'], one['award_category']) == ('Dedicated', 'ступень 1 из 5', 'streak')
+
+    several = view([{'triumph_id': t, 'tier': 1, 'unlocked_ts': 1.0, 'kind': 'triumph'}
+                    for t in ('dedicated', 'marathoner', 'wayfarer', 'on_fire')])
+    assert several['headline'] == 'Выполнено достижений: 4'
+    assert several['line'] == 'Dedicated, Marathoner, Wayfarer и ещё 1' and several['desc'] == ''
+    assert several['award_name'] == ''
+
+    seal = view([{'triumph_id': 'steps', 'tier': 1, 'unlocked_ts': 1.0, 'kind': 'seal'}])
+    assert seal['headline'] == 'Достижение выполнено' and seal['line'].startswith('Печать «')
+    assert seal['award_name'].startswith('Печать «') and seal['award_category'] == 'steps' and seal['award_tier'] == ''
+
+    _setup_state()
+    game.state.unclaimed_unlocks = [{'triumph_id': 'dedicated', 'tier': 1, 'unlocked_ts': 1.0, 'kind': 'triumph'}]
+    with TestClient(app) as client:
+        home = client.get("/status", headers=_V2_HEADERS).text
+        classic = client.get("/status").text
+    for body in (home, classic):
+        assert 'Достижение выполнено' in body and TRIUMPH_DESCRIPTIONS['dedicated'] in body
+        assert 'закрытых' not in body
+    assert 'Dedicated – ступень 1 из 5' in classic                 # старый интерфейс – одной строкой
+    # Новый – наградой: медаль раздела «Серия», название и ступень отдельно.
+    assert '<span class="note-award-name">Dedicated</span>' in home and '<small>ступень <b>1</b> из <b>5</b></small>' in home
+    assert 'class="tr-medal tr-medal-grey"' in home and '--medal-bg: #ffe6c2' in home
+
+
+def test_achievement_texts_use_short_dash():
+    """Правило владельца: в текстах для игрока – короткое тире. Описания
+    достижений и плашка о несобранных – уже переведены; длинное сюда не возвращать."""
+    from triumphs_data import TRIUMPH_DESCRIPTIONS
+    from web.main import _build_triumphs_view
+    assert [k for k, v in TRIUMPH_DESCRIPTIONS.items() if '—' in v] == []
+    st = GameState.default_new_game()
+    st.unclaimed_unlocks = [{'triumph_id': 'dedicated', 'tier': 1, 'unlocked_ts': 1.0, 'kind': 'triumph'}]
+    u = _build_triumphs_view(st)['unclaimed']
+    assert '—' not in u['headline'] + u['line'] + u['desc']
+
+
+def test_v2_home_unclaimed_banner_for_several_keeps_separate_button():
+    """Несколько достижений – текстовая плашка с кнопкой отдельной строкой (медаль
+    и описание показать негде)."""
+    state = GameState.default_new_game()
+    state.unclaimed_unlocks = [{'triumph_id': t, 'tier': 1, 'unlocked_ts': 1.0, 'kind': 'triumph'}
+                               for t in ('dedicated', 'marathoner')]
+    _setup_state(state)
+    with TestClient(app) as client:
+        home = client.get("/status", headers=_V2_HEADERS).text
+    banner = home.split('id="triumphs-unclaimed"', 1)[1].split('</section>', 1)[0]
+    assert 'Выполнено достижений: 2' in banner and 'Dedicated, Marathoner' in banner
+    assert 'note-award' not in banner
+    assert '<a href="/triumphs#unclaimed" class="btn">Посмотреть и собрать</a>' in banner
 
