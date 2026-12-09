@@ -108,7 +108,7 @@ def _players_list_stub_and_cleanup(monkeypatch, request):
     if 'test_sheets_repo' not in str(request.node.fspath):
         from google_sheets_db import PlayersRepo
         monkeypatch.setattr(PlayersRepo, 'all', lambda self: [])
-        monkeypatch.setattr(PlayersRepo, 'add', lambda self, player_id, created_ts, pin_hash='', name='': None)
+        monkeypatch.setattr(PlayersRepo, 'add', lambda self, *a, **k: None)
     yield
     for pid in list(game._states):
         if pid != OWNER_ID:
@@ -131,13 +131,17 @@ def _auth_off_and_isolated(monkeypatch, request, tmp_path_factory):
     from web import auth
     monkeypatch.setattr(auth, 'REQUIRED', False)
     monkeypatch.setattr(auth, 'SCRYPT_N', 2 ** 4)      # настоящая цена проверки кода замедляет тесты втрое
-    monkeypatch.setattr(auth, 'SESSIONS_FILE', str(tmp_path_factory.mktemp('auth') / 'auth_sessions.json'))
+    _auth_dir = tmp_path_factory.mktemp('auth')
+    monkeypatch.setattr(auth, 'SESSIONS_FILE', str(_auth_dir / 'auth_sessions.json'))
+    monkeypatch.setattr(auth, 'SEEN_FILE', str(_auth_dir / 'auth_players_seen.json'))
     auth._reset_for_tests()
     if 'test_sheets_repo' not in str(request.node.fspath):
         from google_sheets_db import InvitesRepo, PlayersRepo
         monkeypatch.setattr(InvitesRepo, 'all', lambda self: [])
         monkeypatch.setattr(InvitesRepo, 'add', lambda self, *a, **k: None)
         monkeypatch.setattr(InvitesRepo, 'mark_used', lambda self, *a, **k: None)
+        monkeypatch.setattr(InvitesRepo, 'unmark_used', lambda self, *a, **k: None)
         monkeypatch.setattr(PlayersRepo, 'set_pin', lambda self, *a, **k: None)
+        monkeypatch.setattr(PlayersRepo, 'set_disabled', lambda self, *a, **k: None)
     yield
     auth._reset_for_tests()

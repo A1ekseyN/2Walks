@@ -1,0 +1,94 @@
+{# Экран «Игроки» нового интерфейса (/players) – только для владельца (4.53.6).
+   Рендерится в #status-bar: при загрузке страницы и как ответ на действие с
+   этого экрана (заголовок X-2Walks-UI: v2:players). Данные – `v2.players`
+   (_build_v2_players_view): кто может войти, когда пришёл, кто пригласил, когда
+   был в игре, уровень. Игровой прогресс других игроков, кроме уровня, не виден.
+
+   Действия: POST /web/players/disable | enable | pin_link (player_id). #}
+{% import "v2/_macros.html" as ui with context %}
+{{ ui.screen_header(v2.title) }}
+{% include "v2/_notices.html" %}
+{% set pl = v2.players %}
+
+{% if players_notice %}
+<section class="notes">
+    {% if players_notice.error %}
+    <div class="note note-error"><strong>{{ players_notice.error }}</strong></div>
+    {% else %}
+    <div class="note" style="--note: #10b981;">
+        <strong>{{ players_notice.text }}</strong>
+        {% if players_notice.link %}
+        <small>Сработает один раз, действует 7 дней. Здесь она больше не появится.</small>
+        <p class="ch-address">{{ players_notice.link }}</p>
+        <div class="btn-row">
+            <button type="button" class="btn" data-share-url="{{ players_notice.link }}" data-share-text="Новый код для 2Walks">Поделиться</button>
+        </div>
+        {% endif %}
+    </div>
+    {% endif %}
+</section>
+{% endif %}
+
+<section class="card panel">
+    {% if pl.error %}
+    <p class="hint hint-warn">{{ pl.error }}</p>
+    {% elif not pl.rows %}
+    <p class="hint">Пока никого нет: игроки появятся здесь, когда зададут себе код.</p>
+    {% else %}
+    <ul class="list-plain" style="list-style: none; margin: 0; padding: 0;">
+        {% for p in pl.rows %}
+        <li class="pl-row{% if p.disabled %} pl-off{% endif %}">
+            <div class="pl-head">
+                <span class="pl-name">{{ p.name }}{% if p.is_owner %} <small style="display: inline; font-size: 13px;">– это ты</small>{% endif %}</span>
+                {% if p.disabled %}<span class="pl-mark">доступ закрыт</span>
+                {% elif p.level is not none %}<span class="pl-level">уровень {{ p.level }}</span>{% endif %}
+            </div>
+            <div class="pl-facts">
+                <span>в игре с <b>{{ p.created }}</b></span>
+                {% if p.invited_by %}<span>пригласил <b>{{ p.invited_by }}</b></span>{% endif %}
+                <span>был в игре: <b>{{ p.last_seen }}</b></span>
+            </div>
+            {% if p.second %}
+            <div class="pl-second">
+                <div class="pl-head">
+                    <span class="pl-second-name">Сейв «С нуля»</span>
+                    {% if p.second.level is not none %}<span class="pl-level">уровень {{ p.second.level }}</span>{% endif %}
+                </div>
+                <div class="pl-facts">
+                    <span>начат <b>{{ p.second.created }}</b></span>
+                    <span>играл: <b>{{ p.second.last_seen }}</b></span>
+                </div>
+            </div>
+            {% endif %}
+            {% if not p.is_owner %}
+            <div class="pl-actions">
+                {# Закрытому игроку новый код не выдаётся: он доступ не возвращает. #}
+                {% if not p.disabled %}
+                <form hx-post="/web/players/pin_link" hx-target="#status-bar" hx-swap="innerHTML"
+                      hx-confirm="Выдать {{ p.name }} ссылку для нового кода? Когда он задаст новый код, прежние устройства выйдут.">
+                    <input type="hidden" name="player_id" value="{{ p.id }}">
+                    <button type="submit" class="btn btn-ghost btn-small">Новый код</button>
+                </form>
+                {% endif %}
+                {% if p.disabled %}
+                <form hx-post="/web/players/enable" hx-target="#status-bar" hx-swap="innerHTML">
+                    <input type="hidden" name="player_id" value="{{ p.id }}">
+                    <button type="submit" class="btn btn-small">Вернуть доступ</button>
+                </form>
+                {% else %}
+                <form hx-post="/web/players/disable" hx-target="#status-bar" hx-swap="innerHTML"
+                      hx-confirm="Закрыть доступ игроку {{ p.name }}? Он сразу выйдет на всех устройствах. Сейв останется, доступ можно вернуть.">
+                    <input type="hidden" name="player_id" value="{{ p.id }}">
+                    <button type="submit" class="btn btn-ghost btn-small">Закрыть доступ</button>
+                </form>
+                {% endif %}
+            </div>
+            {% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+    <p class="hint" style="margin-top: 12px;">Пригласить нового игрока – на экране <a href="/character">«Персонаж»</a>. У каждого игрока три приглашения, у тебя – без лимита.</p>
+</section>
+
+{% include "v2/_tabbar.html" %}

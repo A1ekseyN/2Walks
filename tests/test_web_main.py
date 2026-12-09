@@ -10039,8 +10039,10 @@ def test_v2_character_tab_badge_only_on_home():
     assert 'tab-badge' not in bank and 'tab-badge' not in character
     from web.main import _V2_SCREENS
     with TestClient(app) as client:
+        from web.main import _V2_OWNER_SCREENS
         for screen in _V2_SCREENS:
-            if screen != "home":
+            # Экраны владельца без входа не отдаются (вместо них – главный).
+            if screen != "home" and screen not in _V2_OWNER_SCREENS:
                 text = client.get("/status", headers={"X-2Walks-UI": f"v2:{screen}"}).text
                 assert 'tab-badge' not in text, screen
     state.char_level.up_skills = 0
@@ -10448,8 +10450,13 @@ def test_every_screen_has_short_address():
     from web.main import _V2_SCREENS
     _setup_state()
     with TestClient(app) as client:
+        from web.main import _V2_OWNER_SCREENS
         for screen, meta in _V2_SCREENS.items():
             if screen == "home":
+                continue
+            if screen in _V2_OWNER_SCREENS:
+                # Экран владельца: без входа (как в этих тестах) – «нет такой страницы».
+                assert client.get(f"/{screen}").status_code == 404, screen
                 continue
             response = client.get(f"/{screen}")
             assert response.status_code == 200, screen
@@ -12074,10 +12081,11 @@ def test_new_save_has_bank_and_forge_locked_and_every_screen_renders():
         _new_save_client(client)
         from web.main import (_V2_SCREENS, _build_adventure_view, _build_bank_view,
                               _build_forge_view)
+        from web.main import _V2_OWNER_SCREENS
         for screen in _V2_SCREENS:
             r = client.get("/status", headers=_hdr(screen, _SECOND))
             assert r.status_code == 200, screen
-            if screen != "home":
+            if screen != "home" and screen not in _V2_OWNER_SCREENS:
                 assert 'class="save-mark"' in r.text, screen
         with _use_player(_SECOND):
             fresh = game.state

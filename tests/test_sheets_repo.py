@@ -799,6 +799,7 @@ def _players_repo(monkeypatch, existing_rows=None):
     sheets = {}
     if existing_rows is not None:
         ws = MagicMock()
+        ws.col_count = 26
         ws.get_values.return_value = existing_rows
         sheets['players'] = ws
     spreadsheet = MagicMock()
@@ -810,6 +811,7 @@ def _players_repo(monkeypatch, existing_rows=None):
 
     def add_worksheet(title, rows, cols):
         sheets[title] = MagicMock()
+        sheets[title].col_count = cols
         return sheets[title]
 
     spreadsheet.worksheet.side_effect = worksheet
@@ -831,8 +833,9 @@ def test_players_list_reads_rows_and_skips_blank(monkeypatch):
                                              ['alex2', '1765000000.5', '2026-12-08 10:00:00'],
                                              [''], ['misha']])
     assert repo.all() == [
-        {'id': 'alex2', 'created_ts': 1765000000.5, 'created': '2026-12-08 10:00:00', 'pin_hash': '', 'name': ''},
-        {'id': 'misha', 'created_ts': 0.0, 'created': '', 'pin_hash': '', 'name': ''},
+        {'id': 'alex2', 'created_ts': 1765000000.5, 'created': '2026-12-08 10:00:00', 'pin_hash': '', 'name': '',
+         'invited_by': '', 'disabled': False},
+        {'id': 'misha', 'created_ts': 0.0, 'created': '', 'pin_hash': '', 'name': '', 'invited_by': '', 'disabled': False},
     ]
 
 
@@ -849,7 +852,7 @@ def test_players_add_creates_sheet_with_header_and_appends_raw(monkeypatch):
     repo, _, sheets = _players_repo(monkeypatch)
     repo.add('alex2', 1765000000.5)
     ws = sheets['players']
-    assert ws.update.call_args.args[0] == [['id', 'created_ts', 'created', 'pin_hash', 'name']]
+    assert ws.update.call_args.args[0] == [['id', 'created_ts', 'created', 'pin_hash', 'name', 'invited_by', 'disabled']]
     row = ws.append_row.call_args.args[0]
     assert row[0] == 'alex2' and row[1] == '1765000000.5'
     assert ws.append_row.call_args.kwargs['value_input_option'] == ValueInputOption.raw
@@ -873,7 +876,7 @@ def test_players_set_pin_updates_existing_row_and_widens_old_sheet(monkeypatch):
     ws = sheets['players']
     ws.col_count = 3
     repo.set_pin('misha', 'scrypt$aa$bb', 7.0)
-    ws.add_cols.assert_called_once_with(2)
+    ws.add_cols.assert_called_once_with(4)
     assert ws.update.call_args.args[:2] == ([['scrypt$aa$bb']], 'D3')          # имя не передано — не трогается
     ws.append_row.assert_not_called()
     repo.set_pin('misha', 'scrypt$cc$dd', 8.0, 'Misha')
@@ -900,6 +903,7 @@ def _invites_repo(monkeypatch, existing_rows=None):
     sheets = {}
     if existing_rows is not None:
         ws = MagicMock()
+        ws.col_count = 26
         ws.get_values.return_value = existing_rows
         sheets['invites'] = ws
     spreadsheet = MagicMock()
@@ -911,6 +915,7 @@ def _invites_repo(monkeypatch, existing_rows=None):
 
     def add_worksheet(title, rows, cols):
         sheets[title] = MagicMock()
+        sheets[title].col_count = cols
         return sheets[title]
 
     spreadsheet.worksheet.side_effect = worksheet
@@ -928,7 +933,7 @@ def test_invites_read_add_and_mark_used(monkeypatch):
     spreadsheet.add_worksheet.assert_not_called()                 # чтение лист не создаёт
     repo.add('hash1', 'invite', '', 100.0, 200.0)
     ws = sheets['invites']
-    assert ws.append_row.call_args.args[0] == ['hash1', 'invite', '', '100.0', '200.0', '']
+    assert ws.append_row.call_args.args[0] == ['hash1', 'invite', '', '100.0', '200.0', '', '']
     assert ws.append_row.call_args.kwargs['value_input_option'] == ValueInputOption.raw
 
     repo, _, sheets = _invites_repo(monkeypatch, [
@@ -936,8 +941,10 @@ def test_invites_read_add_and_mark_used(monkeypatch):
         ['hash1', 'invite', '', '100.0', '200.0', ''],
         ['hash2', 'pin', 'Misha', '100.0', '200.0', '150.0']])
     assert repo.all() == [
-        {'token_hash': 'hash1', 'kind': 'invite', 'player_id': '', 'created_ts': 100.0, 'expires_ts': 200.0, 'used_ts': 0.0},
-        {'token_hash': 'hash2', 'kind': 'pin', 'player_id': 'misha', 'created_ts': 100.0, 'expires_ts': 200.0, 'used_ts': 150.0}]
+        {'token_hash': 'hash1', 'kind': 'invite', 'player_id': '', 'created_ts': 100.0, 'expires_ts': 200.0,
+         'used_ts': 0.0, 'created_by': ''},
+        {'token_hash': 'hash2', 'kind': 'pin', 'player_id': 'misha', 'created_ts': 100.0, 'expires_ts': 200.0,
+         'used_ts': 150.0, 'created_by': ''}]
     repo.mark_used('hash1', 160.0)
     assert sheets['invites'].update.call_args.args[:2] == ([['160.0']], 'F2')
 
@@ -967,4 +974,81 @@ def test_login_writes_are_noop_in_dry_run(monkeypatch):
     irepo.mark_used('hash1', 3.0)
     isheets['invites'].append_row.assert_not_called()
     isheets['invites'].update.assert_not_called()
+
+
+# ----- 4.53.6: кто пригласил, закрытый доступ -----
+
+def test_players_invited_by_and_disabled_roundtrip(monkeypatch):
+    repo, _, _ = _players_repo(monkeypatch, [
+        ['id', 'created_ts', 'created', 'pin_hash', 'name', 'invited_by', 'disabled'],
+        ['misha', '6', '', 'h', 'Misha', 'Alex', '1'], ['petya', '7', '', 'h', '', '', '']])
+    rows = repo.all()
+    assert (rows[0]['invited_by'], rows[0]['disabled']) == ('alex', True)
+    assert (rows[1]['invited_by'], rows[1]['disabled']) == ('', False)
+
+
+def test_players_set_disabled_writes_flag_and_widens_old_sheet(monkeypatch):
+    import pytest as _pytest
+    repo, _, sheets = _players_repo(monkeypatch, [['id', 'created_ts', 'created', 'pin_hash', 'name'],
+                                                  ['misha', '6', '', 'h', 'Misha']])
+    ws = sheets['players']
+    ws.col_count = 5
+    repo.set_disabled('misha', True)
+    ws.add_cols.assert_called_once_with(2)
+    assert ws.update.call_args.args[:2] == ([['1']], 'G2')
+    repo.set_disabled('misha', False)
+    assert ws.update.call_args.args[:2] == ([['']], 'G2')
+    with _pytest.raises(LookupError):
+        repo.set_disabled('nobody', True)
+
+
+def test_new_player_row_carries_who_invited(monkeypatch):
+    repo, _, sheets = _players_repo(monkeypatch, [['id', 'created_ts', 'created', 'pin_hash', 'name', 'invited_by', 'disabled']])
+    repo.set_pin('misha', 'h', 7.0, 'Misha', 'petya')
+    row = sheets['players'].append_row.call_args.args[0]
+    assert row[0] == 'misha' and row[4] == 'Misha' and row[5] == 'petya' and row[6] == ''
+
+
+def test_invite_row_carries_who_created_it_and_widens_old_sheet(monkeypatch):
+    repo, _, sheets = _invites_repo(monkeypatch, [['token_hash', 'kind', 'player_id', 'created_ts', 'expires_ts', 'used_ts']])
+    ws = sheets['invites']
+    ws.col_count = 6
+    repo.add('h1', 'invite', '', 1.0, 2.0, 'misha')
+    ws.add_cols.assert_called_once_with(1)
+    assert ws.append_row.call_args.args[0][-1] == 'misha'
+
+
+def test_new_player_row_widens_an_old_sheet_and_labels_new_columns(monkeypatch):
+    """Лист игроков, созданный до шага 6 (пять колонок): перед записью нового
+    игрока расширяется, а новым колонкам дописываются названия."""
+    repo, _, sheets = _players_repo(monkeypatch, [['id', 'created_ts', 'created', 'pin_hash', 'name']])
+    ws = sheets['players']
+    ws.col_count = 5
+    ws.row_values.return_value = ['id', 'created_ts', 'created', 'pin_hash', 'name']
+    repo.set_pin('misha', 'h', 7.0, 'Misha', 'petya')
+    ws.add_cols.assert_called_once_with(2)
+    assert ws.update.call_args.args[:2] == ([['id', 'created_ts', 'created', 'pin_hash', 'name', 'invited_by', 'disabled']], 'A1')
+    names = [c[0] for c in ws.method_calls]
+    assert names.index('add_cols') < names.index('append_row')
+    assert ws.append_row.call_args.args[0][5] == 'petya'
+
+
+def test_widening_does_not_write_a_header_over_data(monkeypatch):
+    """Лист без строки заголовка: названия колонок поверх данных не пишутся."""
+    repo, _, sheets = _invites_repo(monkeypatch, [['h0', 'invite', '', '1', '2', '']])
+    ws = sheets['invites']
+    ws.col_count = 6
+    ws.row_values.return_value = ['h0', 'invite', '', '1', '2', '']
+    repo.add('h1', 'invite', '', 1.0, 2.0, 'misha')
+    ws.add_cols.assert_called_once_with(1)
+    ws.update.assert_not_called()
+
+
+def test_invites_unmark_used(monkeypatch):
+    import pytest as _pytest
+    repo, _, sheets = _invites_repo(monkeypatch, [['token_hash'], ['h1', 'invite', '', '1', '2', '5.0']])
+    repo.unmark_used('h1')
+    assert sheets['invites'].update.call_args.args[:2] == ([['']], 'F2')
+    with _pytest.raises(LookupError):
+        repo.unmark_used('nope')
 

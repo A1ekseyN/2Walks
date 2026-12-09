@@ -148,6 +148,35 @@
     </div>
     <p class="hint">Твой адрес для входа с другого устройства (там понадобится код):</p>
     <p class="ch-address">{{ login_address }}</p>
+
+    {# Пригласить друга (4.53.6): у каждого игрока три приглашения, у владельца
+       без лимита. Ссылка показывается один раз – сразу после нажатия. #}
+    {% if invite and invite.link %}
+    <div class="note" style="--note: #10b981; margin-top: 12px;">
+        <strong>Приглашение готово</strong>
+        <small>Отправь ссылку другу. Она сработает один раз и действует 7 дней. Здесь она больше не появится – сохрани её сейчас.</small>
+        <p class="ch-address">{{ invite.link }}</p>
+        <div class="btn-row">
+            <button type="button" class="btn" data-share-url="{{ invite.link }}" data-share-text="Приглашение в 2Walks">Поделиться</button>
+        </div>
+    </div>
+    {% elif invite and invite.error %}
+    <p class="hint hint-warn" style="margin-top: 12px;">{{ invite.error }}</p>
+    {% endif %}
+    {# Остаток виден всегда, а не только после нажатия; у владельца лимита нет. #}
+    {% set left = invite.left if (invite and invite.link and invite.left is not none) else v2.invites.left %}
+    {% if left is not none and left <= 0 %}
+    <button type="button" class="btn btn-wide" disabled>Приглашения закончились</button>
+    <p class="hint">У каждого игрока три приглашения. Место освободится, если выданная ссылка так и не будет использована за 7 дней.</p>
+    {% else %}
+    <form hx-post="/web/invite" hx-target="#status-bar" hx-swap="innerHTML">
+        <button type="submit" class="btn btn-wide">Пригласить друга</button>
+    </form>
+    {% if left is not none %}<p class="hint">Осталось приглашений: <b>{{ left }}</b> из <b>{{ v2.invites.limit }}</b></p>{% endif %}
+    {% endif %}
+    {% if is_owner %}
+    <a class="btn btn-ghost btn-wide" href="/players" style="margin-top: 10px;">Игроки</a>
+    {% endif %}
     {# Обычная форма, не htmx: после выхода открывается страница входа. #}
     <form method="post" action="/logout" onsubmit="return confirm('Выйти на этом устройстве? Чтобы войти снова, понадобится код.');">
         <button type="submit" class="btn btn-ghost btn-wide">Выйти на этом устройстве</button>

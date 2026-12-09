@@ -1636,6 +1636,22 @@ body.reloading #save-overlay { opacity: 1; transition: none; }
 }
 .auth-card > .hint { margin-top: 12px; }
 #ch-account form { margin-top: 10px; }
+#ch-account .note .ch-address { background: #fff; }
+/* Экран «Игроки» (только владелец). */
+.pl-row { padding: 12px 0; border-top: 2px solid var(--card-line); }
+.pl-row:first-child { border-top: 0; }
+.pl-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.pl-name { font-size: 18px; font-weight: 900; overflow-wrap: anywhere; }
+.pl-level { flex: 0 0 auto; font-weight: 900; color: var(--muted); white-space: nowrap; }
+.pl-facts { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 3px; font-size: 13px; font-weight: 700; color: var(--muted); }
+.pl-facts b { color: var(--ink); font-weight: 900; }
+.pl-off .pl-name { color: var(--muted); }
+.pl-mark { padding: 1px 8px; border-radius: 999px; background: #fee2e2; color: #991b1b; font-size: 12px; font-weight: 900; }
+.pl-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+/* Второй сейв владельца – вложенной плашкой в его записи. */
+.pl-second { margin-top: 8px; padding: 8px 10px; border-radius: 12px; background: rgba(18, 32, 74, 0.06); }
+.pl-second-name { font-weight: 900; }
+.pl-actions form { margin: 0; }
 .ch-address {
     margin: 6px 0 0;
     padding: 8px 10px;

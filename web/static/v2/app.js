@@ -707,3 +707,58 @@
     window.addEventListener("pageshow", syncPicks);
     document.body.addEventListener("htmx:afterSwap", syncPicks);
 })();
+
+/* Кнопка «Поделиться» у ссылки-приглашения (4.53.6): <button data-share-url
+   data-share-text>. На телефоне по защищённому адресу открывает системное меню
+   отправки. Системное меню и буфер обмена браузер даёт только по HTTPS – по
+   обычному адресу (до 4.53.7) их нет, поэтому есть третий способ: выделить
+   ссылку на странице и скопировать её старой командой. Что бы ни сработало,
+   кнопка на пару секунд пишет, что произошло. */
+(function () {
+    function label(btn, text) {
+        if (!btn.dataset.label) btn.dataset.label = btn.textContent;     // исходная подпись – один раз
+        btn.textContent = text;
+        clearTimeout(btn._labelTimer);
+        btn._labelTimer = setTimeout(function () { btn.textContent = btn.dataset.label; }, 2000);
+    }
+    function copyOld(btn, url) {
+        // Выделяем саму ссылку на странице: даже если команда копирования не
+        // сработает, игроку останется нажать «Скопировать» в меню выделения.
+        var box = btn.closest(".note");
+        var shown = box ? box.querySelector(".ch-address") : null;
+        var ok = false;
+        try {
+            if (shown) {
+                var range = document.createRange();
+                range.selectNodeContents(shown);
+                var sel = window.getSelection();
+                sel.removeAllRanges();
+                sel.addRange(range);
+            }
+            ok = document.execCommand("copy");
+        } catch (err) { ok = false; }
+        label(btn, ok ? "Скопировано" : "Ссылка выделена – скопируй");
+    }
+    function copy(btn, url) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(url).then(function () { label(btn, "Скопировано"); },
+                                                    function () { copyOld(btn, url); });
+        } else {
+            copyOld(btn, url);
+        }
+    }
+    document.addEventListener("click", function (e) {
+        var btn = e.target.closest("[data-share-url]");
+        if (!btn) return;
+        var url = btn.getAttribute("data-share-url");
+        var text = btn.getAttribute("data-share-text") || "";
+        if (navigator.share) {
+            navigator.share({ title: text, text: text, url: url }).catch(function (err) {
+                // Игрок сам закрыл меню – ничего не делаем; меню не открылось – копируем.
+                if (!err || err.name !== "AbortError") copy(btn, url);
+            });
+            return;
+        }
+        copy(btn, url);
+    });
+})();

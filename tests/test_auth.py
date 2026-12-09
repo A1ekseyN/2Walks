@@ -34,22 +34,32 @@ def sheets(monkeypatch, tmp_path):
     def players_all(self):
         return [dict(p) for p in fake.players]
 
-    def players_add(self, player_id, created_ts, pin_hash='', name=''):
+    def players_add(self, player_id, created_ts, pin_hash='', name='', invited_by=''):
         fake.players.append({'id': player_id, 'created_ts': created_ts, 'created': '',
-                             'pin_hash': pin_hash, 'name': name})
+                             'pin_hash': pin_hash, 'name': name, 'invited_by': invited_by, 'disabled': False})
 
-    def players_set_pin(self, player_id, pin_hash, created_ts, name=''):
+    def players_set_pin(self, player_id, pin_hash, created_ts, name='', invited_by=''):
         for p in fake.players:
             if p['id'] == player_id:
                 p['pin_hash'] = pin_hash
                 if name:
                     p['name'] = name
                 return
-        players_add(self, player_id, created_ts, pin_hash, name)
+        players_add(self, player_id, created_ts, pin_hash, name, invited_by)
 
-    def invites_add(self, token_hash, kind, player_id, created_ts, expires_ts):
+    def players_set_disabled(self, player_id, disabled):
+        for p in fake.players:
+            if p['id'] == player_id:
+                p['disabled'] = disabled
+                return
+        raise LookupError(player_id)
+
+    monkeypatch.setattr(PlayersRepo, 'set_disabled', players_set_disabled)
+
+    def invites_add(self, token_hash, kind, player_id, created_ts, expires_ts, created_by=''):
         fake.invites.append({'token_hash': token_hash, 'kind': kind, 'player_id': player_id,
-                             'created_ts': created_ts, 'expires_ts': expires_ts, 'used_ts': 0.0})
+                             'created_ts': created_ts, 'expires_ts': expires_ts, 'used_ts': 0.0,
+                             'created_by': created_by})
 
     def invites_mark_used(self, token_hash, used_ts):
         for i in fake.invites:
@@ -62,6 +72,13 @@ def sheets(monkeypatch, tmp_path):
     monkeypatch.setattr(InvitesRepo, 'all', lambda self: [dict(i) for i in fake.invites])
     monkeypatch.setattr(InvitesRepo, 'add', invites_add)
     monkeypatch.setattr(InvitesRepo, 'mark_used', invites_mark_used)
+
+    def invites_unmark_used(self, token_hash):
+        for i in fake.invites:
+            if i['token_hash'] == token_hash:
+                i['used_ts'] = 0.0
+
+    monkeypatch.setattr(InvitesRepo, 'unmark_used', invites_unmark_used)
 
     # Сейвы: у каждого листа своё содержимое в памяти; сохранение — без сети.
     saves: dict[str, dict] = {}
@@ -261,7 +278,8 @@ def test_second_save_is_not_a_login(sheets):
 # ----- вход по имени и коду -----
 
 def _registered(sheets, name="misha", pin="4821"):
-    sheets.players.append({'id': name, 'created_ts': 1.0, 'created': '', 'pin_hash': auth.hash_pin(pin), 'name': ''})
+    sheets.players.append({'id': name, 'created_ts': 1.0, 'created': '', 'pin_hash': auth.hash_pin(pin), 'name': '',
+                           'invited_by': '', 'disabled': False})
     auth._cache.clear()          # список игроков сервер помнит 20 секунд
 
 
@@ -451,8 +469,9 @@ def test_new_pin_link_only_for_real_login(sheets):
 
 
 def test_link_is_spent_before_the_code_is_written(sheets, monkeypatch):
-    """Ссылка гасится до записи кода. Не удалось погасить — ничего не меняется и
-    ссылка остаётся рабочей; погасили, а код не записался — ссылка уже мертва."""
+    """Ссылка гасится до записи кода. Не удалось погасить – ничего не меняется и
+    ссылка остаётся рабочей. Погасили, а код не записался: ссылка возвращается
+    (никто не зарегистрировался); если и вернуть её не удалось – она мертва."""
     token = auth.new_invite()
     real_mark = InvitesRepo.mark_used
     monkeypatch.setattr(InvitesRepo, 'mark_used', lambda self, *a: (_ for _ in ()).throw(RuntimeError("нет сети")))
@@ -463,8 +482,14 @@ def test_link_is_spent_before_the_code_is_written(sheets, monkeypatch):
         monkeypatch.setattr(InvitesRepo, 'mark_used', real_mark)
         monkeypatch.setattr(PlayersRepo, 'set_pin', lambda self, *a: (_ for _ in ()).throw(RuntimeError("нет сети")))
         r = _join(client, token, "misha", "4821")
+        assert r.status_code == 503 and "Нет связи" in r.text
+        assert sheets.invites[0]['used_ts'] == 0.0 and auth.SESSION_COOKIE not in client.cookies
+        assert client.get(f"/join/{token}").status_code == 200                 # ссылка снова действует
+        # Вернуть ссылку тоже не удалось – она остаётся погашенной.
+        monkeypatch.setattr(InvitesRepo, 'unmark_used', lambda self, *a: (_ for _ in ()).throw(RuntimeError("нет сети")))
+        r = _join(client, token, "misha", "4821")
         assert r.status_code == 503 and "Попроси новую ссылку" in r.text
-        assert sheets.invites[0]['used_ts'] > 0 and auth.SESSION_COOKIE not in client.cookies
+        assert sheets.invites[0]['used_ts'] > 0 and sheets.players == []
         assert client.get(f"/join/{token}").status_code == 404
 
 
@@ -668,4 +693,415 @@ def test_old_sessions_file_format_is_still_read(sheets):
         json.dump({"k": ["misha", time.time()]}, f)
     auth._sessions = None
     assert auth._load_sessions()["k"][0] == "misha" and auth._load_sessions()["k"][2] == ""
+
+
+
+# ----- 4.53.6: приглашения от игроков и управление игроками -----
+
+def _login(client, name="misha", pin="4821"):
+    return client.post("/login", data={"name": name, "pin": pin}, follow_redirects=False)
+
+
+def _ch(player):
+    return {"X-2Walks-UI": "v2:character", "X-2Walks-Save": player}
+
+
+def _token_from(body: str) -> str:
+    return body.split("/join/", 1)[1].split("<", 1)[0].split('"', 1)[0].strip()
+
+
+def test_friend_invites_a_friend_three_times(sheets):
+    """У игрока три приглашения: ссылка показывается сразу, по ней регистрируется
+    новый игрок, в списке записано, кто пригласил; четвёртое – отказ."""
+    _registered(sheets)
+    with TestClient(app) as client:
+        _login(client)
+        page = client.get("/status", headers=_ch("misha")).text
+        assert 'hx-post="/web/invite"' in page and "Пригласить друга" in page
+        assert "Осталось приглашений: <b>3</b> из <b>3</b>" in page   # остаток виден и до нажатия
+        assert 'href="/players"' not in page                         # список игроков – только у владельца
+        body = client.post("/web/invite", headers=_ch("misha")).text
+        assert "Приглашение готово" in body and "http://testserver/join/" in body
+        assert 'data-share-url="http://testserver/join/' in body
+        assert "Осталось приглашений: <b>2</b> из <b>3</b>" in body
+        token = _token_from(body)
+        assert sheets.invites[0]['created_by'] == 'misha' and sheets.invites[0]['token_hash'] != token
+        with TestClient(app) as friend:
+            assert _join(friend, token, "Petya", "1357").status_code == 303
+        petya = next(p for p in sheets.players if p['id'] == 'petya')
+        assert petya['invited_by'] == 'misha'
+        # Пригласивший не видит, принято ли приглашение и кем.
+        after = client.get("/status", headers=_ch("misha")).text
+        assert "Petya" not in after and "petya" not in after and "/join/" not in after
+        assert "Осталось приглашений: <b>1</b>" in client.post("/web/invite", headers=_ch("misha")).text
+        last = client.post("/web/invite", headers=_ch("misha")).text
+        assert "Приглашение готово" in last and "/join/" in last
+        # Приглашений не осталось: кнопка выключена – и сразу, и при следующем открытии экрана.
+        assert "Приглашения закончились" in last and 'hx-post="/web/invite"' not in last
+        later = client.get("/status", headers=_ch("misha")).text
+        assert "Приглашения закончились" in later and 'hx-post="/web/invite"' not in later
+        refused = client.post("/web/invite", headers=_ch("misha")).text      # запрос в обход кнопки
+        assert "закончились" in refused and "/join/" not in refused
+        assert len(sheets.invites) == 3
+
+
+def test_expired_unused_invite_returns_the_slot(sheets):
+    _registered(sheets)
+    for _ in range(3):
+        auth.new_invite("invite", created_by="misha")
+    assert auth.invites_left("misha") == 0
+    sheets.invites[0]['expires_ts'] = time.time() - 1                # просрочено и не использовано
+    sheets.invites[1]['used_ts'] = time.time()                       # принято – место занято навсегда
+    assert auth.invites_left("misha") == 1
+    assert auth.invites_left("petya") == 3 and auth.invites_left(OWNER_ID) is None
+
+
+def test_owner_invites_without_limit_and_sees_players_link(sheets):
+    sheets.players.append({'id': OWNER_ID, 'created_ts': 1.0, 'created': '', 'pin_hash': auth.hash_pin("246813"),
+                           'name': '', 'invited_by': '', 'disabled': False})
+    auth._cache.clear()
+    with TestClient(app) as client:
+        _login(client, auth.OWNER_LOGIN_NAME, "246813")
+        page = client.get("/status", headers=_ch(OWNER_ID)).text
+        assert 'href="/players"' in page
+        for _ in range(5):
+            body = client.post("/web/invite", headers=_ch(OWNER_ID)).text
+            assert "Приглашение готово" in body and "Осталось приглашений" not in body
+        assert len(sheets.invites) == 5 and {i['created_by'] for i in sheets.invites} == {OWNER_ID}
+
+
+def test_invite_when_table_is_unreachable(sheets, monkeypatch):
+    _registered(sheets)
+    with TestClient(app) as client:
+        _login(client)
+        monkeypatch.setattr(InvitesRepo, 'all', lambda self: (_ for _ in ()).throw(RuntimeError("нет сети")))
+        body = client.post("/web/invite", headers=_ch("misha")).text
+        assert "Нет связи" in body and "/join/" not in body
+
+
+def _owner_client(sheets, client):
+    sheets.players.insert(0, {'id': OWNER_ID, 'created_ts': 1.0, 'created': '', 'pin_hash': auth.hash_pin("246813"),
+                              'name': '', 'invited_by': '', 'disabled': False})
+    auth._cache.clear()
+    assert _login(client, auth.OWNER_LOGIN_NAME, "246813").status_code == 303
+    return {"X-2Walks-UI": "v2:players", "X-2Walks-Save": OWNER_ID}
+
+
+def test_players_screen_is_for_owner_only(sheets):
+    _registered(sheets)
+    with TestClient(app) as friend:
+        _login(friend)
+        assert friend.get("/players", follow_redirects=False).status_code == 404
+        # Запрос «с экрана игроков» от не-владельца получает главный экран, а не список.
+        body = friend.get("/status", headers={"X-2Walks-UI": "v2:players", "X-2Walks-Save": "misha"}).text
+        assert "pl-row" not in body and 'class="tiles' in body
+        for action in ("disable", "enable", "pin_link"):
+            r = friend.post(f"/web/players/{action}", data={"player_id": "misha"},
+                            headers={"X-2Walks-UI": "v2:players", "X-2Walks-Save": "misha"})
+            assert r.status_code == 404
+        assert sheets.players[0]['disabled'] is False and sheets.invites == []
+
+
+def test_owner_sees_players_with_level_inviter_and_last_seen(sheets):
+    sheets.players.append({'id': OWNER_SECOND_SAVE_ID, 'created_ts': 5.0, 'created': '', 'pin_hash': '',
+                           'name': '', 'invited_by': '', 'disabled': False})
+    sheets.players.append({'id': 'misha', 'created_ts': time.time() - 3 * 86400, 'created': '',
+                           'pin_hash': auth.hash_pin("4821"), 'name': 'Misha', 'invited_by': OWNER_ID, 'disabled': False})
+    sheets.players.append({'id': 'petya', 'created_ts': time.time(), 'created': '',
+                           'pin_hash': auth.hash_pin("1357"), 'name': '', 'invited_by': 'misha', 'disabled': False})
+    with TestClient(app) as friend, TestClient(app) as owner:
+        _login(friend)                                               # misha в игре – отметка «сейчас» и уровень
+        friend.get("/status", headers={"X-2Walks-UI": "v2", "X-2Walks-Save": "misha"})
+        hdr = _owner_client(sheets, owner)
+        page = owner.get("/players")
+        assert page.status_code == 200
+        body = owner.get("/status", headers=hdr).text
+        rows = body.split('class="pl-row')[1:]
+        assert len(rows) == 3                                        # владелец, misha, petya; второй сейв – не игрок
+        assert auth.OWNER_LOGIN_NAME in rows[0] and "это ты" in rows[0] and "pl-actions" not in rows[0]
+        # Вторым сейвом ещё не играли на этом сервере: строка есть (сейв заведён), уровня и времени нет.
+        assert "Сейв «С нуля»" in rows[0] and "играл: <b>–</b>" in rows[0]
+        misha = next(r for r in rows if ">Misha" in r)
+        assert f"пригласил <b>{auth.OWNER_LOGIN_NAME}</b>" in misha
+        assert "уровень 0" in misha and "был в игре: <b>сейчас</b>" in misha
+        petya = next(r for r in rows if ">petya" in r)
+        assert "пригласил <b>Misha</b>" in petya and "был в игре: <b>–</b>" in petya and "уровень" not in petya
+        assert OWNER_SECOND_SAVE_ID not in body.replace(f'"{OWNER_SECOND_SAVE_ID}"', '')
+        # Чужой игровой прогресс, кроме уровня, здесь не показывается.
+        assert "$" not in "".join(rows) and "шаг" not in "".join(rows)
+
+
+def test_disable_signs_player_out_and_enable_restores(sheets):
+    _registered(sheets)
+    with TestClient(app) as friend, TestClient(app) as owner:
+        _login(friend)
+        assert friend.get("/", follow_redirects=False).status_code == 200
+        hdr = _owner_client(sheets, owner)
+        body = owner.post("/web/players/disable", data={"player_id": "misha"}, headers=hdr).text
+        assert "Доступ закрыт." in body and "доступ закрыт" in body and "Вернуть доступ" in body
+        # Вышел на всех устройствах – и сразу видит почему, а не голую форму входа.
+        cut = friend.get("/", follow_redirects=False)
+        assert cut.status_code == 403 and auth.DISABLED in cut.text
+        swap = friend.post("/web/steps", data={"steps": "5000"}, follow_redirects=False,
+                           headers={"X-2Walks-UI": "v2", "X-2Walks-Save": "misha", "HX-Request": "true"})
+        assert swap.headers.get("HX-Refresh") == "true"                        # страница перезагрузится и покажет текст
+        assert friend.post("/api/steps", json={"steps": 5000}).status_code == 401
+        with use_player("misha"):
+            assert game.state.steps.today == 0
+        wrong = _login(friend, "misha", "0000")
+        assert wrong.status_code == 401 and auth.BAD_LOGIN in wrong.text and auth.DISABLED not in wrong.text
+        right = _login(friend, "misha", "4821")
+        assert right.status_code == 401 and auth.DISABLED in right.text and "set-cookie" not in right.headers
+        with use_player("misha"):
+            assert game.state is not None                                      # сейв цел
+        # Новый код доступ не возвращает.
+        # Новый код закрытому игроку и не выдаётся из игры; ссылка, выданная командой, тоже не сработает.
+        refused_link, why = auth.pin_link_for("misha")
+        assert refused_link is None and "верни игроку доступ" in why
+        token = auth.new_invite("pin", "misha")
+        r = _join(friend, token, "", "7777")
+        assert r.status_code == 403 and auth.DISABLED in r.text and "set-cookie" not in r.headers
+        assert friend.get("/", follow_redirects=False).status_code == 403
+        body = owner.post("/web/players/enable", data={"player_id": "misha"}, headers=hdr).text
+        assert "Доступ возвращён." in body and "Закрыть доступ" in body
+        assert _login(friend, "misha", "4821").status_code == 303
+
+
+def test_owner_cannot_be_disabled_and_unknown_player_is_refused(sheets):
+    with TestClient(app) as owner:
+        hdr = _owner_client(sheets, owner)
+        for target, text in ((OWNER_ID, "Владельцу"), (OWNER_SECOND_SAVE_ID, "Владельцу"),
+                             ("nobody", "Нет такого игрока"), ("!!", "Нет такого игрока")):
+            body = owner.post("/web/players/disable", data={"player_id": target}, headers=hdr).text
+            assert text in body and 'class="note note-error"' in body
+        assert owner.get("/", follow_redirects=False).status_code == 200
+
+
+def test_owner_issues_new_code_link_from_players_screen(sheets):
+    _registered(sheets)
+    with TestClient(app) as owner:
+        hdr = _owner_client(sheets, owner)
+        body = owner.post("/web/players/pin_link", data={"player_id": "misha"}, headers=hdr).text
+        assert "Ссылка для нового кода" in body and "http://testserver/join/" in body
+        token = _token_from(body)
+        with TestClient(app) as friend:
+            assert _join(friend, token, "", "7777").status_code == 303
+            assert _login(friend, "misha", "7777").status_code == 303
+        refused = owner.post("/web/players/pin_link", data={"player_id": "nobody"}, headers=hdr).text
+        assert 'class="note note-error"' in refused and "/join/" not in refused
+        assert "Нет такого игрока." in refused and "'nobody'" not in refused
+        # Свой код владелец из игры не меняет.
+        own = owner.post("/web/players/pin_link", data={"player_id": auth.OWNER_LOGIN_NAME}, headers=hdr).text
+        assert "make invite-owner" in own and "/join/" not in own
+        assert [i for i in sheets.invites if i['player_id'] == OWNER_ID] == []
+
+
+def test_last_seen_survives_restart_and_is_not_written_in_dry_run(sheets, monkeypatch):
+    import json
+    import os
+    import settings
+    auth.note_seen("misha", 4)
+    auth._seen = None                                                # «перезапуск»
+    assert auth._load_seen()["misha"]["level"] == 4
+    with open(auth.SEEN_FILE, encoding="utf-8") as f:
+        assert json.load(f)["misha"]["level"] == 4
+    os.remove(auth.SEEN_FILE)
+    monkeypatch.setattr(settings, 'dry_run', True)
+    auth.note_seen("misha", 5)
+    assert not os.path.exists(auth.SEEN_FILE) and auth._load_seen()["misha"]["level"] == 5
+
+
+def test_when_labels():
+    from web.main import _v2_when
+    now = 1_000_000_000.0
+    assert _v2_when(0, now) == "–" and _v2_when(now - 30, now) == "сейчас"
+    assert _v2_when(now - 600, now) == "10 мин назад" and _v2_when(now - 3 * 3600, now) == "3 ч назад"
+    assert _v2_when(now - 30 * 3600, now) == "вчера" and _v2_when(now - 5 * 86400, now) == "5 дн. назад"
+    assert _v2_when(now - 90 * 86400, now).count(".") == 2
+
+
+# ----- находки ревью шага 6 (09.12.2026) -----
+
+def test_invitation_is_created_only_when_the_link_can_be_shown(sheets, monkeypatch):
+    """Приглашение не тратится, если ссылку негде показать: запрос не с экрана
+    «Персонаж» или ответ заменится сообщением о конфликте сохранений."""
+    import web.main as wm
+    _registered(sheets)
+    with TestClient(app) as client:
+        _login(client)
+        for headers in ({"X-2Walks-UI": "v2", "X-2Walks-Save": "misha"}, {"X-2Walks-Save": "misha"}):
+            body = client.post("/web/invite", headers=headers).text
+            assert "/join/" not in body
+        assert sheets.invites == []
+        monkeypatch.setattr(wm, "_stale_now", lambda: True)
+        client.post("/web/invite", headers=_ch("misha"))
+        assert sheets.invites == []
+        monkeypatch.setattr(wm, "_stale_now", lambda: False)
+        assert "/join/" in client.post("/web/invite", headers=_ch("misha")).text
+        assert len(sheets.invites) == 1
+
+
+def test_failed_registration_gives_the_invitation_back(sheets, monkeypatch):
+    """Друг открыл ссылку, а код не записался (сбой таблицы): ссылка снова
+    действует, и место у пригласившего не потеряно."""
+    _registered(sheets)
+    token = auth.new_invite("invite", created_by="misha")
+    assert auth.invites_left("misha") == 2
+    real = PlayersRepo.set_pin
+    monkeypatch.setattr(PlayersRepo, 'set_pin', lambda self, *a, **k: (_ for _ in ()).throw(RuntimeError("нет сети")))
+    with TestClient(app) as friend:
+        r = _join(friend, token, "petya", "1357")
+        assert r.status_code == 503 and "Нет связи" in r.text and 'name="pin_repeat"' in r.text
+        assert sheets.invites[0]['used_ts'] == 0.0 and auth.invites_left("misha") == 2
+        monkeypatch.setattr(PlayersRepo, 'set_pin', real)
+        assert _join(friend, token, "petya", "1357").status_code == 303
+
+
+def test_invitations_of_a_closed_player_stop_working(sheets):
+    """Закрытый игрок не возвращается по своей же ссылке под новым именем."""
+    _registered(sheets)
+    token = auth.new_invite("invite", created_by="misha")
+    owner_token = auth.new_invite("invite", created_by=OWNER_ID)
+    assert auth.set_player_disabled("misha", True) is None
+    with TestClient(app) as client:
+        r = _join(client, token, "misha2", "1357")
+        assert r.status_code == 404 and "недействительна" in r.text
+        assert all(p['id'] != 'misha2' for p in sheets.players)
+        assert _join(client, owner_token, "petya", "1357").status_code == 303   # чужие приглашения не задеты
+    assert auth.set_player_disabled("misha", False) is None
+    with TestClient(app) as client:
+        assert _join(client, token, "misha2", "1357").status_code == 303        # доступ вернули – ссылка снова годна
+
+
+def test_no_player_management_in_emergency_no_login_mode(sheets, monkeypatch):
+    """В аварийном режиме без входа владельцем выглядит каждый запрос – поэтому
+    ни списка игроков, ни приглашений, ни закрытия доступа там нет."""
+    _registered(sheets)
+    monkeypatch.setattr(auth, 'REQUIRED', False)
+    with TestClient(app) as client:
+        assert client.get("/players", follow_redirects=False).status_code == 404
+        body = client.get("/status", headers={"X-2Walks-UI": "v2:players"}).text
+        assert "pl-row" not in body
+        assert client.post("/web/invite", headers={"X-2Walks-UI": "v2:character"}).status_code == 404
+        for action in ("disable", "enable", "pin_link"):
+            r = client.post(f"/web/players/{action}", data={"player_id": "misha"}, headers={"X-2Walks-UI": "v2:players"})
+            assert r.status_code == 404
+        character = client.get("/status", headers={"X-2Walks-UI": "v2:character"}).text
+        assert "/web/invite" not in character and 'href="/players"' not in character
+    assert sheets.invites == [] and sheets.players[0]['disabled'] is False
+
+
+def test_owner_on_second_save_is_still_the_owner(sheets):
+    """Во втором сейве владелец остаётся владельцем: приглашает без лимита от
+    своего имени, видит список игроков; уровень в списке – от основного сейва."""
+    with TestClient(app) as owner:
+        _owner_client(sheets, owner)
+        game.state.char_level.level = 7
+        owner.get("/status", headers={"X-2Walks-UI": "v2", "X-2Walks-Save": OWNER_ID})
+        assert owner.post("/save/new", follow_redirects=False).status_code == 303
+        hdr = {"X-2Walks-UI": "v2:character", "X-2Walks-Save": OWNER_SECOND_SAVE_ID}
+        for _ in range(4):
+            body = owner.post("/web/invite", headers=hdr).text
+            assert "Приглашение готово" in body and "Осталось приглашений" not in body
+        assert {i['created_by'] for i in sheets.invites} == {OWNER_ID} and len(sheets.invites) == 4
+        assert owner.get("/players").status_code == 200
+        rows = owner.get("/status", headers={"X-2Walks-UI": "v2:players",
+                                             "X-2Walks-Save": OWNER_SECOND_SAVE_ID}).text.split('class="pl-row')[1:]
+        assert "уровень 7" in rows[0] and "был в игре: <b>сейчас</b>" in rows[0]
+        # Второй сейв показан внутри записи владельца – со своим уровнем, не отдельным игроком.
+        assert len(rows) == 1 and "Сейв «С нуля»" in rows[0]
+        second = rows[0].split('class="pl-second"', 1)[1]
+        assert "уровень 0" in second and "играл: <b>сейчас</b>" in second and "pl-actions" not in second
+
+
+def test_action_posted_from_another_site_is_rejected(sheets):
+    """Чужой сайт не может нажимать кнопки от имени вошедшего игрока."""
+    _registered(sheets)
+    with TestClient(app) as friend, TestClient(app) as owner:
+        _login(friend)
+        assert friend.get("/", follow_redirects=False).status_code == 200      # сейв игрока загружен
+        hdr = _owner_client(sheets, owner)
+        cross = {"Sec-Fetch-Site": "cross-site"}
+        r = owner.post("/web/players/disable", data={"player_id": "misha"}, headers={**hdr, **cross})
+        assert r.status_code == 403 and sheets.players[1]['disabled'] is False
+        assert friend.post("/web/steps", data={"steps": "5000"}, headers={**_ch("misha"), **cross}).status_code == 403
+        assert friend.post("/web/invite", headers={**_ch("misha"), **cross}).status_code == 403
+        assert sheets.invites == []
+        with use_player("misha"):
+            assert game.state.steps.today == 0
+        assert friend.get("/", headers=cross, follow_redirects=False).status_code == 200      # чтение не задето
+        same = owner.post("/web/players/disable", data={"player_id": "misha"},
+                          headers={**hdr, "Sec-Fetch-Site": "same-origin"})
+        assert same.status_code == 200 and sheets.players[1]['disabled'] is True
+
+
+def test_access_closed_elsewhere_is_noticed_on_the_next_request(sheets):
+    """Доступ закрыли не кнопкой на этом сервере (другой сервер, правка таблицы
+    руками): как только список игроков здесь обновился, устройство выходит."""
+    _registered(sheets)
+    with TestClient(app) as friend:
+        _login(friend)
+        sheets.players[0]['disabled'] = True
+        assert friend.get("/", follow_redirects=False).status_code == 200      # список ещё не обновлялся
+        auth._cache.pop("players", None)
+        auth._players()                                                        # обновился (вход, регистрация, экран «Игроки»)
+        r = friend.get("/", follow_redirects=False)
+        assert r.status_code == 403 and auth.DISABLED in r.text
+        assert auth._load_sessions() == {}
+
+
+def test_owner_cannot_be_locked_out_by_the_flag(sheets):
+    """Отметка «закрыт» у владельца (поставленная руками по ошибке) не действует."""
+    with TestClient(app) as owner:
+        hdr = _owner_client(sheets, owner)
+        sheets.players[0]['disabled'] = True
+        auth._cache.clear()
+        auth._players()
+        assert owner.get("/", follow_redirects=False).status_code == 200
+        owner.post("/logout")
+        assert _login(owner, auth.OWNER_LOGIN_NAME, "246813").status_code == 303
+
+
+def test_players_screen_when_table_is_unreachable(sheets, monkeypatch):
+    """Сбой таблицы на экране «Игроки» – понятное сообщение, а не ошибка сервера;
+    если закрыть доступ не удалось, игрок остаётся в игре."""
+    _registered(sheets)
+    with TestClient(app) as friend, TestClient(app) as owner:
+        _login(friend)
+        hdr = _owner_client(sheets, owner)
+        monkeypatch.setattr(PlayersRepo, 'set_disabled', lambda self, *a: (_ for _ in ()).throw(RuntimeError("нет сети")))
+        body = owner.post("/web/players/disable", data={"player_id": "misha"}, headers=hdr).text
+        assert 'class="note note-error"' in body and "Нет связи" in body
+        assert friend.get("/", follow_redirects=False).status_code == 200
+        monkeypatch.setattr(PlayersRepo, 'all', lambda self: (_ for _ in ()).throw(RuntimeError("нет сети")))
+        auth._cache.clear()
+        page = owner.get("/status", headers=hdr)
+        assert page.status_code == 200 and "Нет связи" in page.text and "pl-row" not in page.text
+
+
+def test_broken_cells_do_not_break_the_players_screen(sheets):
+    import json
+    sheets.players.append({'id': 'misha', 'created_ts': 1e30, 'created': '', 'pin_hash': auth.hash_pin("4821"),
+                           'name': '', 'invited_by': 'ghost', 'disabled': False})
+    with open(auth.SEEN_FILE, "w", encoding="utf-8") as f:
+        json.dump({"misha": {"ts": "вчера", "level": 3}}, f)
+    with TestClient(app) as owner:
+        hdr = _owner_client(sheets, owner)
+        body = owner.get("/status", headers=hdr)
+        assert body.status_code == 200
+        row = next(r for r in body.text.split('class="pl-row')[1:] if ">misha" in r)
+        assert "в игре с <b>–</b>" in row and "был в игре: <b>–</b>" in row and "пригласил <b>ghost</b>" in row
+
+
+def test_trial_mode_refuses_instead_of_pretending(sheets, monkeypatch):
+    """В пробном режиме запись в таблицу отключена: приглашение, закрытие доступа
+    и ссылка для кода отвечают отказом, а не «готово»."""
+    import settings
+    _registered(sheets)
+    token = auth.create_session("misha")
+    monkeypatch.setattr(settings, 'dry_run', True)
+    assert auth.invite_from("misha")[0] is None and "пробном" in auth.invite_from("misha")[1]
+    assert "пробном" in auth.set_player_disabled("misha", True)
+    assert auth.pin_link_for("misha")[0] is None and "пробном" in auth.pin_link_for("misha")[1]
+    assert auth.player_for_token(token) == "misha" and sheets.invites == []
 

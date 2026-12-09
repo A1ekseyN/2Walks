@@ -19,7 +19,9 @@ CLI (``python game.py``) и web (``uvicorn``) — отдельные проце�
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
+import os
 import re
+import time
 from typing import Any, Optional
 from urllib.parse import quote
 
@@ -834,6 +836,26 @@ def _not_logged_in(request: Request):
     return RedirectResponse("/login", status_code=303)
 
 
+def _note_seen(logged_player: str, with_level: bool = True) -> None:
+    """Отметить «игрок сейчас в игре» и его уровень – для списка игроков у
+    владельца."""
+    if not web_auth.REQUIRED:
+        return
+    state = game.state
+    if state is not None:
+        web_auth.note_seen(logged_player, int(state.char_level.level) if with_level else None)
+
+
+def _closed_response(request: Request):
+    """Ответ устройству игрока, которому закрыли доступ."""
+    if request.headers.get("hx-request"):
+        return HTMLResponse("", status_code=200, headers={"HX-Refresh": "true"})   # страница перезагрузится и покажет текст
+    return templates.TemplateResponse(request, "v2/auth.html", {
+        "mode": "message", "name": "", "error": web_auth.DISABLED, "action": "",
+        "css": _v2_static("app.css"), "version": VERSION,
+    }, status_code=403, headers={"Cache-Control": "no-store"})
+
+
 def _header_player(player_id: str) -> str:
     """Имя игрока для заголовка запроса. Имя может быть кириллицей, а заголовок
     обязан быть латиницей — браузер иначе отказывается отправлять запрос."""
@@ -847,7 +869,7 @@ def _login_context(request: Request) -> dict:
     # Полный адрес — с тем началом, по которому игрок сейчас открыл игру
     # (локально, в домашней сети и на сервере оно разное).
     return {"login_name": shown or web_auth.display_name(player),
-            "login_address": str(request.base_url).rstrip("/") + "/play/" + web_auth.login_id_of(player)}
+            "login_address": _public_base(request) + "/play/" + web_auth.login_id_of(player)}
 
 
 def _owner_side(player_id: str) -> bool:
@@ -877,17 +899,30 @@ class _PlayerMiddleware:
         if web_auth.REQUIRED:
             # Вход (4.53.5): игрок — тот, чьё устройство запомнено. Страницы
             # входа и регистрации открыты всем; остальное без входа не отдаётся.
+            # Запрос на изменение с чужого сайта отклоняется – и вход (иначе
+            # страница-ловушка вошла бы в браузере игрока под чужим именем), и
+            # любое действие в игре (иначе она нажимала бы кнопки от имени
+            # вошедшего игрока: продать предмет, закрыть доступ другу).
+            if scope.get("method") not in ("GET", "HEAD", "OPTIONS") \
+                    and request.headers.get("sec-fetch-site") == "cross-site":
+                await HTMLResponse("Запрос с другого сайта отклонён.", status_code=403)(scope, receive, send)
+                return
             if _auth_path(path):
-                # Форму входа нельзя отправить с чужого сайта: иначе страница-
-                # ловушка вошла бы в браузере игрока под чужим именем, и он
-                # вносил бы свои шаги в чужой сейв.
-                if scope.get("method") == "POST" and request.headers.get("sec-fetch-site") == "cross-site":
-                    await HTMLResponse("Запрос с другого сайта отклонён.", status_code=403)(scope, receive, send)
-                    return
                 await self.app(scope, receive, send)
                 return
             logged = web_auth.player_for_token(request.cookies.get(web_auth.SESSION_COOKIE))
+            session_token = request.cookies.get(web_auth.SESSION_COOKIE)
+            if logged is not None and web_auth.known_disabled(logged):
+                # Доступ закрыли (с другого сервера или руками в таблице) –
+                # устройство забывается здесь и сейчас.
+                web_auth.close_session(session_token, logged)
+                logged = None
             if logged is None:
+                if web_auth.was_closed(session_token) and not path.startswith("/api/"):
+                    # Игрок только что вышел, потому что ему закрыли доступ: сказать
+                    # прямо, а не молча показать форму входа.
+                    await _closed_response(request)(scope, receive, send)
+                    return
                 await _not_logged_in(request)(scope, receive, send)
                 return
             if path.startswith("/save/") and logged != OWNER_ID:
@@ -911,6 +946,7 @@ class _PlayerMiddleware:
             await response(scope, receive, send)
             return
         if player == OWNER_ID:
+            _note_seen(OWNER_ID)
             await self.app(scope, receive, send)
             return
         token = set_current_player(player)
@@ -934,6 +970,12 @@ class _PlayerMiddleware:
                     status_code=503)
                 await response(scope, receive, send)
                 return
+            # Второй сейв владельца – тот же человек: отмечаем владельца, но
+            # уровень в списке игроков остаётся от основного сейва.
+            _note_seen(OWNER_ID if player == OWNER_SECOND_SAVE_ID else player,
+                       with_level=player != OWNER_SECOND_SAVE_ID)
+            if player == OWNER_SECOND_SAVE_ID:
+                _note_seen(OWNER_SECOND_SAVE_ID)       # и сам второй сейв – его уровень и когда им играли
             await self.app(scope, receive, send)
         finally:
             reset_current_player(token)
@@ -1309,6 +1351,7 @@ def _dashboard_context(request: Request, steps_error: Optional[str] = None,
         "save_is_new": current_player_id() == OWNER_SECOND_SAVE_ID,
         # Вход (4.53.5): под каким именем вошли (у владельца — одно на оба сейва).
         "auth_on": web_auth.REQUIRED,
+        "is_owner": _is_owner_request(),
         **_login_context(request),
         "version": VERSION,
         "state": state,
@@ -1624,7 +1667,11 @@ _V2_SCREENS: dict[str, dict[str, str]] = {
     "forge": {"fragment": "v2/_forge_fragment.html", "title": "Кузница"},
     "character": {"fragment": "v2/_character_fragment.html", "title": "Персонаж"},
     "triumphs": {"fragment": "v2/_triumphs_fragment.html", "title": "Достижения"},
+    # Список игроков (4.53.6) – экран только для владельца: остальным вместо
+    # него отдаётся главный (`_v2_screen`) или 404 (`_v2_shell`).
+    "players": {"fragment": "v2/_players_fragment.html", "title": "Игроки"},
 }
+_V2_OWNER_SCREENS = frozenset({"players"})
 # Сколько секунд после успешной синхронизации переход между экранами
 # обходится без нового похода в Sheets.
 _V2_SYNC_FRESH_SEC = 60
@@ -1641,6 +1688,8 @@ def _v2_screen(request: Request) -> Optional[str]:
         return "home"
     if value.startswith("v2:"):
         name = value[3:]
+        if name in _V2_OWNER_SCREENS and not _is_owner_request():
+            return "home"                       # экран владельца другим игрокам не отдаётся
         return name if name in _V2_SCREENS else "home"
     return None
 
@@ -3127,6 +3176,68 @@ _V2_TRIUMPH_MEDALS: dict[str, tuple[str, str]] = {
 }
 
 
+def _v2_when(ts: float, now: Optional[float] = None) -> str:
+    """Когда это было, коротко: «сейчас», «12 мин назад», «3 ч назад», «вчера»,
+    «5 дн. назад», дальше – дата. Ноль – «–»."""
+    if not ts:
+        return "–"
+    now = time.time() if now is None else now
+    delta = max(0.0, now - ts)
+    if delta < 120:
+        return "сейчас"
+    if delta < 3600:
+        return f"{int(delta // 60)} мин назад"
+    if delta < 24 * 3600:
+        return f"{int(delta // 3600)} ч назад"
+    days = int(delta // (24 * 3600))
+    if days == 1:
+        return "вчера"
+    if days < 30:
+        return f"{days} дн. назад"
+    return datetime.fromtimestamp(ts).strftime("%d.%m.%Y")
+
+
+def _v2_invites_left() -> dict:
+    """Сколько приглашений осталось у игрока – для кнопки на экране «Персонаж».
+    По списку из короткой памяти сервера; не прочитался – кнопка без числа."""
+    player = OWNER_ID if _owner_side(current_player_id()) else current_player_id()
+    if not web_auth.REQUIRED or player == OWNER_ID:
+        return {"left": None, "limit": web_auth.INVITES_PER_PLAYER}
+    try:
+        left = web_auth.invites_left(player, fresh=False)
+    except Exception as error:  # noqa: BLE001
+        print(f"Остаток приглашений не прочитан: {error}")
+        left = None
+    return {"left": left, "limit": web_auth.INVITES_PER_PLAYER}
+
+
+def _build_v2_players_view() -> dict:
+    """Экран «Игроки» (только владелец): кто может войти, когда пришёл, кто
+    пригласил, когда был в игре, уровень, закрыт ли доступ. Сам игровой
+    прогресс других игроков здесь не показывается – только уровень."""
+    try:
+        rows = web_auth.players_overview()
+    except Exception as error:  # noqa: BLE001
+        print(f"Список игроков не прочитан: {error}")
+        return {"rows": [], "error": web_auth.NO_TABLE}
+    def day(ts: float) -> str:
+        try:
+            return datetime.fromtimestamp(ts).strftime("%d.%m.%Y") if ts else "–"
+        except (OverflowError, OSError, ValueError):       # мусор в ячейке таблицы
+            return "–"
+
+    return {"error": "", "rows": [{
+        "id": r["id"], "name": r["name"], "is_owner": r["is_owner"], "disabled": r["disabled"],
+        # Второй сейв владельца – строкой внутри его записи: это не игрок (входа и
+        # кода у него нет), но сейв владельца, и владелец хочет его видеть.
+        "second": ({"created": day(r["second"]["created_ts"]), "level": r["second"]["level"],
+                    "last_seen": _v2_when(r["second"]["last_seen_ts"])} if r.get("second") else None),
+        "created": day(r["created_ts"]),
+        "invited_by": r["invited_by"], "last_seen": _v2_when(r["last_seen_ts"]),
+        "level": r["level"],
+    } for r in rows]}
+
+
 def _v2_award_medal(context: dict) -> Optional[dict]:
     """Медаль раздела для плашки о выполненном достижении: тот же символ, фон и
     обод, что у раздела на экране «Достижения». None – показывать нечего
@@ -3342,7 +3453,9 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
         {"key": "inventory", "label": "Инвентарь", "emoji": "🎒", "href": link("inventory")},
         {"key": "triumphs", "label": "Достижения", "emoji": "🏆", "href": link("triumphs")},
     ]
-    active_tab = screen if screen in {tab["key"] for tab in tabs} else "home"
+    # «Игроки» открываются с экрана «Персонаж» – подсвечена его вкладка.
+    active_tab = ("character" if screen == "players"
+                  else screen if screen in {tab["key"] for tab in tabs} else "home")
     for tab in tabs:
         tab["active"] = tab["key"] == active_tab
         tab["img"] = _v2_asset(f'tab-{tab["key"]}')
@@ -3404,8 +3517,11 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
         view["equipment"] = _build_v2_equipment_view(state, context)
     elif screen == "triumphs":
         view["triumphs"] = _build_v2_triumphs_view(state, context)
+    elif screen == "players":
+        view["players"] = _build_v2_players_view()
     elif screen == "character":
         view["character"] = _build_v2_character_view(state, context)
+        view["invites"] = _v2_invites_left()
     elif screen == "forge":
         view["forge"] = _build_v2_forge_view(state, context)
         view["forge_session"] = next((s for s in sessions if s["kind"] == "forge"), None)
@@ -3436,6 +3552,8 @@ def _v2_shell(request: Request, screen: str):
     state = game.state
     if state is None:
         raise RuntimeError("game.state не инициализирован — должен быть вызван init_game_state() в lifespan.")
+    if screen in _V2_OWNER_SCREENS and not _is_owner_request():
+        raise HTTPException(status_code=404, detail="Нет такого экрана")
     pending_rollover = bool(state.date_last_enter) and \
         str(datetime.now().date()) != str(state.date_last_enter)
     fresh = _v2_sync_is_fresh(state)
@@ -3584,8 +3702,8 @@ async def join_submit(request: Request, token: str, name: str = Form(""), pin: s
     if player_id is None:
         if invite is None:
             # Ссылки нет (или она уже погашена) — форму показывать незачем.
-            return _auth_page(request, "message", error=error or _BAD_LINK,
-                              status_code=404 if error == _BAD_LINK else 503)
+            status = {_BAD_LINK: 404, web_auth.DISABLED: 403}.get(error or _BAD_LINK, 503)
+            return _auth_page(request, "message", error=error or _BAD_LINK, status_code=status)
         # Вид формы и имя — из самой ссылки, а не из запроса.
         status = 503 if error == web_auth.NO_TABLE else 400
         if invite["kind"] == "pin":
@@ -3595,6 +3713,101 @@ async def join_submit(request: Request, token: str, name: str = Form(""), pin: s
                           action=f"/join/{token}", status_code=status)
     return _logged_in_response(request, player_id,
                                shown=name.strip() if invite and invite["kind"] != "pin" else "")
+
+
+# ----- Приглашения и управление игроками (4.53.6) -----
+
+def _logged_player() -> str:
+    """Кто вошёл (у владельца – одно имя на оба сейва)."""
+    return OWNER_ID if _owner_side(current_player_id()) else current_player_id()
+
+
+def _public_base(request: Request) -> str:
+    """Начало адреса для ссылок, которые игрок кому-то передаёт. Если задан
+    `TWOWALKS_BASE_URL` (адрес, по которому сервер виден друзьям) – он; иначе
+    тот адрес, по которому игрок сам сейчас открыл игру."""
+    return (os.getenv("TWOWALKS_BASE_URL") or str(request.base_url)).rstrip("/")
+
+
+def _join_url(request: Request, token: str) -> str:
+    return _public_base(request) + "/join/" + token
+
+
+def _is_owner_request() -> bool:
+    """Запрос от вошедшего владельца. В аварийном режиме без входа владельцем
+    выглядит КАЖДЫЙ запрос – поэтому там управления игроками нет вовсе."""
+    return web_auth.REQUIRED and _owner_side(current_player_id())
+
+
+def _owner_only() -> None:
+    if not _is_owner_request():
+        raise HTTPException(status_code=404, detail="Нет такой страницы")
+
+
+def _stale_now() -> bool:
+    return game.state is not None and bool(game.state.finalize_stale)
+
+
+@app.post("/web/invite", response_class=HTMLResponse)
+async def web_invite(request: Request):
+    """Пригласить друга: одноразовая ссылка. Показывается один раз – сохранить
+    её может только сам игрок (в таблице лежит отпечаток).
+
+    Приглашение создаётся, только когда ссылку точно будет где показать: запрос
+    пришёл с экрана «Персонаж», и ответ не заменится сообщением о конфликте
+    сохранений. Иначе место из трёх было бы потрачено, а ссылку никто не увидел.
+    """
+    if not web_auth.REQUIRED:
+        raise HTTPException(status_code=404, detail="Нет такой страницы")
+    context = _dashboard_context(request)
+    if _v2_screen(request) != "character" or _stale_now():
+        return _render_dashboard_or_stale(request, "_status_fragment.html", context)
+    player = _logged_player()
+    token, error, left = web_auth.invite_from(player)
+    context["invite"] = {"link": _join_url(request, token) if token else "", "error": error or "",
+                         "left": left, "limit": web_auth.INVITES_PER_PLAYER,
+                         "unlimited": player == OWNER_ID}
+    return _render_dashboard_or_stale(request, "_status_fragment.html", context)
+
+
+def _players_action(request: Request, action):
+    """Действие владельца на экране «Игроки»: выполнить и перерисовать экран.
+    Как и приглашение – только если ответ точно покажет результат."""
+    _owner_only()
+    context = _dashboard_context(request)
+    if _v2_screen(request) != "players" or _stale_now():
+        return _render_dashboard_or_stale(request, "_status_fragment.html", context)
+    context["players_notice"] = action()
+    return _render_dashboard_or_stale(request, "_status_fragment.html", context)
+
+
+@app.post("/web/players/disable", response_class=HTMLResponse)
+async def web_players_disable(request: Request, player_id: str = Form("")):
+    """Закрыть игроку доступ (сейв цел, устройства выходят)."""
+    def action() -> dict:
+        error = web_auth.set_player_disabled(player_id, True)
+        return {"error": error or "", "text": "" if error else "Доступ закрыт."}
+    return _players_action(request, action)
+
+
+@app.post("/web/players/enable", response_class=HTMLResponse)
+async def web_players_enable(request: Request, player_id: str = Form("")):
+    """Вернуть игроку доступ."""
+    def action() -> dict:
+        error = web_auth.set_player_disabled(player_id, False)
+        return {"error": error or "", "text": "" if error else "Доступ возвращён."}
+    return _players_action(request, action)
+
+
+@app.post("/web/players/pin_link", response_class=HTMLResponse)
+async def web_players_pin_link(request: Request, player_id: str = Form("")):
+    """Ссылка для нового кода игроку (забыл код). Прежние устройства выйдут,
+    когда игрок задаст по ней новый код."""
+    def action() -> dict:
+        token, error = web_auth.pin_link_for(player_id)
+        return {"error": error or "", "text": "" if error else "Ссылка для нового кода – передай её игроку:",
+                "link": _join_url(request, token) if token else ""}
+    return _players_action(request, action)
 
 
 @app.post("/save/{slot}")

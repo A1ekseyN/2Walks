@@ -90,6 +90,17 @@ BAD_LOGIN = "Неверное имя или код."
 BAD_LINK = "Ссылка недействительна: она уже использована или устарела. Попроси новую."
 NAME_RULE = "Имя — от 2 до 20 знаков: буквы, цифры, «_» и «-», без пробелов."
 NO_TABLE = "Нет связи с таблицей. Попробуй ещё раз чуть позже."
+DISABLED = "Доступ закрыт. Напиши тому, кто тебя пригласил."
+# Сколько приглашений может выдать игрок (решение владельца 09.12.2026); у
+# владельца лимита нет. Место занимают принятые и ещё действующие приглашения;
+# просроченное неиспользованное место возвращает.
+INVITES_PER_PLAYER = 3
+
+
+def _dry_run() -> bool:
+    """Пробный режим (DRY_RUN): запись в таблицу отключена."""
+    import settings
+    return bool(settings.dry_run)
 
 
 # ----- код -----
@@ -288,8 +299,11 @@ def _invites() -> list[dict]:
 
 
 def _reset_for_tests() -> None:
-    global _sessions
+    global _sessions, _seen
     _sessions = None
+    _seen = None
+    _seen_saved_at.clear()
+    _closed.clear()
     _fails.clear()
     _cache.clear()
 
@@ -320,6 +334,12 @@ def login(name: str, pin: str) -> tuple[Optional[str], Optional[str]]:
         _note_fail(login_id)
         return None, BAD_LOGIN
     _fails.pop(login_id, None)
+    # Закрытый доступ называем прямо, но только после верного кода: по форме
+    # входа по-прежнему нельзя узнать, какие имена существуют.
+    # Владельца отметка не касается: поставленная по ошибке руками в таблице,
+    # она заперла бы игру без способа снять её из интерфейса.
+    if player_id != OWNER_ID and any(p["id"] == player_id and p.get("disabled") for p in players):
+        return None, DISABLED
     return player_id, None
 
 
@@ -334,7 +354,7 @@ def _dummy_hash() -> str:
 
 # ----- приглашения -----
 
-def new_invite(kind: str = "invite", player_id: str = "") -> str:
+def new_invite(kind: str = "invite", player_id: str = "", created_by: str = OWNER_ID) -> str:
     """Создать одноразовую ссылку (вызывает `scripts/invite.py`). Возвращает её
     секретную часть — в таблицу уходит только отпечаток.
 
@@ -356,7 +376,8 @@ def new_invite(kind: str = "invite", player_id: str = "") -> str:
             raise ValueError(f"игрока {player_id!r} нет в списке игроков — новому игроку нужно приглашение")
     token = secrets.token_urlsafe(24)
     now = time.time()
-    InvitesRepo().add(_token_hash(token), kind, player_id if kind == "pin" else "", now, now + INVITE_TTL_SEC)
+    InvitesRepo().add(_token_hash(token), kind, player_id if kind == "pin" else "", now,
+                      now + INVITE_TTL_SEC, created_by)
     _cache.pop("invites", None)
     return token
 
@@ -410,6 +431,10 @@ def accept_invite(token: str, name: str, pin: str, pin_repeat: str
                 return None, BAD_LINK, None
             if player_id == OWNER_SECOND_SAVE_ID:
                 return None, BAD_LINK, None
+            # Новый код доступ не возвращает: закрытому игроку его включает владелец.
+            _cache.pop("players", None)
+            if any(p["id"] == player_id and p.get("disabled") for p in _players()):
+                return None, DISABLED, None
         error = pin_error(pin)
         if error:
             return None, error, invite
@@ -421,7 +446,13 @@ def accept_invite(token: str, name: str, pin: str, pin_repeat: str
             except ValueError:
                 return None, NAME_RULE, invite
             _cache.pop("players", None)              # занятость имени — по свежему списку
-            if _name_taken(player_id, _players()):
+            fresh = _players()
+            # Приглашения игрока, которому закрыли доступ, больше не действуют:
+            # иначе он вернулся бы по своей же ссылке под новым именем.
+            inviter = str(invite.get("created_by") or "")
+            if inviter and inviter != OWNER_ID and any(p["id"] == inviter and p.get("disabled") for p in fresh):
+                return None, BAD_LINK, None
+            if _name_taken(player_id, fresh):
                 return None, "Это имя уже занято. Выбери другое.", invite
         InvitesRepo().mark_used(invite["token_hash"], time.time())
         _cache.pop("invites", None)
@@ -431,13 +462,228 @@ def accept_invite(token: str, name: str, pin: str, pin_repeat: str
     try:
         # Имя «как введено» пишется при регистрации; новый код его не меняет.
         typed = (name or "").strip() if invite["kind"] != "pin" else ""
-        PlayersRepo().set_pin(player_id, hash_pin(pin), time.time(), typed)
+        invited_by = str(invite.get("created_by") or "") if invite["kind"] != "pin" else ""
+        PlayersRepo().set_pin(player_id, hash_pin(pin), time.time(), typed, invited_by)
     except Exception as error:  # noqa: BLE001
         print(f"Регистрация: код не записан, ссылка уже погашена: {error}")
-        return None, "Код не сохранился, а ссылка уже использована. Попроси новую ссылку.", None
+        _cache.pop("players", None)
+        # Код не записан – значит, никто не зарегистрировался: возвращаем ссылке
+        # «не использована», иначе пригласивший потерял бы приглашение впустую.
+        try:
+            InvitesRepo().unmark_used(invite["token_hash"])
+            _cache.pop("invites", None)
+            return None, NO_TABLE, invite
+        except Exception as second:  # noqa: BLE001
+            print(f"Регистрация: вернуть ссылку не удалось: {second}")
+            return None, "Код не сохранился, а ссылка уже использована. Попроси новую ссылку.", None
     finally:
         _cache.pop("players", None)
     if invite["kind"] == "pin":
         drop_sessions_of(player_id)          # новый код — прежние устройства выходят
     _fails.pop(login_id_of(player_id), None)
     return player_id, None, invite
+
+
+# ----- приглашения от игроков и управление игроками (4.53.6) -----
+
+def invites_left(player_id: str, fresh: bool = True) -> Optional[int]:
+    """Сколько приглашений ещё может выдать игрок; None – без лимита (владелец).
+    `fresh=False` – по списку из короткой памяти (для показа на экране, без
+    лишнего чтения таблицы). Сбой сети – исключение."""
+    if player_id == OWNER_ID:
+        return None
+    if fresh:
+        _cache.pop("invites", None)
+    now = time.time()
+    taken = sum(1 for i in _invites()
+                if i["kind"] == "invite" and i.get("created_by") == player_id
+                and (i["used_ts"] or i["expires_ts"] >= now))
+    return max(0, INVITES_PER_PLAYER - taken)
+
+
+def invite_from(player_id: str) -> tuple[Optional[str], Optional[str], Optional[int]]:
+    """Приглашение от имени игрока. Возвращает (секретная часть ссылки, None,
+    сколько осталось) или (None, текст отказа, None). У владельца «осталось» – None."""
+    if _dry_run():
+        return None, "В пробном режиме приглашения не выдаются: запись в таблицу отключена.", None
+    try:
+        left = invites_left(player_id)
+        if left is not None and left <= 0:
+            return None, "Приглашения закончились: у каждого игрока их три.", None
+        token = new_invite("invite", created_by=player_id)
+        return token, None, (None if left is None else left - 1)
+    except Exception as error:  # noqa: BLE001
+        print(f"Приглашение: сбой таблицы: {error}")
+        return None, NO_TABLE, None
+
+
+# Когда игрок был в игре последний раз и его уровень – для списка игроков у
+# владельца. Хранится на сервере: читать ради этого сейв каждого игрока из
+# таблицы слишком дорого. Пишется на диск не чаще раза в минуту.
+SEEN_FILE = os.path.join(os.path.dirname(SESSIONS_FILE), "auth_players_seen.json")
+_seen: Optional[dict[str, dict]] = None
+_seen_saved_at: dict[str, float] = {}          # когда запись игрока последний раз ушла на диск
+
+
+def _load_seen() -> dict[str, dict]:
+    global _seen
+    if _seen is None:
+        try:
+            with open(SEEN_FILE, encoding="utf-8") as f:
+                data = json.load(f)
+            _seen = {str(k): v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            _seen = {}
+    return _seen
+
+
+def note_seen(player_id: str, level: Optional[int] = None) -> None:
+    """Отметить, что игрок сейчас в игре, и запомнить его уровень. `level=None` –
+    уровень не менять (владелец во втором сейве: в списке показывается уровень
+    его основного сейва, а не тот, которым он играл последним)."""
+    seen = _load_seen()
+    before = seen.get(player_id, {})
+    new_level = before.get("level") if level is None else int(level)
+    seen[player_id] = {"ts": time.time(), "level": new_level}
+    if _dry_run():
+        return
+    # На диск – при смене уровня или не чаще раза в минуту (по каждому игроку отдельно).
+    if before.get("level") != new_level or time.time() - _seen_saved_at.get(player_id, 0.0) > 60:
+        tmp = SEEN_FILE + ".tmp"
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(seen, f)
+            os.replace(tmp, SEEN_FILE)
+            _seen_saved_at[player_id] = time.time()
+        except OSError as error:
+            print(f"Не удалось сохранить {SEEN_FILE}: {error}")
+
+
+def _as_float(value: object) -> float:
+    try:
+        return float(value or 0.0)            # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def players_overview() -> list[dict]:
+    """Список игроков для владельца: имя, когда пришёл, кто пригласил, когда был
+    в игре, уровень, закрыт ли доступ. Только те, кто может войти (у кого есть
+    код); владелец – первым. Сбой сети – исключение."""
+    _cache.pop("players", None)
+    rows = _players()
+    names = {p["id"]: (p.get("name") or p["id"]) for p in rows}
+    names[OWNER_ID] = OWNER_LOGIN_NAME
+    seen = _load_seen()
+    result = []
+    for p in rows:
+        if not p["pin_hash"]:
+            continue                        # второй сейв владельца – не игрок
+        pid = p["id"]
+        mark = seen.get(pid, {})
+        result.append({
+            "id": pid, "name": names[pid], "is_owner": pid == OWNER_ID,
+            "created_ts": p["created_ts"],
+            "invited_by": names.get(p.get("invited_by") or "", p.get("invited_by") or ""),
+            "last_seen_ts": _as_float(mark.get("ts")),
+            "level": mark.get("level"),
+            "disabled": bool(p.get("disabled")),
+        })
+    # Второй сейв владельца («с нуля») – не игрок, а часть записи владельца.
+    second_row = next((p for p in rows if p["id"] == OWNER_SECOND_SAVE_ID), None)
+    second_mark = seen.get(OWNER_SECOND_SAVE_ID, {})
+    if second_row is not None or second_mark:
+        for r in result:
+            if r["is_owner"]:
+                r["second"] = {"created_ts": second_row["created_ts"] if second_row else 0.0,
+                               "level": second_mark.get("level"),
+                               "last_seen_ts": _as_float(second_mark.get("ts"))}
+    result.sort(key=lambda r: (not r["is_owner"], r["created_ts"]))
+    return result
+
+
+def set_player_disabled(player_id: str, disabled: bool) -> Optional[str]:
+    """Закрыть или вернуть доступ. Возвращает текст отказа или None.
+
+    Закрытие сразу забывает устройства игрока – он выходит на следующем же
+    запросе; войти снова не даёт отметка в списке игроков. Сейв не трогается.
+    """
+    from google_sheets_db import PlayersRepo
+    try:
+        player_id = normalize_player_id(player_id)
+    except ValueError:
+        return "Нет такого игрока."
+    if player_id in (OWNER_ID, OWNER_SECOND_SAVE_ID):
+        return "Владельцу доступ закрыть нельзя."
+    if _dry_run():
+        return "В пробном режиме доступ не меняется: запись в таблицу отключена."
+    try:
+        PlayersRepo().set_disabled(player_id, disabled)
+    except LookupError:
+        return "Нет такого игрока."
+    except Exception as error:  # noqa: BLE001
+        print(f"Список игроков: сбой таблицы: {error}")
+        return NO_TABLE
+    finally:
+        _cache.pop("players", None)
+    if disabled:
+        # Устройства игрока забываются, но помечаются «закрыто»: на следующем
+        # же запросе он увидит объяснение, а не форму входа без единого слова.
+        for key, entry in _load_sessions().items():
+            if entry[0] == player_id:
+                _closed[key] = player_id
+        drop_sessions_of(player_id)
+    else:
+        for key in [k for k, pid in _closed.items() if pid == player_id]:
+            del _closed[key]
+    return None
+
+
+# Метки устройств, забытые из-за закрытия доступа (до перезапуска сервера).
+_closed: dict[str, str] = {}
+
+
+def known_disabled(player_id: str) -> bool:
+    """Игроку закрыт доступ – по списку игроков из короткой памяти (без чтения
+    таблицы: проверка стоит на каждом запросе). Ловит закрытие, сделанное с
+    другого сервера или руками в таблице, – как только список здесь обновится
+    (при любом входе, регистрации или открытии экрана «Игроки»)."""
+    if player_id == OWNER_ID:
+        return False
+    hit = _cache.get("players")
+    return hit is not None and any(p["id"] == player_id and p.get("disabled") for p in hit[1])
+
+
+def close_session(token: Optional[str], player_id: str) -> None:
+    """Забыть устройство игрока с закрытым доступом и пометить его «закрыто»."""
+    if token:
+        _closed[_token_hash(token)] = player_id
+    drop_session(token)
+
+
+def was_closed(token: Optional[str]) -> bool:
+    """Это устройство только что вышло, потому что игроку закрыли доступ."""
+    return bool(token) and _token_hash(token or "") in _closed
+
+
+def pin_link_for(player_id: str) -> tuple[Optional[str], Optional[str]]:
+    """Ссылка для нового кода игроку (выдаёт владелец из списка игроков)."""
+    if _dry_run():
+        return None, "В пробном режиме ссылки не выдаются: запись в таблицу отключена."
+    try:
+        target = normalize_player_id(player_id)
+        if player_for_login(target) == OWNER_ID or target in (OWNER_ID, OWNER_SECOND_SAVE_ID):
+            # Код владельца из игры не меняется: кто получил бы его сессию хоть на
+            # минуту, забрал бы игру целиком. Только командой на компьютере.
+            return None, "Свой код меняется командой make invite-owner на компьютере."
+        _cache.pop("players", None)
+        if any(p["id"] == target and p.get("disabled") for p in _players()):
+            return None, "Сначала верни игроку доступ: новый код его не возвращает."
+        return new_invite("pin", player_id), None
+    except ValueError:
+        return None, "Нет такого игрока."
+    except Exception as error:  # noqa: BLE001
+        print(f"Ссылка для кода: сбой таблицы: {error}")
+        return None, NO_TABLE
+

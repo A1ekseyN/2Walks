@@ -42,3 +42,5 @@ players/
 # Запомненные устройства игроков (4.53.5) — только на сервере.
 auth_sessions.json
 auth_sessions.json.tmp
+auth_players_seen.json
+auth_players_seen.json.tmp

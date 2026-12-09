@@ -41,9 +41,21 @@ _STEPS_LOG_HEADER = ["ts", "user_id", "steps", "source"]
 # Заголовок history листа (4.6).
 _HISTORY_HEADER = ["ts", "datetime", "user_id", "game_version", "event_type", "payload_json"]
 # Заголовок листа players (4.53.4; `pin_hash` — с 4.53.5).
-_PLAYERS_HEADER = ["id", "created_ts", "created", "pin_hash", "name"]
+_PLAYERS_HEADER = ["id", "created_ts", "created", "pin_hash", "name", "invited_by", "disabled"]
 # Заголовок листа invites (4.53.5).
-_INVITES_HEADER = ["token_hash", "kind", "player_id", "created_ts", "expires_ts", "used_ts"]
+_INVITES_HEADER = ["token_hash", "kind", "player_id", "created_ts", "expires_ts", "used_ts", "created_by"]
+
+
+def _ensure_cols(ws: gspread.Worksheet, header: list) -> None:
+    """Лист, созданный раньше, может быть уже нынешнего заголовка – расширить и
+    дописать недостающие названия колонок (иначе новые колонки остались бы без
+    подписи, а владелец правит таблицу и руками)."""
+    if ws.col_count >= len(header):
+        return
+    ws.add_cols(len(header) - ws.col_count)
+    first = ws.row_values(1)
+    if first and str(first[0]).strip() == header[0]:
+        ws.update([header], 'A1', value_input_option=ValueInputOption.raw)
 
 # Ключи, для которых `to_dict()` отдаёт datetime — нужно специально парсить при load.
 _DATETIME_KEYS = ('skill_training_time_end', 'working_end', 'adventure_end_timestamp')
@@ -392,7 +404,10 @@ class GameStateRepo:
 # ----------------------------------------------------------------------------
 
 class PlayersRepo:
-    """Список игроков: id | created_ts | created | pin_hash | name.
+    """Список игроков: id | created_ts | created | pin_hash | name | invited_by | disabled.
+
+    `invited_by` – кто выдал приглашение (4.53.6); `disabled` – «1», если
+    владелец закрыл игроку доступ (войти нельзя, сейв цел).
 
     `name` — имя так, как игрок его ввёл (с большими буквами); `id` — оно же
     в едином виде, по нему игрок и ищется.
@@ -442,22 +457,28 @@ class PlayersRepo:
             result.append({'id': str(row[0]).strip().lower(), 'created_ts': created_ts,
                            'created': str(row[2]) if len(row) > 2 else '',
                            'pin_hash': str(row[3]).strip() if len(row) > 3 else '',
-                           'name': str(row[4]).strip() if len(row) > 4 else ''})
+                           'name': str(row[4]).strip() if len(row) > 4 else '',
+                           'invited_by': str(row[5]).strip().lower() if len(row) > 5 else '',
+                           'disabled': len(row) > 6 and str(row[6]).strip().lower() in ('1', '1.0', 'true', 'да')})
         return result
 
-    def add(self, player_id: str, created_ts: float, pin_hash: str = '', name: str = '') -> None:
+    def add(self, player_id: str, created_ts: float, pin_hash: str = '', name: str = '',
+            invited_by: str = '') -> None:
         """Добавить игрока. Fail-fast при сетевой ошибке."""
         import settings
         if settings.dry_run:   # smoke: в таблицу не пишем
             return
         ws = self._worksheet(create=True)
         created = datetime.fromtimestamp(created_ts).strftime('%Y-%m-%d %H:%M:%S')
-        ws.append_row([player_id, repr(float(created_ts)), created, pin_hash, name],
+        _ensure_cols(ws, _PLAYERS_HEADER)
+        ws.append_row([player_id, repr(float(created_ts)), created, pin_hash, name, invited_by, ''],
                       value_input_option=ValueInputOption.raw)
 
-    def set_pin(self, player_id: str, pin_hash: str, created_ts: float, name: str = '') -> None:
+    def set_pin(self, player_id: str, pin_hash: str, created_ts: float, name: str = '',
+                invited_by: str = '') -> None:
         """Записать отпечаток кода игрока; игрока нет в списке — добавить.
-        `name` (имя как введено) пишется, только если передано."""
+        `name` (имя как введено) пишется, только если передано; `invited_by` –
+        только новому игроку."""
         import settings
         if settings.dry_run:
             return
@@ -465,15 +486,27 @@ class PlayersRepo:
         rows = ws.get_values(value_render_option=ValueRenderOption.unformatted)
         for number, row in enumerate(rows, start=1):
             if row and not self._is_header(row) and str(row[0]).strip().lower() == player_id:
-                # Лист, созданный до 4.53.5, — в три колонки: четвёртой может не быть.
-                if ws.col_count < len(_PLAYERS_HEADER):
-                    ws.add_cols(len(_PLAYERS_HEADER) - ws.col_count)
+                _ensure_cols(ws, _PLAYERS_HEADER)         # лист мог быть создан уже
                 if name:
                     ws.update([[pin_hash, name]], f'D{number}:E{number}', value_input_option=ValueInputOption.raw)
                 else:
                     ws.update([[pin_hash]], f'D{number}', value_input_option=ValueInputOption.raw)
                 return
-        self.add(player_id, created_ts, pin_hash, name)
+        self.add(player_id, created_ts, pin_hash, name, invited_by)
+
+    def set_disabled(self, player_id: str, disabled: bool) -> None:
+        """Закрыть или вернуть игроку доступ. Игрока нет в списке – LookupError."""
+        import settings
+        if settings.dry_run:
+            return
+        ws = self._worksheet()
+        rows = ws.get_values(value_render_option=ValueRenderOption.unformatted) if ws is not None else []
+        for number, row in enumerate(rows, start=1):
+            if row and not self._is_header(row) and str(row[0]).strip().lower() == player_id:
+                _ensure_cols(ws, _PLAYERS_HEADER)
+                ws.update([['1' if disabled else '']], f'G{number}', value_input_option=ValueInputOption.raw)
+                return
+        raise LookupError(f"игрока {player_id!r} нет в списке игроков")
 
 
 # ----------------------------------------------------------------------------
@@ -481,7 +514,10 @@ class PlayersRepo:
 # ----------------------------------------------------------------------------
 
 class InvitesRepo:
-    """Одноразовые ссылки: token_hash | kind | player_id | created_ts | expires_ts | used_ts.
+    """Одноразовые ссылки: token_hash | kind | player_id | created_ts | expires_ts | used_ts | created_by.
+
+    `created_by` – кто выдал ссылку (4.53.6): по нему считается лимит
+    приглашений игрока и записывается «кто пригласил».
 
     `kind`: `invite` — новый игрок (имя выбирает сам), `pin` — задать код
     существующему игроку `player_id` (владелец; забытый код). В таблице лежит
@@ -525,17 +561,19 @@ class InvitesRepo:
                            'kind': str(row[1]).strip() if len(row) > 1 else '',
                            'player_id': str(row[2]).strip().lower() if len(row) > 2 else '',
                            'created_ts': self._num(row, 3), 'expires_ts': self._num(row, 4),
-                           'used_ts': self._num(row, 5)})
+                           'used_ts': self._num(row, 5),
+                           'created_by': str(row[6]).strip().lower() if len(row) > 6 else ''})
         return result
 
     def add(self, token_hash: str, kind: str, player_id: str,
-            created_ts: float, expires_ts: float) -> None:
+            created_ts: float, expires_ts: float, created_by: str = '') -> None:
         import settings
         if settings.dry_run:
             return
         ws = self._worksheet(create=True)
+        _ensure_cols(ws, _INVITES_HEADER)
         ws.append_row([token_hash, kind, player_id, repr(float(created_ts)),
-                       repr(float(expires_ts)), ''], value_input_option=ValueInputOption.raw)
+                       repr(float(expires_ts)), '', created_by], value_input_option=ValueInputOption.raw)
 
     def mark_used(self, token_hash: str, used_ts: float) -> None:
         import settings
@@ -548,6 +586,19 @@ class InvitesRepo:
                 ws.update([[repr(float(used_ts))]], f'F{number}', value_input_option=ValueInputOption.raw)
                 return
         # Молча «пометить» несуществующую ссылку нельзя — она осталась бы рабочей.
+        raise LookupError("ссылка не найдена в листе приглашений")
+
+    def unmark_used(self, token_hash: str) -> None:
+        """Вернуть ссылке «не использована» (регистрация по ней не состоялась)."""
+        import settings
+        if settings.dry_run:
+            return
+        ws = self._worksheet()
+        rows = ws.get_values(value_render_option=ValueRenderOption.unformatted) if ws is not None else []
+        for number, row in enumerate(rows, start=1):
+            if row and str(row[0]).strip() == token_hash:
+                ws.update([['']], f'F{number}', value_input_option=ValueInputOption.raw)
+                return
         raise LookupError("ссылка не найдена в листе приглашений")
 
 
