@@ -318,7 +318,7 @@ def work_check_done(state: GameState) -> GameState:
              state.work.active, state.work.hours, state.work.start,
              state.work.end, state.work.longest_shift_hours) = snap
             state.finalize_stale = True
-            print('[work finalize] STALE — claim откатан, fresh reload подтянет state.')
+            print('[work finalize] STALE – claim откатан, fresh reload подтянет state.')
             return state
 
         # Commit подтверждён — фаерим log_event + печатаем для CLI.

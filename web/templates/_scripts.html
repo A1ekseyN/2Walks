@@ -395,7 +395,7 @@
             const today = new Date().toDateString();
             const last = localStorage.getItem("lastSeenDate");
             textEl.textContent = (last && last !== today)
-                ? "🌅 Новый день — обновляем счётчики..."
+                ? "🌅 Новый день – обновляем счётчики..."
                 : "Загрузка...";
         }
         document.body.classList.add("navigating");

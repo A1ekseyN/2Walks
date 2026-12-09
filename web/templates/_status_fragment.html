@@ -8,7 +8,7 @@
 {% if last_reload and not last_reload.ok %}
 <article style="background: var(--pico-color-pumpkin-100, #fff3e0); border-left: 3px solid var(--pico-color-pumpkin-500, #d97706); padding: 0.5rem 0.75rem; margin-bottom: 1rem;">
     <small>
-        ⚠️ Cloud sync failed at {{ last_reload.at.strftime('%H:%M:%S') }} — showing cached data.
+        ⚠️ Cloud sync failed at {{ last_reload.at.strftime('%H:%M:%S') }} – showing cached data.
         {% if last_reload.error %}<br><em>{{ last_reload.error }}</em>{% endif %}
     </small>
 </article>
@@ -119,7 +119,7 @@
         <header style="margin-bottom: 0.5rem;">
             <strong>🎁 Найдена находка</strong>
             <small style="display: block; color: var(--pico-muted-color);">
-                Инвентарь полон — реши, что делать.
+                Инвентарь полон – реши, что делать.
             </small>
         </header>
 
@@ -147,7 +147,7 @@
             </form>
         </div>
         <small style="display: block; margin-top: 0.5rem; color: var(--pico-muted-color);">
-            Или продай существующий предмет в разделе 🎒 Инвентарь — находка займёт его слот.
+            Или продай существующий предмет в разделе 🎒 Инвентарь – находка займёт его слот.
         </small>
     </article>
 </section>
@@ -324,7 +324,7 @@
 
         {% if state.char_level.up_skills > 0 %}
         <p style="margin-top: 0.5rem;">
-            <small>Выбери навык — каждое нажатие +1. Отменить нельзя.</small>
+            <small>Выбери навык – каждое нажатие +1. Отменить нельзя.</small>
         </p>
         <form hx-post="/web/level/allocate" hx-target="#status-bar" hx-swap="innerHTML"
               style="display: flex; flex-direction: column; gap: 0.25rem; margin: 0;">
@@ -347,7 +347,7 @@
 {% if state.training.active or state.work.active or state.adventure.active or state.forge.active %}
 <section id="active-sessions">
     <article>
-        <header><strong>⏱ Активные сессии</strong> <small style="color: var(--pico-muted-color);">— нажми блок для деталей</small></header>
+        <header><strong>⏱ Активные сессии</strong> <small style="color: var(--pico-muted-color);">– нажми блок для деталей</small></header>
 
         {% if state.work.active %}
         <p data-open-session-modal="modal-work-session" style="cursor: pointer;">
@@ -358,7 +358,7 @@
             {% if work_end_ts %}
                 <span data-end-ts="{{ work_end_ts }}" class="timer-active">…</span>
             {% else %}
-                —
+                –
             {% endif %}
             {% if work_start_ts and work_end_ts %}
                 <progress data-progress-start-ts="{{ work_start_ts }}" data-progress-end-ts="{{ work_end_ts }}" value="{{ '%.2f' % work_progress }}" max="100"></progress>
@@ -375,7 +375,7 @@
             {% if training_end_ts %}
                 <span data-end-ts="{{ training_end_ts }}" class="timer-active">…</span>
             {% else %}
-                —
+                –
             {% endif %}
             {% if training_start_ts and training_end_ts %}
                 <progress data-progress-start-ts="{{ training_start_ts }}" data-progress-end-ts="{{ training_end_ts }}" value="{{ '%.2f' % training_progress }}" max="100"></progress>
@@ -393,7 +393,7 @@
             {% elif adv_end_ts %}
                 <span data-end-ts="{{ adv_end_ts }}" class="timer-active">…</span>
             {% else %}
-                —
+                –
             {% endif %}
             {% if adv_start_ts and adv_end_ts %}
                 <progress data-progress-start-ts="{{ adv_start_ts }}" data-progress-end-ts="{{ adv_end_ts }}" value="{{ '%.2f' % adv_progress }}" max="100"></progress>
@@ -411,7 +411,7 @@
             {% if forge_end_ts %}
                 <span data-end-ts="{{ forge_end_ts }}" class="timer-active">…</span>
             {% else %}
-                —
+                –
             {% endif %}
             {% if forge_start_ts and forge_end_ts %}
                 <progress data-progress-start-ts="{{ forge_start_ts }}" data-progress-end-ts="{{ forge_end_ts }}" value="{{ '%.2f' % forge_progress }}" max="100"></progress>
@@ -528,7 +528,7 @@
 
         {% if adventure_view.active %}
             <p style="margin-top: 0.5rem;">
-                <small>Приключение идёт. Прогресс и таймер — в блоке «⏱ Активные сессии» выше.</small>
+                <small>Приключение идёт. Прогресс и таймер – в блоке «⏱ Активные сессии» выше.</small>
             </p>
         {% else %}
             {% for adv in adventure_view.adventures %}
@@ -562,7 +562,7 @@
                     </form>
                     {% else %}
                     <br><small class="equipment-empty">
-                        — не хватает:
+                        – не хватает:
                         {%- if adv.missing.steps > 0 %} 🏃 {{ adv.missing.steps }}{% endif %}
                         {%- if adv.missing.energy > 0 %} 🔋 {{ adv.missing.energy }}{% endif %}
                     </small>
@@ -597,7 +597,7 @@
         {% if state.training.active and state.training.skill_name %}
             <p style="margin-top: 0.5rem;">
                 <small>Идёт прокачка <strong>{{ state.training.skill_name.title() }}</strong>.
-                Прогресс и таймер — в блоке "⏱ Активные сессии" выше.
+                Прогресс и таймер – в блоке "⏱ Активные сессии" выше.
                 Дождись окончания, прежде чем стартовать новую.</small>
             </p>
         {% else %}
@@ -806,7 +806,7 @@
         <p>
             🔥 <strong>Стрик</strong>:
             {% if streak_view.active %}
-                {{ streak_view.days }} дн ✓ — сегодняшние 10k засчитаны (+{{ streak_view.days }}% 🏃 · +{{ streak_view.days }} 🔋)
+                {{ streak_view.days }} дн ✓ – сегодняшние 10k засчитаны (+{{ streak_view.days }}% 🏃 · +{{ streak_view.days }} 🔋)
             {% else %}
                 {{ streak_view.days }} дн · до бонуса {{ "{:,}".format(streak_view.remaining) }} шагов
             {% endif %}
@@ -844,7 +844,7 @@
                         {%- else %}{% if is_broken %}+0{% else %}+{{ slot.item['bonus'][0] }}{% endif %} {{ slot.item['characteristic'][0].title() }}{% endif %}
                         (Q: {{ "%.1f"|format(slot.item['quality'][0]) if slot.item['quality'][0] is number else slot.item['quality'][0] }})
                     {% elif not slot.candidates %}
-                        <span class="equipment-empty">— пусто —</span>
+                        <span class="equipment-empty">– пусто –</span>
                     {% endif %}
                 </span>
                 {% if slot.item %}
@@ -895,7 +895,7 @@
         {% endfor %}
         {% if equipment_view.inventory_full %}
         <small class="equipment-empty" style="display: block; margin-top: 0.5rem;">
-            ⚠ Рюкзак полон — кнопки «Снять» заблокированы. Сначала продай предмет.
+            ⚠ Рюкзак полон – кнопки «Снять» заблокированы. Сначала продай предмет.
         </small>
         {% endif %}
     </details>
@@ -942,7 +942,7 @@
                 </small></p>
                 {% endif %}
             {% else %}
-                <p style="margin: 0.25rem 0;"><small>✅ Текущая экипировка уже оптимальна — изменения не требуются.</small></p>
+                <p style="margin: 0.25rem 0;"><small>✅ Текущая экипировка уже оптимальна – изменения не требуются.</small></p>
             {% endif %}
 
             {% if loadout_preview.warnings %}
@@ -1083,7 +1083,7 @@
                         {% if item.backpack_slots is not none %}+{{ item.backpack_slots }} слотов
                         {%- else %}+{{ item.bonus }} {{ item.characteristic|title }}{% endif %}
                         (Q: {{ "%.1f"|format(item.quality) if item.quality is number else item.quality }})
-                        — {{ format_money(item.sell_price) }} $
+                        – {{ format_money(item.sell_price) }} $
                     </span>
 
                     <div class="inv-buttons">
@@ -1129,7 +1129,7 @@
             </details>
             {% endfor %}
         {% else %}
-            <small class="equipment-empty">— пусто —</small>
+            <small class="equipment-empty">– пусто –</small>
         {% endif %}
     </details>
 </section>
@@ -1156,8 +1156,8 @@
                 🕑 Завершится через <span data-end-ts="{{ forge_end_ts }}" class="timer-active">…</span>.
                 {% endif %}
             </p>
-            <small class="equipment-empty">Дождись завершения — одна операция за раз
-            (детали и прогресс — в блоке «⏱ Активные сессии»).</small>
+            <small class="equipment-empty">Дождись завершения – одна операция за раз
+            (детали и прогресс – в блоке «⏱ Активные сессии»).</small>
         {% else %}
 
         {# ---- Repair ---- #}
@@ -1174,7 +1174,7 @@
                 <div class="item-row">
                     <span>
                         {{ it.item_type|title }} <em>{{ grade_short(it.grade) }}</em>
-                        — Q: {{ "%.1f"|format(it.quality) }} / 100 (макс +{{ it.max_pct }}%)
+                        – Q: {{ "%.1f"|format(it.quality) }} / 100 (макс +{{ it.max_pct }}%)
                     </span>
                     <div class="inv-buttons">
                     {% if it.can_repair %}
@@ -1196,7 +1196,7 @@
                 </div>
                 {% endfor %}
             {% else %}
-                <small class="equipment-empty">— всё в порядке, нечего ремонтировать —</small>
+                <small class="equipment-empty">– всё в порядке, нечего ремонтировать –</small>
             {% endif %}
         </details>
 
@@ -1222,7 +1222,7 @@
                     🔋 {{ forge_craft_preview.cost_energy }}{% if not forge_craft_preview.can_afford %}
                     <strong style="color: #dc2626;">(не хватает)</strong>{% endif %}</small></p>
                 {% if forge_craft_preview.was_equipped %}
-                <p style="margin: 0.2rem 0;"><small>⚠ Надетых предметов: {{ forge_craft_preview.was_equipped }} — будут сняты.</small></p>
+                <p style="margin: 0.2rem 0;"><small>⚠ Надетых предметов: {{ forge_craft_preview.was_equipped }} – будут сняты.</small></p>
                 {% endif %}
                 <div style="display: flex; gap: 0.4rem; margin-top: 0.4rem;">
                     <form hx-post="/web/forge/craft" hx-target="#status-bar" hx-swap="innerHTML" style="margin: 0;">
@@ -1242,7 +1242,7 @@
                 <div class="item-row" style="flex-direction: column; align-items: stretch;">
                     {% if grp.is_capped %}
                     <span><small>{{ grp.item_type|title }} {{ grade_short(grp.grade) }}
-                        {{ grp.characteristic|title }} ({{ grp.count }} шт.) — макс. грейд, улучшать нельзя</small></span>
+                        {{ grp.characteristic|title }} ({{ grp.count }} шт.) – макс. грейд, улучшать нельзя</small></span>
                     {% else %}
                     <span>
                         {{ grp.item_type|title }} {{ grade_short(grp.grade) }} {{ grp.characteristic|title }} ({{ grp.count }} шт.)
@@ -1274,7 +1274,7 @@
                 </div>
                 {% endfor %}
             {% else %}
-                <small class="equipment-empty">— нет групп для крафта (нужно ≥2 идентичных предмета) —</small>
+                <small class="equipment-empty">– нет групп для крафта (нужно ≥2 идентичных предмета) –</small>
             {% endif %}
         </details>
 

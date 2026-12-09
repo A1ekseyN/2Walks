@@ -94,10 +94,10 @@ def _check_first_launch_backfill_prompt(state) -> bool:
     print(f'\n{Fore.LIGHTGREEN_EX}✨ Найдена существующая история{Style.RESET_ALL} '
           f'({event_count} events).')
     print('Backfill triumph event counters из истории?')
-    print('(Может занять до 30 сек — зависит от размера истории)')
-    print(f'\n  [{Fore.LIGHTCYAN_EX}y{Style.RESET_ALL}] Да — backfill сейчас')
-    print(f'  [{Fore.LIGHTCYAN_EX}n{Style.RESET_ALL}] Позже — спросить при следующем входе')
-    print(f'  [{Fore.LIGHTCYAN_EX}s{Style.RESET_ALL}] Skip — не показывать больше')
+    print('(Может занять до 30 сек – зависит от размера истории)')
+    print(f'\n  [{Fore.LIGHTCYAN_EX}y{Style.RESET_ALL}] Да – backfill сейчас')
+    print(f'  [{Fore.LIGHTCYAN_EX}n{Style.RESET_ALL}] Позже – спросить при следующем входе')
+    print(f'  [{Fore.LIGHTCYAN_EX}s{Style.RESET_ALL}] Skip – не показывать больше')
 
     choice = input('\n>>> ').strip().lower()
 
@@ -155,7 +155,7 @@ def _do_backfill_sheets(state) -> None:
     if feedback is None:
         # 6.16: облако недоступно — запасной пересчёт по локальному файлу этой
         # машины. После 6.17 он безопасен: пересчёт только добавляет.
-        print(f'{Fore.LIGHTYELLOW_EX}⚠ Sheets недоступен — '
+        print(f'{Fore.LIGHTYELLOW_EX}⚠ Sheets недоступен – '
               f'fallback на local jsonl.{Style.RESET_ALL}')
         feedback = backfill_from_history(state, history_jsonl_path=_history_file())
         _print_feedback(feedback, 'local fallback')
@@ -163,7 +163,7 @@ def _do_backfill_sheets(state) -> None:
         _print_feedback(feedback, 'Sheets cross-device')
     else:
         # 6.16: история прочитана, добавить нечего — нормальный повторный запуск.
-        print(f'{Fore.LIGHTGREEN_EX}✅ Всё уже учтено — счётчики достижений '
+        print(f'{Fore.LIGHTGREEN_EX}✅ Всё уже учтено – счётчики достижений '
               f'совпадают с историей.{Style.RESET_ALL}')
     try:
         from persistence import save_characteristic
@@ -287,7 +287,7 @@ def render_pinned_status_bar(state) -> str:
             names_str += f' и ещё {more}'
         parts.append(
             f'\t{Fore.LIGHTGREEN_EX}🎁 {total} закрыто:{Style.RESET_ALL} '
-            f'{names_str} — открой [{Fore.LIGHTCYAN_EX}t{Style.RESET_ALL}]'
+            f'{names_str} – открой [{Fore.LIGHTCYAN_EX}t{Style.RESET_ALL}]'
         )
 
     # Pinned section.
@@ -530,7 +530,7 @@ def _print_main_menu(state) -> list[str]:
 
     # Categories list (numbered).
     if not TRIUMPHS:
-        print(f'\n{Fore.LIGHTBLACK_EX}Каталог триумфов пуст — будут добавлены '
+        print(f'\n{Fore.LIGHTBLACK_EX}Каталог триумфов пуст – будут добавлены '
               f'в следующих обновлениях (задачи 4.62.1.x).{Style.RESET_ALL}')
         return []
 
@@ -637,7 +637,7 @@ def _open_seals_view(state) -> None:
                 print(f'  {icon} {Fore.LIGHTCYAN_EX}{name}{Style.RESET_ALL}'
                       f'{worn_marker}  {status}{action}{claim_hint}')
             else:
-                status = (f'{Fore.LIGHTBLACK_EX}🔒 LOCKED — '
+                status = (f'{Fore.LIGHTBLACK_EX}🔒 LOCKED – '
                           f'{unlocked}/{total} capstones{Style.RESET_ALL}')
                 print(f'  {icon} {Fore.LIGHTBLACK_EX}{name}{Style.RESET_ALL}  {status}{claim_hint}')
 

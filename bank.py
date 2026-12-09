@@ -382,7 +382,7 @@ def _print_bank_header(state: GameState) -> None:
     if deposit_accrued > 0:
         print(f'✨ Накоплено по депозиту: +{_format_money(deposit_accrued)} $')
     if not can_open_deposit(state):
-        print('🔒 Депозит заблокирован — прокачай "Банковская ставка" до 1 уровня.')
+        print('🔒 Депозит заблокирован – прокачай "Банковская ставка" до 1 уровня.')
     # Кредит-блок (всегда виден).
     print()
     print(f'💳 Кредит:    {red}{_format_money(loan_preview)}{reset} / {_format_money(loan_cap)} $ (лимит)')
@@ -390,7 +390,7 @@ def _print_bank_header(state: GameState) -> None:
     if loan_accrued > 0:
         print(f'💢 Начислено по кредиту: +{_format_money(loan_accrued)} $')
     if loan_cap == 0:
-        print('🔒 Кредит заблокирован — прокачай "Кредитный лимит" до 1 уровня в Спортзале.')
+        print('🔒 Кредит заблокирован – прокачай "Кредитный лимит" до 1 уровня в Спортзале.')
 
 
 def _ask_amount(prompt: str) -> int:
@@ -440,7 +440,7 @@ def _do_withdraw(state: GameState) -> None:
         print(_LOCK_MSG_BANK)
         return
     if state.bank.deposit_amount <= 0:
-        print('\nДепозит пуст — нечего снимать.')
+        print('\nДепозит пуст – нечего снимать.')
         return
     amount = _ask_amount('Введите сумму для снятия:')
     if amount <= 0:
@@ -457,7 +457,7 @@ def _do_withdraw_all(state: GameState) -> None:
         print(_LOCK_MSG_BANK)
         return
     if state.bank.deposit_amount <= 0:
-        print('\nДепозит пуст — нечего снимать.')
+        print('\nДепозит пуст – нечего снимать.')
         return
     paid = _withdraw_all(state)
     print(f'\nВы сняли {_format_money(paid)} $ (весь депозит включая копейки) на кошелёк.')
@@ -499,7 +499,7 @@ def _do_take_loan(state: GameState) -> None:
 
 def _do_repay_loan(state: GameState) -> None:
     if state.bank.loan_amount <= 0:
-        print('\nКредит отсутствует — нечего погашать.')
+        print('\nКредит отсутствует – нечего погашать.')
         return
     accrue_loan(state)  # обновим долг ДО подсказки игроку, чтобы он видел актуальную сумму
     full = ceil(state.bank.loan_amount)
@@ -525,7 +525,7 @@ def _do_repay_loan(state: GameState) -> None:
 
 def _do_repay_loan_all(state: GameState) -> None:
     if state.bank.loan_amount <= 0:
-        print('\nКредит отсутствует — нечего погашать.')
+        print('\nКредит отсутствует – нечего погашать.')
         return
     accrue_loan(state)
     cost = state.bank.loan_amount

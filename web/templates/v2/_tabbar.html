@@ -6,7 +6,7 @@
         {# Счётчик на вкладке (сейчас — нераспределённые очки навыков, только на
            главном). Вне .tab-ico: у неактивной вкладки значок приглушён фильтром,
            и счётчик внутри него выцвел бы. #}
-        {% if tab.badge %}<span class="tab-badge">{{ tab.badge }}<span class="sr-only"> — {{ tab.badge_label }}</span></span>{% endif %}
+        {% if tab.badge %}<span class="tab-badge">{{ tab.badge }}<span class="sr-only"> – {{ tab.badge_label }}</span></span>{% endif %}
         <span class="tab-label">{{ tab.label }}</span>
     </a>
     {% endfor %}

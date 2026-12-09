@@ -237,7 +237,7 @@ def test_dashboard_has_navigation_overlay_handler():
     # localStorage сравнение для day-specific message.
     assert 'lastSeenDate' in body
     # День-specific текст.
-    assert '🌅 Новый день — обновляем счётчики' in body
+    assert '🌅 Новый день – обновляем счётчики' in body
     # Fallback text для обычного F5.
     assert 'Загрузка...' in body
     # DOMContentLoaded handler обновляет lastSeenDate.
@@ -674,7 +674,7 @@ def test_equipment_empty_slot_shows_placeholder():
     assert "Голова" in body
     assert "Ступни" in body
     # И содержат маркер пустоты в равном кол-ве (7 слотов = 7 placeholder'ов).
-    assert body.count("— пусто —") >= 7  # +1 если inventory тоже пуст
+    assert body.count("– пусто –") >= 7  # +1 если inventory тоже пуст
 
 
 def test_equipment_filled_slot_shows_item_details():
@@ -3849,7 +3849,7 @@ def test_adventure_view_grade_labels_use_full_form():
     assert any('-Grade' in g for g in walk_15k_labels)
     # Никаких одиночных букв.
     for g in walk_15k_labels:
-        assert len(g) > 1, f'Label «{g}» — single char, ожидалась полная форма'
+        assert len(g) > 1, f'Label «{g}» – single char, ожидалась полная форма'
 
 
 def test_adventure_view_s_plus_grade_uses_space_format():
@@ -4913,7 +4913,7 @@ def test_equipment_empty_slot_with_candidates_renders_wear_form():
     assert '🧥 Надеть' in eq_section
     assert 'name="inventory_index"' in eq_section
     # Слот neck больше не показывает плейсхолдер (там форма).
-    assert eq_section.count('— пусто —') < 8
+    assert eq_section.count('– пусто –') < 8
 
 
 def test_equipment_occupied_slot_with_candidates_renders_swap_button():
@@ -4938,7 +4938,7 @@ def test_equipment_empty_slot_without_candidates_keeps_placeholder():
     with TestClient(app) as client:
         body = client.get("/status").text
     eq_section = body.split('<section id="equipment">')[1].split('</section>')[0]
-    assert eq_section.count('— пусто —') == 8  # все слоты пустые, инвентарь пуст
+    assert eq_section.count('– пусто –') == 8  # все слоты пустые, инвентарь пуст
     assert '🧥 Надеть' not in eq_section
     assert '🔄' not in eq_section
 
@@ -9163,7 +9163,7 @@ def test_v2_equipment_preset_preview_warns_about_lost_item():
                            if not (it['item_type'] == ['helmet'] and it['bonus'] == [4] and it['characteristic'] == ['stamina'])]
         body = client.post("/web/preset/preview_load", data={"name": "Старый"}, headers=_V2_EQ).text
     preview = body.split('id="eq-preview"', 1)[1].split('</section>', 1)[0]
-    assert 'Голова: предмета из набора больше нет — слот останется как есть.' in preview
+    assert 'Голова: предмета из набора больше нет – слот останется как есть.' in preview
     assert 'preset' not in preview and 'eq-changes' not in preview
     assert 'Менять нечего.' in preview and 'уже надет' not in preview
     assert 'hx-post="/web/preset/load"' not in preview and '>Закрыть<' in preview
@@ -9509,7 +9509,7 @@ def test_v2_forge_duplicate_item_is_marked():
     assert body.count('class="dup-pill"') == 1
     top = body.split('class="dup-pill"', 1)[0].rsplit('class="item-top"', 1)[1]
     assert 'class="vac-title"' in top and 'fg-where' not in top
-    assert 'У тебя есть предмет не хуже —' not in body
+    assert 'У тебя есть предмет не хуже –' not in body
 
 
 def test_v2_forge_craft_group_lists_all_candidates_unchecked():
@@ -9553,7 +9553,7 @@ def test_v2_forge_craft_preview_then_confirmed_craft():
         assert 'data-fg-force="craft"' in body and 'id="fg-preview"' in body
         preview = body.split('id="fg-preview"', 1)[1].split('</section>', 1)[0]
         assert 'Кольцо · 45.50' in preview and 'Кольцо · 12.00' in preview and 'Кольцо · +3 Luck' in preview
-        assert 'Качество <b class="q q-mid">28.75</b> — среднее из двух.' in preview
+        assert 'Качество <b class="q q-mid">28.75</b> – среднее из двух.' in preview
         assert 'hx-post="/web/forge/craft"' in preview
         assert 'name="item_a" value="inv:1"' in preview and 'name="item_b" value="inv:3"' in preview
         # Крафт подтверждается и предпросмотром, и окном (решение владельца).
@@ -9575,7 +9575,7 @@ def test_v2_forge_craft_preview_warns_about_worn_item():
         body = client.post("/web/forge/craft/preview", data={"item_a": "slot:finger_01", "item_b": "inv:1"},
                            headers=_V2_FORGE).text
     preview = body.split('id="fg-preview"', 1)[1].split('</section>', 1)[0]
-    assert 'Надетых предметов в паре: 1 — он будет снят, слот останется пустым.' in preview
+    assert 'Надетых предметов в паре: 1 – он будет снят, слот останется пустым.' in preview
     assert 'надет · Палец 1' in body
 
 
@@ -9686,7 +9686,7 @@ def test_v2_forge_preview_when_it_cannot_be_started():
         body = client.post("/web/forge/craft/preview", data={"item_a": "inv:0", "item_b": "inv:1"},
                            headers=_V2_FORGE).text
     preview = body.split('id="fg-preview"', 1)[1].split('</section>', 1)[0]
-    assert 'Кузница занята — начать можно после текущей операции.' in preview
+    assert 'Кузница занята – начать можно после текущей операции.' in preview
     assert 'hx-post="/web/forge/craft"' not in preview
 
 
@@ -10190,7 +10190,7 @@ def test_v2_triumphs_summary_counts_claimed_tiers_and_score():
     assert total_score(state) == 20 and 'Очки: 20</h2>' in summary
     assert 'Собрано ступеней: <b>2</b> из <b>' in summary and 'Не собрано: <b>2</b>' in summary
     assert 'hx-post="/web/triumphs/claim_all"' in summary
-    assert 'hx-confirm="Собрать все награды сразу — 2? Отменить нельзя."' in summary
+    assert 'hx-confirm="Собрать все награды сразу – 2? Отменить нельзя."' in summary
     assert '>Собрать все · 2<' in summary
 
 
@@ -10531,7 +10531,7 @@ def test_web_steps_rejects_more_than_20k_per_update():
         body = client.post("/web/steps", data={"steps": 25000}, headers=_V2_HEADERS).text.replace('\u00a0', ' ')
         assert state.steps.today == 3000
         assert 'За один раз можно добавить не больше 20 000 шагов.' in body
-        assert 'Сейчас 3 000 — введи сначала не больше 23 000' in body and 'class="err"' in body
+        assert 'Сейчас 3 000 – введи сначала не больше 23 000' in body and 'class="err"' in body
         client.post("/web/steps", data={"steps": 23000}, headers=_V2_HEADERS)
         assert state.steps.today == 23000
         client.post("/web/steps", data={"steps": 25000}, headers=_V2_HEADERS)
@@ -12363,11 +12363,12 @@ def test_achievement_texts_use_short_dash():
     достижений и плашка о несобранных – уже переведены; длинное сюда не возвращать."""
     from triumphs_data import TRIUMPH_DESCRIPTIONS
     from web.main import _build_triumphs_view
-    assert [k for k, v in TRIUMPH_DESCRIPTIONS.items() if '—' in v] == []
+    long_dash = "\u2014"
+    assert [k for k, v in TRIUMPH_DESCRIPTIONS.items() if long_dash in v] == []
     st = GameState.default_new_game()
     st.unclaimed_unlocks = [{'triumph_id': 'dedicated', 'tier': 1, 'unlocked_ts': 1.0, 'kind': 'triumph'}]
     u = _build_triumphs_view(st)['unclaimed']
-    assert '—' not in u['headline'] + u['line'] + u['desc']
+    assert long_dash not in u['headline'] + u['line'] + u['desc']
 
 
 def test_v2_home_unclaimed_banner_for_several_keeps_separate_button():

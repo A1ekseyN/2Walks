@@ -303,7 +303,7 @@ def _stale_response_full_page() -> HTMLResponse:
     brief = format_diff_brief(diff) if has_changes(diff) else "состояние обновилось"
     html = (
         '<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8">'
-        '<title>2Walks — STALE</title>'
+        '<title>2Walks – STALE</title>'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '</head><body style="font-family: sans-serif; padding: 2rem;">'
         f'<div class="stale-toast" '
@@ -364,7 +364,7 @@ def _stale_json_response() -> JSONResponse:
     brief = format_diff_brief(diff) if has_changes(diff) else "состояние обновилось"
     return JSONResponse(
         {"ok": False, "stale": True, "diff": brief,
-         "error": "External state update detected — reload required."},
+         "error": "External state update detected – reload required."},
         status_code=409,
     )
 
@@ -673,7 +673,7 @@ def _validate_and_apply_training(state, skill_name: str) -> Optional[str]:
         reason: str = meta.get("unavailable_reason", f"Навык '{skill_name}' недоступен.")
         return reason
     if state.training.active:
-        return "Тренировка уже идёт — дождись окончания текущей."
+        return "Тренировка уже идёт – дождись окончания текущей."
 
     # Pre-flight check ресурсов до try_spend, чтобы вернуть осмысленный текст.
     field = meta["field"]
@@ -1182,7 +1182,7 @@ def _dashboard_context(request: Request, steps_error: Optional[str] = None,
     """
     state = game.state
     if state is None:
-        raise RuntimeError("game.state не инициализирован — должен быть вызван init_game_state() в lifespan.")
+        raise RuntimeError("game.state не инициализирован – должен быть вызван init_game_state() в lifespan.")
 
     # Day rollover (4.54.0.2). Defense-in-depth: основной триггер —
     # try_reload_state на GET /reload, но если вкладка живёт через midnight и
@@ -1605,7 +1605,7 @@ def _build_session_events_view(state) -> list:
             out.append({
                 'id': eid, 'emoji': '🎁', 'color': '#10b981',
                 'title': 'Находка подобрана',
-                'text': (f"Освободилось место — {str(itype).title()} "
+                'text': (f"Освободилось место – {str(itype).title()} "
                          f"{ev.get('grade') or ''} в инвентаре"),
                 'action': None,
             })
@@ -2819,11 +2819,11 @@ def _build_v2_equipment_view(state, context: dict) -> dict:
             match = re.match(r"^Слот (\w+):", str(text))
             if match and "не найден" in str(text):
                 label = _EQUIPMENT_SLOT_LABELS.get(match.group(1), match.group(1))
-                warnings.append(f"{label}: предмета из набора больше нет — слот останется как есть.")
+                warnings.append(f"{label}: предмета из набора больше нет – слот останется как есть.")
             else:
                 warnings.append(str(text))
         if any(new_item is not None and _v2_item_row(new_item)["broken"] for _, _, new_item in diff):
-            warnings.append("Среди предметов есть сломанный — бонуса он не даёт, пока не починишь.")
+            warnings.append("Среди предметов есть сломанный – бонуса он не даёт, пока не починишь.")
         preview_view = {
             "kind": "optimize" if is_optimize else "preset",
             "subject_key": preview["subject_key"],
@@ -3551,7 +3551,7 @@ def _v2_shell(request: Request, screen: str):
     """
     state = game.state
     if state is None:
-        raise RuntimeError("game.state не инициализирован — должен быть вызван init_game_state() в lifespan.")
+        raise RuntimeError("game.state не инициализирован – должен быть вызван init_game_state() в lifespan.")
     if screen in _V2_OWNER_SCREENS and not _is_owner_request():
         raise HTTPException(status_code=404, detail="Нет такого экрана")
     pending_rollover = bool(state.date_last_enter) and \
@@ -3879,7 +3879,7 @@ async def dashboard(request: Request, sort: str = 'default'):
     """
     state = game.state
     if state is None:
-        raise RuntimeError("game.state не инициализирован — должен быть вызван init_game_state() в lifespan.")
+        raise RuntimeError("game.state не инициализирован – должен быть вызван init_game_state() в lifespan.")
     # pending_rollover до построения контекста — defer_sync не трогает дату, но
     # сверка идёт с текущим in-memory date_last_enter (источник правды — сервер).
     pending_rollover = bool(state.date_last_enter) and \
@@ -3953,11 +3953,11 @@ class StepsRequest(BaseModel):
             return v
         now = datetime.now().timestamp()
         if not (v == v) or v > now + 300:            # NaN или будущее
-            raise ValueError("ts в будущем или некорректен — нужен Unix timestamp в секундах")
+            raise ValueError("ts в будущем или некорректен – нужен Unix timestamp в секундах")
         try:
             day = datetime.fromtimestamp(v).date()
         except (ValueError, OSError, OverflowError):
-            raise ValueError("ts вне допустимого диапазона — нужен Unix timestamp в секундах")
+            raise ValueError("ts вне допустимого диапазона – нужен Unix timestamp в секундах")
         if day != datetime.fromtimestamp(now).date():
             raise ValueError("ts должен приходиться на сегодняшний день")
         return v
@@ -3987,7 +3987,7 @@ async def api_steps(payload: StepsRequest):
     if result.error == STALE_MARKER:
         return JSONResponse(
             {"ok": False, "applied": False,
-             "error": "Состояние обновлено с другого устройства — повтори запрос."},
+             "error": "Состояние обновлено с другого устройства – повтори запрос."},
             status_code=409,
         )
     if result.error and "Sheets unavailable" in result.error:
@@ -4080,7 +4080,7 @@ async def web_work_start(request: Request,
         # показать форму "+часы", но кто-то всё равно дёрнул POST /start.
         context = _dashboard_context(
             request,
-            work_error="Уже работаешь — заверши смену или используй форму 'Добавить часы'.",
+            work_error="Уже работаешь – заверши смену или используй форму 'Добавить часы'.",
         )
     else:
         err = _validate_and_apply_work(state, work_type, hours)
@@ -4101,7 +4101,7 @@ async def web_work_add_hours(request: Request, hours: int = Form(...)):
     if not state.work.active or not state.work.work_type:
         context = _dashboard_context(
             request,
-            work_error="Сейчас не работаешь — выбери вакансию.",
+            work_error="Сейчас не работаешь – выбери вакансию.",
         )
     else:
         err = _validate_and_apply_work(state, state.work.work_type, hours)
@@ -4122,7 +4122,7 @@ async def api_work_start(payload: WorkStartRequest):
     # JSON-клиент явно вызывает start — авто-финализация ему не нужна.
     if state.work.active:
         return JSONResponse(
-            {"ok": False, "error": "Already working — нельзя сменить вакансию посреди смены.",
+            {"ok": False, "error": "Already working – нельзя сменить вакансию посреди смены.",
              "work": _work_state_snapshot(state)},
             status_code=409,
         )
@@ -4144,7 +4144,7 @@ async def api_work_add_hours(payload: WorkAddHoursRequest):
 
     if not state.work.active or not state.work.work_type:
         return JSONResponse(
-            {"ok": False, "error": "Not working — нет активной смены."},
+            {"ok": False, "error": "Not working – нет активной смены."},
             status_code=409,
         )
 
@@ -4532,7 +4532,7 @@ def _finalize_adventure_with_drop_capture(state) -> None:
         state.finalize_stale = True
         # deferred события НЕ логируем — claim откатан (нет phantom в history
         # + нет triumph-инкремента).
-        print('[adventure finalize] STALE — drop откатан, fresh reload подтянет state.')
+        print('[adventure finalize] STALE – drop откатан, fresh reload подтянет state.')
     else:
         # OK commit — теперь безопасно логировать (history + triumph register_event).
         from history import log_event
@@ -4577,7 +4577,7 @@ def _validate_and_apply_adventure(state, adv_name: str) -> Optional[str]:
 
     Используется двумя endpoint'ами (web/api start)."""
     if state.adventure.active:
-        return 'Приключение уже идёт — дождись завершения текущего.'
+        return 'Приключение уже идёт – дождись завершения текущего.'
     # Validate adv_name.
     valid_names = {name for name, _ in _ADVENTURE_DISPLAY}
     if adv_name not in valid_names:
@@ -5027,7 +5027,7 @@ def _validate_and_apply_unwear(state, slot_attr: str) -> Optional[str]:
     if slot_attr not in _VALID_SLOT_ATTRS:
         return f'Неверный слот: «{slot_attr}» (valid: {sorted(_VALID_SLOT_ATTRS)}).'
     if getattr(state.equipment, slot_attr) is None:
-        return f'Слот «{_EQUIPMENT_SLOT_LABELS[slot_attr]}» пуст — нечего снимать.'
+        return f'Слот «{_EQUIPMENT_SLOT_LABELS[slot_attr]}» пуст – нечего снимать.'
     from bonus import backpack_capacity, inventory_full as is_inv_full
     if is_inv_full(state):
         cap = backpack_capacity(state)
@@ -5742,7 +5742,7 @@ def _validate_and_apply_bank_op(state, op_name: str,
     # Dispatch с explicit pre-checks для понятных error messages.
     if op_name == 'deposit':
         if not can_open_deposit(state):
-            return 'Депозит закрыт — прокачай Banking Interest Rate в Спортзале.'
+            return 'Депозит закрыт – прокачай Banking Interest Rate в Спортзале.'
         if state.money < amount:
             return f'Недостаточно денег в кошельке (есть: {state.money:,.2f} $).'
         if not _deposit(state, amount):
@@ -5750,16 +5750,16 @@ def _validate_and_apply_bank_op(state, op_name: str,
 
     elif op_name == 'deposit_all':
         if not can_open_deposit(state):
-            return 'Депозит закрыт — прокачай Banking Interest Rate.'
+            return 'Депозит закрыт – прокачай Banking Interest Rate.'
         if state.money <= 0:
-            return 'Кошелёк пуст — нечего вносить.'
+            return 'Кошелёк пуст – нечего вносить.'
         moved = _deposit_all(state)
         if moved <= 0:
             return 'Не удалось перенести деньги на депозит.'
 
     elif op_name == 'withdraw':
         if not can_withdraw(state):
-            return 'Снятие недоступно — нет депозита или skill=0.'
+            return 'Снятие недоступно – нет депозита или skill=0.'
         available = floor(state.bank.deposit_amount)
         if amount > available:
             return f'Сумма больше доступного депозита (доступно: {available} $).'
@@ -5768,7 +5768,7 @@ def _validate_and_apply_bank_op(state, op_name: str,
 
     elif op_name == 'withdraw_all':
         if not can_withdraw(state):
-            return 'Снятие недоступно — нет депозита или skill=0.'
+            return 'Снятие недоступно – нет депозита или skill=0.'
         paid = _withdraw_all(state)
         if paid <= 0:
             return 'Депозит пуст.'
@@ -5780,7 +5780,7 @@ def _validate_and_apply_bank_op(state, op_name: str,
         if not can_take_loan(state):
             cap = max_loan(state)
             if cap == 0:
-                return 'Кредит недоступен — прокачай Loan Capacity в Спортзале.'
+                return 'Кредит недоступен – прокачай Loan Capacity в Спортзале.'
             return (f'Свободного лимита меньше 1 $ (долг {preview_loan_amount(state):.2f} '
                     f'из {cap} $). Кредит берут целыми долларами.')
         available = free_loan_room(state)
@@ -6212,7 +6212,7 @@ def _build_craft_preview(state, key_a: str, key_b: str) -> dict:
     item_a = _resolve_forge_item(state, key_a)
     item_b = _resolve_forge_item(state, key_b)
     if item_a is None or item_b is None:
-        return {'error': 'Предметы не найдены (список обновился) — обнови страницу.'}
+        return {'error': 'Предметы не найдены (список обновился) – обнови страницу.'}
     if item_a is item_b:
         return {'error': 'Нужно выбрать два РАЗНЫХ предмета.'}
     ka = _item_key(item_a)
@@ -6223,7 +6223,7 @@ def _build_craft_preview(state, key_a: str, key_b: str) -> dict:
     item_type, characteristic, grade = ka
     next_grade = GRADE_NEXT.get(grade)
     if next_grade is None:
-        return {'error': f'{grade} — максимальный грейд, улучшать нельзя.'}
+        return {'error': f'{grade} – максимальный грейд, улучшать нельзя.'}
 
     qa = float((item_a.get('quality') or [0])[0])
     qb = float((item_b.get('quality') or [0])[0])
@@ -6260,10 +6260,10 @@ def _validate_and_apply_repair(state, item_key: str, percent) -> Optional[str]:
     from forge import max_repair_percent, start_repair_session
 
     if state.forge.active:
-        return 'Кузница занята — дождись завершения текущей операции.'
+        return 'Кузница занята – дождись завершения текущей операции.'
     item = _resolve_forge_item(state, item_key)
     if item is None:
-        return 'Предмет не найден (список обновился) — обнови страницу.'
+        return 'Предмет не найден (список обновился) – обнови страницу.'
     if (item.get('quality') or [None])[0] is None:
         return 'Этот предмет нельзя ремонтировать.'
     try:
@@ -6292,15 +6292,15 @@ def _validate_and_apply_craft(state, key_a: str, key_b: str) -> Optional[str]:
     from forge import start_craft_session
 
     if state.forge.active:
-        return 'Кузница занята — дождись завершения текущей операции.'
+        return 'Кузница занята – дождись завершения текущей операции.'
     item_a = _resolve_forge_item(state, key_a)
     item_b = _resolve_forge_item(state, key_b)
     if item_a is None or item_b is None:
-        return 'Предметы не найдены (список обновился) — обнови страницу.'
+        return 'Предметы не найдены (список обновился) – обнови страницу.'
     if item_a is item_b:
         return 'Нужно выбрать два РАЗНЫХ предмета.'
     if start_craft_session(state, item_a, item_b) is None:
-        return 'Крафт не удался — проверь грейд / ресурсы / место в рюкзаке.'
+        return 'Крафт не удался – проверь грейд / ресурсы / место в рюкзаке.'
     stale = _persist_and_handle_stale(endpoint='forge_craft')
     if stale:
         return STALE_MARKER

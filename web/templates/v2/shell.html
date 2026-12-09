@@ -10,7 +10,7 @@
     <meta name="theme-color" content="#2f7fe0">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="2Walks">
-    <title>{% if v2.screen != 'home' %}{{ v2.title }} · {% endif %}2Walks — версия {{ version }}</title>
+    <title>{% if v2.screen != 'home' %}{{ v2.title }} · {% endif %}2Walks – версия {{ version }}</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏃</text></svg>">
     <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
     <link rel="stylesheet" href="{{ v2.css }}">
@@ -60,7 +60,7 @@
 <div id="save-overlay" aria-hidden="true">
     <div class="save-overlay-card">
         <div class="save-overlay-spinner"></div>
-        <span id="save-overlay-text">{% if auto_reload %}{% if pending_rollover %}🌅 Начался новый день — обновляю счётчики…{% else %}Синхронизирую данные…{% endif %}{% else %}Сохраняем...{% endif %}</span>
+        <span id="save-overlay-text">{% if auto_reload %}{% if pending_rollover %}🌅 Начался новый день – обновляю счётчики…{% else %}Синхронизирую данные…{% endif %}{% else %}Сохраняем...{% endif %}</span>
     </div>
 </div>
 

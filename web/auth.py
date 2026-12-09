@@ -88,7 +88,7 @@ _TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{16,80}")
 # нельзя узнать, какие имена существуют.
 BAD_LOGIN = "Неверное имя или код."
 BAD_LINK = "Ссылка недействительна: она уже использована или устарела. Попроси новую."
-NAME_RULE = "Имя — от 2 до 20 знаков: буквы, цифры, «_» и «-», без пробелов."
+NAME_RULE = "Имя – от 2 до 20 знаков: буквы, цифры, «_» и «-», без пробелов."
 NO_TABLE = "Нет связи с таблицей. Попробуй ещё раз чуть позже."
 DISABLED = "Доступ закрыт. Напиши тому, кто тебя пригласил."
 # Сколько приглашений может выдать игрок (решение владельца 09.12.2026); у
@@ -107,7 +107,7 @@ def _dry_run() -> bool:
 
 def pin_error(pin: str) -> Optional[str]:
     if not _PIN_RE.fullmatch(pin or ""):
-        return "Код — от 4 до 6 цифр."
+        return "Код – от 4 до 6 цифр."
     return None
 
 
@@ -369,11 +369,11 @@ def new_invite(kind: str = "invite", player_id: str = "", created_by: str = OWNE
         # Принимает и имя для входа («Allehandro»), и внутреннее обозначение владельца.
         asked = normalize_player_id(player_id)
         if asked == OWNER_SECOND_SAVE_ID:
-            raise ValueError("второй сейв владельца — не отдельный вход, кода у него нет")
+            raise ValueError("второй сейв владельца – не отдельный вход, кода у него нет")
         player_id = OWNER_ID if asked == OWNER_ID else (player_for_login(asked) or "")
         if player_id != OWNER_ID and not any(
                 p["id"] == player_id and p["pin_hash"] for p in PlayersRepo().all()):
-            raise ValueError(f"игрока {player_id!r} нет в списке игроков — новому игроку нужно приглашение")
+            raise ValueError(f"игрока {player_id!r} нет в списке игроков – новому игроку нужно приглашение")
     token = secrets.token_urlsafe(24)
     now = time.time()
     InvitesRepo().add(_token_hash(token), kind, player_id if kind == "pin" else "", now,

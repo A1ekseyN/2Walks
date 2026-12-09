@@ -31,8 +31,8 @@ def steps_increase_error(current: int, entered: int) -> "str | None":
         # разорваться на «23» и «000».
         return f"{n:,}".replace(",", "\u00a0")
     return (f"За один раз можно добавить не больше {fmt(MAX_STEPS_PER_UPDATE)} шагов. "
-            f"Сейчас {fmt(current)} — введи сначала не больше {fmt(limit)}, "
-            f"остальное — следующим вводом.")
+            f"Сейчас {fmt(current)} – введи сначала не больше {fmt(limit)}, "
+            f"остальное – следующим вводом.")
 
 
 def effective_daily_bonus(state: GameState) -> int:

@@ -439,7 +439,7 @@ class Drop_Item:
                 # Игрок resolve'ит при следующем заходе в Inventory (A3 flow):
                 # одноразовое info-уведомление здесь + persistent badge в menu.
                 state.pending_drop = item
-                print('🎒 Инвентарь полон. Находка ждёт решения — '
+                print('🎒 Инвентарь полон. Находка ждёт решения – '
                       'открой Инвентарь чтобы продать что-то старое или эту находку.')
                 emit_or_defer(deferred_events, 'drop_pending',
                               adventure=hard,

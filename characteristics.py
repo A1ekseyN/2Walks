@@ -130,7 +130,7 @@ def init_game_state(state: Optional[GameState] = None,
     import settings
     if settings.dry_run:
         print('\n⚠️  DRY_RUN: запись отключена (Sheets game_state / steps_log / '
-              'history + state.json). Smoke-режим — изменения НЕ сохраняются.')
+              'history + state.json). Smoke-режим – изменения НЕ сохраняются.')
 
     if state is not None:
         game.state = state

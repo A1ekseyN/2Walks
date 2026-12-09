@@ -670,7 +670,7 @@ def test_steps_increase_error_boundaries():
     assert steps_increase_error(15000, 12000) is None   # меньше текущего — не про лимит
     message = steps_increase_error(0, 25000)
     assert '20\u00a0000' in message                       # число не разрывается переносом
-    assert 'Сейчас 0 — введи сначала не больше 20 000' in message.replace('\u00a0', ' ')
+    assert 'Сейчас 0 – введи сначала не больше 20 000' in message.replace('\u00a0', ' ')
 
 
 def test_steps_today_set_reads_cloud_only_when_over_limit(monkeypatch):

@@ -112,7 +112,7 @@ _SKILL_DESCRIPTIONS = {
     'speed_skill': (
         'Скорость',
         'speed_skill',
-        'Каждый уровень добавляет + 1% к общей скорости персонажа. Влияет на работу, прокачку навыков, прохождение приключений. На скорость регенерации энергии не влияет (с 0.2.4i — отдельный навык).',
+        'Каждый уровень добавляет + 1% к общей скорости персонажа. Влияет на работу, прокачку навыков, прохождение приключений. На скорость регенерации энергии не влияет (с 0.2.4i – отдельный навык).',
     ),
     'luck_skill': (
         'Удача',
@@ -235,7 +235,7 @@ def display_skill_description(skill_name: str, state: GameState) -> None:
     print(f'\n{title}: {Fore.GREEN}{current}{Style.RESET_ALL} уровень.')
     print(body)
     if _is_skill_maxed(state, skill_name):
-        print(f'\nНавык достиг максимального уровня ({MAX_GYM_SKILL_LEVEL}) — дальше не прокачивается.')
+        print(f'\nНавык достиг максимального уровня ({MAX_GYM_SKILL_LEVEL}) – дальше не прокачивается.')
     elif skill_name in ('stamina',):
         print(f'\nДля улучшения до {Fore.GREEN}{current + 1}{Style.RESET_ALL} уровня необходимо: ({cost_line}).')
     else:
@@ -404,7 +404,7 @@ def skill_training_check_done(state: GameState) -> None:
         state.training.time_end = snap[4]
         stamina_skill_bonus_def(state)
         state.finalize_stale = True
-        print('[gym finalize] STALE — skill-up откатан, fresh reload подтянет state.')
+        print('[gym finalize] STALE – skill-up откатан, fresh reload подтянет state.')
         return
 
     # Commit подтверждён — log_event + печать.

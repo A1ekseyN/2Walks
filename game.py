@@ -55,7 +55,7 @@ def play():
     через init_game_state() — обычно из __main__."""
     state = game.state
     if state is None:
-        raise RuntimeError("game.state не инициализирован — вызови init_game_state() до play().")
+        raise RuntimeError("game.state не инициализирован – вызови init_game_state() до play().")
 
     # 4.2 — «Пока тебя не было» report. Печатается единожды перед main loop'ом
     # если в Sheets `history` есть события с `ts >= prior_timestamp_last_enter`.
@@ -141,7 +141,7 @@ def play():
                 # 6.3 — пустой ответ (окно между clear и update чужого save)
                 # не применяем: update_from_dict({}) сбросил бы персонажа.
                 if not apply_loaded_state(state, storage.state_repo().load()):
-                    print('\n⚠️ Google Sheets вернул пустое состояние — загрузка '
+                    print('\n⚠️ Google Sheets вернул пустое состояние – загрузка '
                           'пропущена, текущее состояние сохранено. Попробуй ещё раз.')
 
             def unknown_command():
@@ -234,7 +234,7 @@ def play():
                         try:
                             steps_today_set(int(rest), state)
                         except ValueError:
-                            print('Неверный формат. Ожидается "+N", где N — целое число.')
+                            print('Неверный формат. Ожидается "+N", где N – целое число.')
                 else:
                     COMMANDS.get(temp_number, unknown_command)()
 

@@ -64,7 +64,7 @@
             {% if t.pinned %}
             <button type="submit" class="chip-btn tr-pin is-on" aria-label="Открепить {{ t.name }}">📌 Закреплено</button>
             {% elif cap_reached %}
-            <button type="button" class="chip-btn tr-pin" disabled title="Закреплено максимум — сначала открепи одно">📌 Закрепить</button>
+            <button type="button" class="chip-btn tr-pin" disabled title="Закреплено максимум – сначала открепи одно">📌 Закрепить</button>
             {% else %}
             <button type="submit" class="chip-btn tr-pin" aria-label="Закрепить {{ t.name }}">📌 Закрепить</button>
             {% endif %}
@@ -100,7 +100,7 @@
     {% if tr.unclaimed %}
     <p class="hint">Взятая ступень идёт в счёт очков после того, как её соберёшь. Не собрано: <b>{{ tr.unclaimed }}</b></p>
     <form hx-post="/web/triumphs/claim_all" hx-target="#status-bar" hx-swap="innerHTML"
-          hx-confirm="Собрать все награды сразу — {{ tr.unclaimed }}? Отменить нельзя.">
+          hx-confirm="Собрать все награды сразу – {{ tr.unclaimed }}? Отменить нельзя.">
         <button type="submit" class="btn btn-wide tr-claim">Собрать все · {{ tr.unclaimed }}</button>
     </form>
     {% endif %}
@@ -194,7 +194,7 @@
         <h2 class="panel-title"><span aria-hidden="true">🏅</span> Печати и титулы</h2>
         <span class="bank-rate bank-rate-off">{{ tr.seals_unlocked }} из {{ tr.seals_total }}</span>
     </div>
-    <p class="hint">Печать даётся, когда все достижения категории пройдены до последней ступени. С печатью можно носить её титул — он виден в шапке. Титул один.</p>
+    <p class="hint">Печать даётся, когда все достижения категории пройдены до последней ступени. С печатью можно носить её титул – он виден в шапке. Титул один.</p>
     <ul class="tr-list">
         {% for seal in tr.seals %}
         {{ seal_row(seal) }}

@@ -231,9 +231,9 @@
             pane.hidden = !on;
             if (on) found = true;
         });
-        panes.hidden = !found;                 // ничего не выбрано — блока нет
+        panes.hidden = !found;                 // ничего не выбрано – блока нет
         var backdrop = document.querySelector("[data-map-backdrop]");
-        if (backdrop) backdrop.hidden = !found; // затемнение — вместе с карточкой
+        if (backdrop) backdrop.hidden = !found; // затемнение – вместе с карточкой
         document.querySelectorAll("[data-map-pick]").forEach(function (node) {
             var on = found && node.getAttribute("data-map-pick") === mapPicked;
             node.classList.toggle("is-picked", on);
@@ -303,7 +303,7 @@
         if (!t) return;
         var dx = t.clientX - start.x, dy = t.clientY - start.y;
         if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
-        stepMapPick(dx < 0 ? 1 : -1);          // влево — следующая, вправо — предыдущая
+        stepMapPick(dx < 0 ? 1 : -1);          // влево – следующая, вправо – предыдущая
     }, { passive: true });
     document.addEventListener("DOMContentLoaded", applyMapPick);
     document.body.addEventListener("htmx:afterSwap", applyMapPick);

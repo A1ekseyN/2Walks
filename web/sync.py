@@ -90,7 +90,7 @@ def _load_non_empty() -> Optional[dict]:
         time.sleep(_EMPTY_LOAD_RETRY_SEC)
         loaded = repo.load()
     if not loaded:
-        raise RuntimeError("таблица вернула пустое состояние — показано прежнее")
+        raise RuntimeError("таблица вернула пустое состояние – показано прежнее")
     return loaded
 
 

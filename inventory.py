@@ -120,7 +120,7 @@ def _item_line(item: dict) -> str:
     head = f"{item_type} {grade}".rstrip()
     return (f"{head}, + {first(item, 'bonus', 0)} "
             f"{str(first(item, 'characteristic', '') or '').title()}, "
-            f"(Quality: {quality if quality is not None else '—'}), "
+            f"(Quality: {quality if quality is not None else '–'}), "
             f"(Price: {first(item, 'price', 0)} $)")
 
 
@@ -168,9 +168,9 @@ def _pending_drop_prompt(state: GameState) -> None:
               f'\nПока тебя ждала находка: '
               f'\n- {_item_line(pending)}.'
               '\n\nЧто делаем:'
-              '\n  1..N — продать предмет №N из инвентаря, положить находку на освободившийся слот'
-              '\n  s    — продать находку за её base price'
-              '\n  0    — отложить (находка останется, prompt появится при следующем заходе)')
+              '\n  1..N – продать предмет №N из инвентаря, положить находку на освободившийся слот'
+              '\n  s    – продать находку за её base price'
+              '\n  0    – отложить (находка останется, prompt появится при следующем заходе)')
 
         # Текущее содержимое инвентаря — игрок выбирает что продать.
         sorted_inv = _sort_inventory(state.inventory)

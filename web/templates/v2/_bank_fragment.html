@@ -91,14 +91,14 @@
            Совсем нулевое не показываем. #}
         {% if d.per_day >= 0.0005 %}<span class="bank-plus">≈ +{{ d.per_day|v2money(3) }} $ в день</span>{% endif %}
         {% if d.earned >= 0.01 %}<span>заработано за всё время: +{{ d.earned|v2money }} $</span>{% endif %}
-        {% if d.amount <= 0 and d.earned < 0.01 %}<span>Внеси деньги — проценты начисляются каждую секунду.</span>{% endif %}
+        {% if d.amount <= 0 and d.earned < 0.01 %}<span>Внеси деньги – проценты начисляются каждую секунду.</span>{% endif %}
     </p>
     {% endif %}
     {% endif %}
     {% if d.open %}
     {{ ops_block(d.ops) }}
     {% else %}
-    <p class="hint">Прокачай навык <b>Banking Interest Rate</b> — он открывает депозит и задаёт ставку: +1% годовых за уровень.</p>
+    <p class="hint">Прокачай навык <b>Banking Interest Rate</b> – он открывает депозит и задаёт ставку: +1% годовых за уровень.</p>
     <a href="/gym" class="btn btn-ghost btn-wide bank-gym" data-remember-set="gym-group" data-remember-value="bank">В Спортзал</a>
     {% endif %}
 </section>
@@ -129,7 +129,7 @@
     {{ ops_block(l.ops) }}
     {% endif %}
     {% if not l.open %}
-    <p class="hint">Прокачай навык <b>Loan Capacity</b> — каждый уровень даёт 100 $ кредитного лимита. <b>Loan Interest Reduction</b> снижает ставку.</p>
+    <p class="hint">Прокачай навык <b>Loan Capacity</b> – каждый уровень даёт 100 $ кредитного лимита. <b>Loan Interest Reduction</b> снижает ставку.</p>
     <a href="/gym" class="btn btn-ghost btn-wide bank-gym" data-remember-set="gym-group" data-remember-value="bank">В Спортзал</a>
     {% endif %}
 </section>

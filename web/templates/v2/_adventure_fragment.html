@@ -61,14 +61,14 @@
         {% set cls = 'is-locked' if n.locked else ('is-current' if n.current else 'is-open') %}
         {% if a.active %}
         <span class="map-node {{ cls }}" style="left: {{ n.x }}%; top: {{ n.y }}%"
-              title="{{ n.title }}{% if n.locked %} — закрыто{% endif %}">
+              title="{{ n.title }}{% if n.locked %} – закрыто{% endif %}">
             <span class="map-dot">{% if n.locked %}<span aria-hidden="true">🔒</span>{% elif n.img %}<img src="{{ n.img }}" alt="">{% else %}<span aria-hidden="true">{{ n.emoji }}</span>{% endif %}</span>
             {% if n.check %}<span class="map-check map-check-{{ n.check.kind }}" aria-hidden="true">✓</span>{% endif %}
             {{ map_label(n) }}
         </span>
         {% else %}
         <button type="button" class="map-node {{ cls }}" data-map-pick="{{ n.name }}" aria-pressed="false"
-                style="left: {{ n.x }}%; top: {{ n.y }}%" aria-label="{{ n.title }}{% if n.locked %} — закрыто{% elif n.check %} — {{ n.check.text }}{% endif %}{% if n.steps_ok is sameas false %}, не хватает шагов{% endif %}{% if n.short_energy %}, не хватает энергии{% endif %}">
+                style="left: {{ n.x }}%; top: {{ n.y }}%" aria-label="{{ n.title }}{% if n.locked %} – закрыто{% elif n.check %} – {{ n.check.text }}{% endif %}{% if n.steps_ok is sameas false %}, не хватает шагов{% endif %}{% if n.short_energy %}, не хватает энергии{% endif %}">
             <span class="map-dot">{% if n.locked %}<span aria-hidden="true">🔒</span>{% elif n.img %}<img src="{{ n.img }}" alt="">{% else %}<span aria-hidden="true">{{ n.emoji }}</span>{% endif %}</span>
             {% if n.check %}<span class="map-check map-check-{{ n.check.kind }}" aria-hidden="true">✓</span>{% endif %}
             {{ map_label(n) }}

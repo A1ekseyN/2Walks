@@ -235,7 +235,7 @@ class Equipment:
                 # сообщение (без unequip — `_unequip` ловит full и возвращает None).
                 if inventory_full(state):
                     print(f'\nРюкзак полон ({len(state.inventory)}/{backpack_capacity(state)}). '
-                          f'Сначала продай предмет — снять экипировку некуда.')
+                          f'Сначала продай предмет – снять экипировку некуда.')
                     return
                 removed = _unequip(state, slot_attr)
                 if removed is not None:
@@ -418,7 +418,7 @@ class Equipment:
                 print(f'Сохранённых preset\'ов: {len(presets)}')
                 for i, (name, snapshot) in enumerate(presets, start=1):
                     summary = Equipment._format_preset_summary(snapshot)
-                    print(f'  {i}. "{name}" — {summary}')
+                    print(f'  {i}. "{name}" – {summary}')
 
             print('\ns. 💾 Сохранить текущую экипировку как preset')
             print('l. 📥 Загрузить preset')

@@ -151,7 +151,7 @@ class Adventure:
                 bar = _format_progress_bar(cur, threshold, width=threshold)
                 pct = round(cur / threshold * 100)
                 print(f'\t- 🔒 {label}: {bar} {cur}/{threshold} ({pct}%) '
-                      f'— пройдите «{ADVENTURE_RU_LABELS[prereq]}»')
+                      f'– пройдите «{ADVENTURE_RU_LABELS[prereq]}»')
                 first_locked_shown = True
             else:
                 print(f'\t- 🔒 {label}: заблокировано')
@@ -172,7 +172,7 @@ class Adventure:
             for grade, pct in probs.items()
             if grade != 'nothing' and pct > 0
         ]
-        return ', '.join(parts) if parts else '—'
+        return ', '.join(parts) if parts else '–'
 
     def adventure_menu(self) -> None:
         # adventure_menu теперь только entry-point — вся retry-логика в

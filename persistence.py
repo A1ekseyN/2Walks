@@ -256,19 +256,19 @@ def handle_stale_prompt() -> Literal["reload", "force", "cancel"]:
         fresh = storage.state_repo().load()
     except Exception as e:  # noqa: BLE001
         print(f'\n⚠️ Не удалось загрузить fresh state для diff: {e}')
-        print('Sheets недоступен — повторите попытку save позже.')
+        print('Sheets недоступен – повторите попытку save позже.')
         return "cancel"
 
     snapshot = game.state.last_loaded_snapshot or {}
     diff = diff_states(snapshot, fresh)
 
     print('\n' + '=' * 60)
-    print('⚠️  STALE — состояние на Sheets изменилось извне (web сервер / другой CLI).')
+    print('⚠️  STALE – состояние на Sheets изменилось извне (web сервер / другой CLI).')
     print('=' * 60)
     if has_changes(diff):
         print(format_diff_cli(diff))
     else:
-        print('(diff пустой — возможно, race condition без явных изменений)')
+        print('(diff пустой – возможно, race condition без явных изменений)')
     print('=' * 60)
 
     from history import log_event
@@ -277,9 +277,9 @@ def handle_stale_prompt() -> Literal["reload", "force", "cancel"]:
     # Loop retry на невалиде.
     while True:
         choice = input(
-            '\n[r] Reload — потерять свои несохранённые изменения, подтянуть свежее\n'
-            '[f] Force  — перезаписать сервер (потеряешь изменения выше)\n'
-            '[c] Cancel — продолжить без save, prompt появится снова\n'
+            '\n[r] Reload – потерять свои несохранённые изменения, подтянуть свежее\n'
+            '[f] Force  – перезаписать сервер (потеряешь изменения выше)\n'
+            '[c] Cancel – продолжить без save, prompt появится снова\n'
             '>>> '
         ).strip().lower()
 
@@ -353,7 +353,7 @@ def save_characteristic() -> Literal["OK", "STALE"]:
     import storage     # 4.53.2 — лист и файл текущего игрока
 
     if game.state is None:
-        raise RuntimeError("game.state не инициализирован — вызови init_game_state() до save_characteristic().")
+        raise RuntimeError("game.state не инициализирован – вызови init_game_state() до save_characteristic().")
 
     # 4.54.0.3 — dry-run: smoke-песочница. Никаких записей (Sheets + state.json),
     # возвращаем "OK" чтобы flow продолжился как при успешном save.

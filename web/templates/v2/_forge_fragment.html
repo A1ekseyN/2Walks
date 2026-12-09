@@ -169,7 +169,7 @@
             <span class="eq-arrow" aria-hidden="true">→</span>
             <span class="eq-unit"><span class="grade {{ p.to_class }}">{{ p.to_grade }}</span><span class="eq-short">{{ p.name }} · {{ p.result_label }}</span></span>
         </p>
-        <p class="hint">Качество <b class="q {{ p.new_quality_class }}">{{ p.new_quality }}</b> — среднее из двух. Цена продажи {{ p.new_price|v2money }} $.</p>
+        <p class="hint">Качество <b class="q {{ p.new_quality_class }}">{{ p.new_quality }}</b> – среднее из двух. Цена продажи {{ p.new_price|v2money }} $.</p>
         <p class="vac-rates fg-cost" aria-label="Цена">
             <span>{{ ui.mini("🏃") }} <b>{{ ui.num(p.steps) }}</b></span>
             <span>{{ ui.mini("🔋") }} <b>{{ p.energy }}</b></span>
@@ -177,10 +177,10 @@
             <span>{{ ui.mini("🕑") }} <b>{{ p.time }}</b></span>
         </p>
         {% if p.was_equipped %}
-        <p class="hint hint-warn">Надетых предметов в паре: {{ p.was_equipped }} — {% if p.was_equipped == 1 %}он будет снят{% else %}они будут сняты{% endif %}, слот останется пустым.</p>
+        <p class="hint hint-warn">Надетых предметов в паре: {{ p.was_equipped }} – {% if p.was_equipped == 1 %}он будет снят{% else %}они будут сняты{% endif %}, слот останется пустым.</p>
         {% endif %}
         {% if fg.active %}
-        <p class="hint hint-warn">Кузница занята — начать можно после текущей операции.</p>
+        <p class="hint hint-warn">Кузница занята – начать можно после текущей операции.</p>
         {% elif p.short %}
         <p class="hint hint-warn">Не хватает ресурсов.</p>
         {% elif p.no_room %}
@@ -250,7 +250,7 @@
                     </ul>
                     <input type="hidden" name="item_a" value="{% if g.only_pair %}{{ g.candidates[0].key }}{% endif %}" data-fg-a>
                     <input type="hidden" name="item_b" value="{% if g.only_pair %}{{ g.candidates[1].key }}{% endif %}" data-fg-b>
-                    <p class="hint">Качество результата — среднее из двух выбранных.</p>
+                    <p class="hint">Качество результата – среднее из двух выбранных.</p>
                     <button type="submit" class="btn btn-wide" data-fg-pick-submit {% if not g.only_pair %}disabled{% endif %}>Показать результат</button>
                 </form>
             </div>

@@ -109,7 +109,7 @@ def _event_emoji_text(event: dict) -> tuple[str, str]:
     if t == 'skill_alloc':
         return '⭐', f"Очко навыка: {_title(p.get('skill'))} → lvl {p.get('new_level', '?')}"
     if t == 'level_up':
-        return '⭐', f"Level up: {p.get('from_level', '?')} → {p.get('to_level', '?')} (+1 skill point — распредели в u)"
+        return '⭐', f"Level up: {p.get('from_level', '?')} → {p.get('to_level', '?')} (+1 skill point – распредели в u)"
     if t == 'adventure_start':
         return '🗺', f"Старт приключения: {p.get('name', '?')}"
     if t == 'adventure_done':
@@ -347,7 +347,7 @@ def _print_history_page(chunk: list[dict], page: int, total_pages: int,
           f'{total} событий · по {page_size} на стр.')
     print(sep)
     if not chunk:
-        print('   — история пуста (или Sheets/лог недоступны).')
+        print('   – история пуста (или Sheets/лог недоступны).')
     else:
         for e in chunk:
             stamp = _event_timestamp_label(e)
@@ -389,7 +389,7 @@ def open_history_viewer(state=None) -> None:
             if has_more:
                 page += 1
             else:
-                print('— это последняя страница.')
+                print('– это последняя страница.')
             continue
         if choice in '123456789' and len(choice) == 1:
             page_size = int(choice) * 10

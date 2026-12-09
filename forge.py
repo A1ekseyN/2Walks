@@ -301,7 +301,7 @@ def _repair_preview_and_apply(state: GameState, item: dict) -> None:
     # 4.59.4 — показываем длительность таймера для выбранного значения.
     print(f'Время ремонта: 1% = {format_timedelta(timedelta(seconds=repair_duration(1, state)))}'
           f' (полный по {max_pct}% ≈ {format_timedelta(timedelta(seconds=repair_duration(max_pct, state)))}).')
-    pct = _ask_int(f'Сколько процентов восстановить (1..{max_pct}, 0 — отмена)? \n>>> ')
+    pct = _ask_int(f'Сколько процентов восстановить (1..{max_pct}, 0 – отмена)? \n>>> ')
     if pct is None or pct == 0:
         print('\nРемонт отменён.')
         return
@@ -768,14 +768,14 @@ def forge_check_done(state: GameState) -> GameState:
             _recalc_item_price(repair_item_ref)
         state.forge = snap_forge
         state.finalize_stale = True
-        print('[forge finalize] STALE — откат, fresh reload подтянет state.')
+        print('[forge finalize] STALE – откат, fresh reload подтянет state.')
         return state
 
     # Commit подтверждён — log_event + уведомление.
     from history import log_event
     log_event(log_type, **log_payload)
     if op == 'repair':
-        print(f'\n🔨 Кузница: ремонт завершён — quality '
+        print(f'\n🔨 Кузница: ремонт завершён – quality '
               f'{log_payload["from_quality"]} → {log_payload["to_quality"]}.')
         # 4.48.12 — web-уведомление о завершении ремонта.
         state.push_session_event(
@@ -784,7 +784,7 @@ def forge_check_done(state: GameState) -> GameState:
             from_quality=log_payload['from_quality'],
             to_quality=log_payload['to_quality'])
     else:
-        print(f'\n🔨 Кузница: крафт завершён — '
+        print(f'\n🔨 Кузница: крафт завершён – '
               f'{str(log_payload["item_type"]).title()} {log_payload["to_grade"]}.')
         # 4.48.12 — web-уведомление о завершении крафта.
         state.push_session_event(
@@ -833,8 +833,8 @@ def _do_craft(state: GameState) -> None:
     for idx, g in enumerate(groups, start=1):
         n_steps, n_money, n_energy = g['cost']
         if g['next_grade'] is None:
-            target_str = f'(cap — {g["grade"]} уже max, нельзя крафтить)'
-            cost_str = '—'
+            target_str = f'(cap – {g["grade"]} уже max, нельзя крафтить)'
+            cost_str = '–'
         else:
             target_str = (f'→ {g["item_type"].title()} {g["next_grade"]} '
                           f'{g["characteristic"]} (+{GRADE_BONUS_VALUE[g["next_grade"]]})')
@@ -853,7 +853,7 @@ def _do_craft(state: GameState) -> None:
 
     group = groups[choice - 1]
     if group['next_grade'] is None:
-        print(f'\n{group["grade"]} — это cap, дальше улучшать нельзя.')
+        print(f'\n{group["grade"]} – это cap, дальше улучшать нельзя.')
         return
 
     _craft_group_flow(state, group)
@@ -877,7 +877,7 @@ def _craft_group_flow(state: GameState, group: dict) -> None:
         loc_label = f'{location} ({slot_attr})' if slot_attr else location
         print(f'  {idx:<3} {str(quality):<7} {_c_money(format_money(sell_price))} '
               f'$ {marker}{loc_label}')
-    print('\nВведи 2 номера через запятую (например: 4,5). 0 — назад.')
+    print('\nВведи 2 номера через запятую (например: 4,5). 0 – назад.')
 
     raw = input('>>> ').strip()
     if raw == '0' or not raw:
@@ -958,7 +958,7 @@ def _craft_preview_and_confirm(
                   f'{item["characteristic"][0]}, qual {round(float(item["quality"][0]), 2)})')
         slots = ', '.join(meta[1] for _, meta in equipped_sources if meta[1])
         print(f'\nПосле крафта слот{"ы" if len(equipped_sources) > 1 else ""} '
-              f'{slots} останутся пустыми — ты потеряешь бонус.')
+              f'{slots} останутся пустыми – ты потеряешь бонус.')
 
     confirm = input("\nПодтвердить улучшение? Введи 'yes' для подтверждения:\n>>> ").strip().lower()
     if confirm not in ('yes', 'y'):
@@ -981,17 +981,17 @@ def _craft_preview_and_confirm(
 
 def _do_socket_create(state: GameState) -> None:
     """4.59.3 — Gem sockets (deferred, low-priority)."""
-    print('\n⚙ Сделать дырку в предмете для камня — в разработке (4.59.3, отложено).')
+    print('\n⚙ Сделать дырку в предмете для камня – в разработке (4.59.3, отложено).')
 
 
 def _do_socket_insert(state: GameState) -> None:
     """4.59.3 — Insert gem in socket (deferred, low-priority)."""
-    print('\n⚙ Вставить камень в предмет — в разработке (4.59.3, отложено).')
+    print('\n⚙ Вставить камень в предмет – в разработке (4.59.3, отложено).')
 
 
 def _do_gem_combine(state: GameState) -> None:
     """4.59.3 — Combine 3 gems → 1 higher grade (deferred, low-priority)."""
-    print('\n⚙ Объединить камни — в разработке (4.59.3, отложено).')
+    print('\n⚙ Объединить камни – в разработке (4.59.3, отложено).')
 
 
 def _print_active_forge_session(state: GameState) -> None:
@@ -1010,7 +1010,7 @@ def _print_active_forge_session(state: GameState) -> None:
                  f"{fs.payload.get('to_grade', '?')}")
         print(f"\n🔨 Идёт крафт: → {label}.")
     print(f"🕑 Завершится через: {Fore.CYAN}{td}{Style.RESET_ALL}.")
-    print("\nОдна операция за раз — дождись завершения.")
+    print("\nОдна операция за раз – дождись завершения.")
 
 
 def forge_menu(state: GameState) -> None:

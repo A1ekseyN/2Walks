@@ -9,7 +9,7 @@
     {% if state.work.active and work_start_ts and work_end_ts %}
     <dialog id="modal-work-session">
         <article>
-            <header><strong>{{ ic("🏭") }} Работа — {{ state.work.work_type.title() if state.work.work_type else "?" }}</strong></header>
+            <header><strong>{{ ic("🏭") }} Работа – {{ state.work.work_type.title() if state.work.work_type else "?" }}</strong></header>
             <div class="session-row"><span>{{ ic("⏱") }} Прошло</span><strong data-elapsed-start-ts="{{ work_start_ts }}">…</strong></div>
             <div class="session-row"><span>{{ ic("🕑") }} Осталось</span><strong data-end-ts="{{ work_end_ts }}" class="timer-active">…</strong></div>
             <div class="session-row"><span>{{ ic("⏳") }} Длительность</span><strong>{{ format_minutes(((work_end_ts - work_start_ts) / 60) | int) }}</strong></div>
@@ -29,7 +29,7 @@
     {% if state.training.active and training_start_ts and training_end_ts %}
     <dialog id="modal-training-session">
         <article>
-            <header><strong>{{ ic("🏋") }} Тренировка — {{ state.training.skill_name.title() if state.training.skill_name else "?" }}</strong></header>
+            <header><strong>{{ ic("🏋") }} Тренировка – {{ state.training.skill_name.title() if state.training.skill_name else "?" }}</strong></header>
             <div class="session-row"><span>{{ ic("⏱") }} Прошло</span><strong data-elapsed-start-ts="{{ training_start_ts }}">…</strong></div>
             <div class="session-row"><span>{{ ic("🕑") }} Осталось</span><strong data-end-ts="{{ training_end_ts }}" class="timer-active">…</strong></div>
             <div class="session-row"><span>{{ ic("⏳") }} Длительность</span><strong>{{ format_minutes(((training_end_ts - training_start_ts) / 60) | int) }}</strong></div>
@@ -49,7 +49,7 @@
     {% if state.adventure.active and adv_start_ts and adv_end_ts %}
     <dialog id="modal-adventure-session">
         <article>
-            <header><strong>{{ ic("🗺️") }} Приключение — {{ state.adventure.name.title() if state.adventure.name else "?" }}</strong></header>
+            <header><strong>{{ ic("🗺️") }} Приключение – {{ state.adventure.name.title() if state.adventure.name else "?" }}</strong></header>
             <div class="session-row"><span>{{ ic("⏱") }} Прошло</span><strong data-elapsed-start-ts="{{ adv_start_ts }}">…</strong></div>
             <div class="session-row"><span>{{ ic("🕑") }} Осталось</span>
                 {% if adventure_finished %}<strong class="timer-finished">Завершено</strong>
@@ -75,7 +75,7 @@
     {% if state.forge.active and forge_view.active_session and forge_start_ts and forge_end_ts %}
     <dialog id="modal-forge-session">
         <article>
-            <header><strong>{{ ic("🔨") }} Кузница — {{ forge_view.active_session.label }}</strong></header>
+            <header><strong>{{ ic("🔨") }} Кузница – {{ forge_view.active_session.label }}</strong></header>
             <div class="session-row"><span>{{ ic("⏱") }} Прошло</span><strong data-elapsed-start-ts="{{ forge_start_ts }}">…</strong></div>
             <div class="session-row"><span>{{ ic("🕑") }} Осталось</span><strong data-end-ts="{{ forge_end_ts }}" class="timer-active">…</strong></div>
             <div class="session-row"><span>{{ ic("⏳") }} Длительность</span><strong>{{ format_minutes(((forge_end_ts - forge_start_ts) / 60) | int) }}</strong></div>

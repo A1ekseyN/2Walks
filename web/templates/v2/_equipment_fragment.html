@@ -57,7 +57,7 @@
     </ul>
     {% endif %}
     {% else %}
-    <p class="hint">{% if p.kind == 'optimize' %}Сейчас уже надето лучшее — менять нечего.{% elif p.warnings %}Менять нечего.{% else %}Этот набор уже надет — менять нечего.{% endif %}</p>
+    <p class="hint">{% if p.kind == 'optimize' %}Сейчас уже надето лучшее – менять нечего.{% elif p.warnings %}Менять нечего.{% else %}Этот набор уже надет – менять нечего.{% endif %}</p>
     {% endif %}
     {% for w in p.warnings %}
     <p class="hint hint-warn">{{ w }}</p>
@@ -184,7 +184,7 @@
     {% if eq.preview and eq.preview.kind == 'optimize' %}{{ preview_card(eq.preview) }}{% endif %}
     <section class="card panel eq-opt">
         <h2 class="panel-title">Подобрать лучшее</h2>
-        <p class="hint">Выбери характеристику — подбор покажет, какие предметы надеть, чтобы она стала максимальной. Сначала предпросмотр, ничего не меняется.</p>
+        <p class="hint">Выбери характеристику – подбор покажет, какие предметы надеть, чтобы она стала максимальной. Сначала предпросмотр, ничего не меняется.</p>
         <div class="eq-opt-list">
             {% for c in eq.characteristics %}
             <form hx-post="/web/loadout/preview" hx-target="#status-bar" hx-swap="innerHTML">
@@ -205,7 +205,7 @@
             </form>
             {% endfor %}
         </div>
-        <p class="hint">Заодно подбор надевает лучший рюкзак из инвентаря — вместимость от этого только растёт.</p>
+        <p class="hint">Заодно подбор надевает лучший рюкзак из инвентаря – вместимость от этого только растёт.</p>
     </section>
 </div>
 
@@ -242,7 +242,7 @@
             {% endfor %}
         </ul>
         {% else %}
-        <p class="hint">Наборов пока нет. Набор запоминает, что сейчас надето, — потом его можно надеть одним нажатием.</p>
+        <p class="hint">Наборов пока нет. Набор запоминает, что сейчас надето, – потом его можно надеть одним нажатием.</p>
         {% endif %}
         <form hx-post="/web/preset/save" hx-target="#status-bar" hx-swap="innerHTML" class="eq-save">
             <input type="text" name="name" placeholder="Название набора" required maxlength="40" autocomplete="off"

@@ -310,7 +310,7 @@ class GameStateRepo:
             return {}
         rows = ws.get_all_values()
         if _is_legacy_kv_layout(rows):
-            print("[migration 1.4.3] Detected legacy Key/Value layout — "
+            print("[migration 1.4.3] Detected legacy Key/Value layout – "
                   "next save will convert to JSON-blob format.")
             data = _rows_to_state_dict(rows[1:])
         else:

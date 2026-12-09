@@ -331,7 +331,7 @@ def resolve_preset_to_loadout(
                         f'{(snapshot_item.get("characteristic") or ["?"])[0]})'
             warnings.append(
                 f'Слот {slot}: предмет из preset не найден '
-                f'({item_desc}) — оставляю current.'
+                f'({item_desc}) – оставляю current.'
             )
             target[slot] = getattr(state.equipment, slot)
         else:
@@ -394,7 +394,7 @@ def apply_loadout(
     """
     diff = preview_loadout_diff(state, target)
     if not diff:
-        return False, ['Текущая экипировка уже оптимальна — изменения не нужны.']
+        return False, ['Текущая экипировка уже оптимальна – изменения не нужны.']
 
     # Capacity check по итогу: снятые минус надетые. ВАЖНО: вместимость берём
     # ДО переодевания — рюкзак (слот back) в target не участвует.
