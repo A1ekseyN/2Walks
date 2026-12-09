@@ -37,6 +37,7 @@ python migrate_sheets.py
 # Симулятор игры (4.71): игра без человека на настоящих формулах, таблицы «веха → день»
 # (около трёх минут; --quick быстрее). Ничего не пишет. Итоги – docs/simulator.md
 .venv/bin/python simulator.py
+.venv/bin/python simulator.py --items --seeds 10   # второй заход: находки, кузница, комплект S+
 
 # Drop-rate Monte-Carlo simulation (5 luck × 7 difficulty × 10k iterations on real Drop_Item)
 python drop_test_montecarlo.py

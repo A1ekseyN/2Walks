@@ -16,22 +16,27 @@
 23:59. Шаги за день набираются неровно (случайными порциями по часам), сколько
 их будет к вечеру, игрок не знает. В полночь шаги сгорают – как в игре.
 
-Первый заход (этот файл) БЕЗ находок и снаряжения: прогулки проходят цепочку и
-ничего не приносят. Значит, результаты – оценка сверху по времени: с
-предметами на Stamina игрок дойдёт быстрее. Находки, кузница и комплект S+ –
-второй заход.
+Первый заход – БЕЗ находок и снаряжения: прогулки проходят цепочку и ничего не
+приносят. Второй заход (`items=True`, ключ `--items`) – с находками,
+снаряжением, продажей лишнего, кузницей и износом; цель – день, когда во всех
+шести слотах надеты предметы S+ на Stamina. Находку, переодевание, продажу,
+крафт и цены ремонта он берёт из игры (`drop`, `loadout`, `inventory`, `forge`).
 
 Ничего не пишет ни в таблицу, ни в сейв: работает со своим `GameState` в памяти
-и не зовёт ни сохранение, ни журнал событий; при запуске из командной строки
-ещё и включает пробный режим (`settings.dry_run`).
+и не зовёт сохранение. Функции игры из второго захода пишут журнал событий –
+поэтому на время прогона включён пробный режим (`settings.dry_run`), в котором
+журнал молчит; после прогона режим возвращается, каким был.
 
-Запуск:  .venv/bin/python simulator.py            – полный прогон и таблицы
+Запуск:  .venv/bin/python simulator.py            – первый заход: полный прогон и таблицы
          .venv/bin/python simulator.py --quick    – быстрый прогон (меньше повторов)
+         .venv/bin/python simulator.py --items    – второй заход (считает и первый – для сравнения)
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import math
 import random
 import statistics
@@ -43,8 +48,18 @@ from adventure_data import ADVENTURE_PREREQ, adventure_data_table, unlock_need
 from bonus import (
     apply_earnings_boost, apply_energy_optimization_adventure, apply_energy_optimization_gym,
     apply_energy_optimization_work, apply_money_saving, apply_move_optimization_adventure,
-    apply_move_optimization_gym, compute_energy_max, energy_regen_interval,
+    apply_move_optimization_gym, auto_collect_pending_drop, backpack_capacity, compute_energy_max,
+    energy_regen_interval, forge_repair_multiplier,
 )
+from drop import Drop_Item
+from equipment_bonus import _is_broken
+from forge import (
+    GRADE_TIER, _recalc_item_price, craft_duration, craft_item, crafting_cost_effective,
+    find_craftable_groups, repair_cost_effective, repair_duration,
+)
+from inventory import Wear_Equipped_Items, _sell_item_at_index
+from item_fields import first
+from loadout import _ITEM_TYPE_TO_SLOTS, _best_backpack, apply_loadout, preview_loadout_diff
 from functions import today_steps_to_yesterday_steps, total_bonus_steps
 from gym import _apply_speed_bonus
 from level import CharLevel
@@ -54,6 +69,19 @@ from state import GameState
 from work import Work, _speed_bonus_pct, max_work_hours
 
 MAX_SKILL_LEVEL = MAX_GYM_SKILL_LEVEL          # потолок навыка – из таблицы игры
+
+# Второй заход: находки, снаряжение, кузница. Цель – во всех шести слотах надеты
+# предметы S+ на Stamina (рюкзак и «Ноги» не считаются – решение владельца).
+SET_SLOTS = tuple(slot for slots in _ITEM_TYPE_TO_SLOTS.values() for slot in slots)
+SET_LADDER = (('A', 3), ('S', 4), ('S+', 5))   # ступень комплекта → грейд не ниже
+FORGE_SKILLS = ('forge_steps_saving', 'forge_money_saving', 'forge_repair_quality', 'forge_speed')
+REPAIR_BELOW = 15                               # чинить, когда качество ниже
+REPAIR_STEP = 30                                # и не больше стольких пунктов за раз
+REPAIR_FROM_TIER = 3                            # чинить только грейд A и выше: слабое дешевле найти заново
+# Почему пара для крафта есть, а собрать её в этот заход не вышло.
+CRAFT_BLOCKS = ('кузница занята', 'шаги', 'энергия', 'деньги')
+# Что надевать, если на Stamina в слот ничего нет: запас энергии, затем скорость, затем удача.
+_SPARE_ORDER = {'stamina': 3, 'energy_max': 2, 'speed_skill': 1, 'luck': 0}
 def _walk_chain() -> tuple[str, ...]:
     """Цепочка прогулок – из данных игры: от той, у которой нет предыдущей, по
     `ADVENTURE_PREREQ` до последней."""
@@ -144,6 +172,7 @@ class Result:
     seed: int
     days: int                                   # сколько дней сыграно
     walk_day: dict = field(default_factory=dict)   # прогулка → день первого прохождения
+    walk_count: dict = field(default_factory=dict) # прогулка → сколько раз пройдена
     level_day: dict = field(default_factory=dict)  # уровень персонажа → день
     skills: dict = field(default_factory=dict)     # навык → уровень в конце
     level: int = 0
@@ -152,6 +181,16 @@ class Result:
     wasted_steps: int = 0                          # шагов сгорело в полночь
     walked: int = 0                                # шагов пройдено всего
     available: int = 0                             # шагов было доступно всего (пройдено + бонусы)
+    set_day: dict = field(default_factory=dict)    # ступень комплекта ('A', 'S', 'S+') → день
+    found: int = 0                                 # предметов найдено
+    crafted: int = 0                               # собрано в кузнице
+    repaired: int = 0                              # ремонтов
+    repair_points: float = 0.0                     # пунктов качества заказано в ремонт
+    sold: float = 0.0                              # выручено за проданные предметы
+    useful: int = 0                                # из найденного – на Stamina в незакрытый слот
+    lost_space: int = 0                            # нужных предметов продано, потому что не было места
+    craft_blocked: dict = field(default_factory=dict)  # причина → заходов, когда пару не дали собрать
+    at_set: dict = field(default_factory=dict)     # те же счётчики на день, когда собран комплект S+
 
     @property
     def done_day(self) -> Optional[int]:
@@ -162,9 +201,18 @@ class Result:
 class Sim:
     """Одна игра одного игрока. Время – в минутах от начала первого дня."""
 
-    def __init__(self, player: Player, strategy: Strategy, seed: int = 0, max_days: int = 1500):
+    def __init__(self, player: Player, strategy: Strategy, seed: int = 0, max_days: int = 1500,
+                 items: bool = False):
         self.player, self.strategy = player, strategy
+        # `items` – второй заход: прогулки приносят находки, игрок носит, продаёт,
+        # чинит и собирает снаряжение, а игра идёт до полного комплекта S+ на Stamina.
+        self.items = items
+        self.forge: Optional[dict] = None      # {'end', 'item'} – крафт; с 'repair' – ремонт
+        self._crafted: list[dict] = []         # предметы, собранные в кузнице (по ссылке)
         self.rng = random.Random(f'{player.key}:{seed}')
+        # Находки игра бросает общим генератором случайных чисел – держим для них
+        # своё состояние, чтобы прогон повторялся и не зависел от соседних.
+        self._game_random = random.Random(f'drop:{player.key}:{seed}').getstate()
         self.max_days = max_days
         self.state = GameState.default_new_game()
         self.day = 0                 # номер дня с единицы
@@ -242,7 +290,24 @@ class Sim:
             name = self.walk['name']
             s.adventure.counters[name] = s.adventure.counters.get(name, 0) + 1
             self.result.walk_day.setdefault(name, self.day)
+            self.result.walk_count[name] = self.result.walk_count.get(name, 0) + 1
             self.walk = None
+            if self.items:
+                self._drop(name)
+        if self.forge and self.forge['end'] <= self.now:
+            job, self.forge = self.forge, None
+            item = job['item']
+            if 'repair' in job:
+                # Как в игре: качество прибавляется, когда ремонт закончен.
+                quality = float(first(item, 'quality', 0) or 0)
+                item['quality'][0] = min(100.0, quality + job['repair'] * forge_repair_multiplier(s))
+                _recalc_item_price(item)
+                self.result.repaired += 1
+            else:
+                self.result.crafted += 1
+                self._crafted.append(item)
+            s.inventory.append(item)                 # из кузницы предмет возвращается в инвентарь
+            self._gear()
 
     def _recount_steps(self) -> None:
         """Доступные шаги – по формуле игры: пройдено − потрачено + бонусы."""
@@ -296,14 +361,27 @@ class Sim:
         Тренировку нельзя начать, пока идёт другая, прогулку – пока идёт прогулка:
         такие желания пропускаются, если не попросить `include_busy`."""
         out = []
+        if self.items and self._forge_locked() and any(self._forge_work()) \
+                and (include_busy or self.training is None):
+            # Есть что собрать или починить, а кузница закрыта – открыть её первым
+            # уровнем любого кузнечного навыка.
+            cost = self.skill_cost(FORGE_SKILLS[0])
+            if cost:
+                out.append(('skill', FORGE_SKILLS[0], cost))
         for item in self.strategy.priorities:
             name = self._pick(item)
             if name is None:
                 continue
             if name == 'walk':
                 walk = self.next_walk()
-                if walk and (include_busy or self.walk is None):
-                    out.append(('walk', walk, self.walk_cost(walk)))
+                if include_busy or self.walk is None:
+                    if walk:
+                        out.append(('walk', walk, self.walk_cost(walk)))
+                    if self.items and SET_LADDER[-1][0] not in self.result.set_day:
+                        # За находками (пока комплект не собран) – уже открытые прогулки,
+                        # от дальней к ближней: возьмётся первая, на которую сегодня хватает.
+                        opened = WALKS[:WALKS.index(walk)] if walk else WALKS
+                        out.extend(('walk', w, self.walk_cost(w)) for w in reversed(opened))
             elif include_busy or self.training is None:
                 cost = self.skill_cost(name)
                 if cost:
@@ -317,6 +395,7 @@ class Sim:
     def _buy(self, kind: str, name: str, cost: dict) -> None:
         if not try_spend(self.state, steps=cost['steps'], energy=cost['energy'], money=cost['money']):
             raise RuntimeError(f'симулятор купил недоступное: {kind} {name}')
+        self._wear(cost['steps'])
         if kind == 'walk':
             self.walk = {'name': name, 'end': self.now + cost['minutes']}
         else:
@@ -383,6 +462,7 @@ class Sim:
         energy = apply_energy_optimization_work(hours * reqs[kind]['energy'], s)
         if not try_spend(s, steps=steps, energy=energy):
             return False
+        self._wear(steps)
         minutes = hours * minutes_per_hour
         if self.work:
             self.work['hours'] += hours
@@ -402,6 +482,10 @@ class Sim:
         идёт в смену. В последний заход дня (23:59) покупает всё, что может, и
         отдаёт остаток в смену: в полночь шаги сгорают.
         """
+        if self.items and self._forge_job(repairs=False):
+            # Собрать готовую пару – первым делом: это дёшево, и ради этого игрок
+            # и ходит за находками. Ремонт – ниже, после покупок по списку.
+            self._recount_steps()
         reserve = 0                                         # сколько шагов придержать на главную покупку
         keep_energy = 0                                     # и сколько энергии
         for _ in range(8):                                  # за заход – не больше нескольких покупок
@@ -430,6 +514,11 @@ class Sim:
                     break
                 self._buy(*pick)
             self._recount_steps()
+        if self.items:
+            # Ремонт (и крафт, если раньше не хватило) – после покупок по списку и
+            # только на то, что не отложено на главную покупку дня.
+            if self._forge_job(reserve=0 if last else reserve, keep_energy=0 if last else keep_energy):
+                self._recount_steps()
         if last:
             self._note_block()
             for _ in range(6):                              # одно нажатие – не больше 24 часов смены
@@ -458,6 +547,222 @@ class Sim:
                   'деньги' if s.money < cost['money'] else 'уже потрачено')
         self.result.blocked[reason] = self.result.blocked.get(reason, 0) + 1
 
+    # --- второй заход: находки, снаряжение, кузница ---
+
+    def _game(self, fn: Callable, *args: object) -> object:
+        """Вызвать функцию игры: без её печати в консоль и со своим состоянием
+        общего генератора случайных чисел."""
+        outer = random.getstate()
+        random.setstate(self._game_random)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                return fn(*args)
+        finally:
+            self._game_random = random.getstate()
+            random.setstate(outer)
+            self.state.session_events.clear()            # уведомления для экрана игры здесь не нужны
+
+    def _wear(self, steps: int) -> None:
+        """Износ надетого – как в игре: при каждой трате шагов на дело."""
+        if self.items and steps > 0 and any(getattr(self.state.equipment, slot) for slot in SET_SLOTS + ('back',)):
+            self._game(Wear_Equipped_Items(self.state).decrease_durability, steps)
+
+    def _drop(self, walk: str) -> None:
+        s = self.state
+        size, pending, money = len(s.inventory), s.pending_drop, s.money
+        self._game(Drop_Item().item_collect, walk, s, [])
+        new = s.inventory[-1] if len(s.inventory) > size else (
+            s.pending_drop if s.pending_drop is not pending else None)
+        if new is not None:
+            self.result.found += 1
+            if self._keep(new):
+                self.result.useful += 1
+        elif s.money > money:                                # места нет вовсе – игра сама продала находку
+            self.result.found += 1
+            self.result.sold += s.money - money
+        self._gear()
+
+    def _is_set_item(self, item: Optional[dict], tier: int = 0) -> bool:
+        return bool(item and first(item, 'characteristic', None) == 'stamina' and not _is_broken(item)
+                    and GRADE_TIER.get(first(item, 'grade', None), 0) >= tier)
+
+    def _check_set(self) -> None:
+        eq, res = self.state.equipment, self.result
+        for label, tier in SET_LADDER:
+            if label not in res.set_day and all(
+                    self._is_set_item(getattr(eq, slot), tier) for slot in SET_SLOTS):
+                res.set_day[label] = self.day
+                if label == SET_LADDER[-1][0]:
+                    # Счётчики на день сбора комплекта: дальше игрок идёт к 30к, и
+                    # итог за всю игру к цене комплекта отношения не имеет.
+                    res.at_set = {
+                        'found': res.found, 'useful': res.useful, 'crafted': res.crafted,
+                        'repaired': res.repaired, 'repair_points': res.repair_points, 'sold': res.sold,
+                        'lost_space': res.lost_space, 'craft_blocked': dict(res.craft_blocked),
+                        'walk_count': dict(res.walk_count), 'money': self.state.money,
+                        'level': self.state.char_level.level, 'stamina': self.state.gym.stamina,
+                        'from_forge': sum(1 for slot in SET_SLOTS
+                                          if any(getattr(eq, slot) is it for it in self._crafted)),
+                    }
+
+    def _score(self, item: dict) -> tuple:
+        """Чем предмет лучше для игрока: сначала на Stamina, потом по грейду и качеству."""
+        kind = _SPARE_ORDER.get(first(item, 'characteristic', None), -1)
+        return (kind, GRADE_TIER.get(first(item, 'grade', None), 0), float(first(item, 'quality', 0) or 0))
+
+    def _dress(self) -> bool:
+        """Надеть лучшее: в каждый слот – лучший подходящий предмет из надетого и
+        инвентаря; сломанное не носит. Само переодевание – функцией игры (с её
+        проверкой места); False – игра отказала, ничего не изменилось."""
+        s = self.state
+        # Надетое – первым: при равенстве предмет остаётся на месте.
+        pool = [getattr(s.equipment, slot) for slot in SET_SLOTS if getattr(s.equipment, slot) is not None]
+        pool += list(s.inventory)
+        target: dict[str, Optional[dict]] = {'legs': s.equipment.legs, 'back': _best_backpack(s)}
+        used: list[dict] = []
+        for item_type, slots in _ITEM_TYPE_TO_SLOTS.items():
+            fits = sorted((it for it in pool if first(it, 'item_type', None) == item_type and not _is_broken(it)),
+                          key=self._score, reverse=True)
+            for slot in slots:
+                pick = next((it for it in fits if not any(it is u for u in used)), None)
+                target[slot] = pick
+                if pick is not None:
+                    used.append(pick)
+        if not preview_loadout_diff(s, target):
+            return True                                      # менять нечего
+        answer: tuple = self._game(apply_loadout, s, target)  # type: ignore[assignment]
+        return bool(answer[0])
+
+    def _keep(self, item: dict) -> bool:
+        """Стоит ли держать предмет в инвентаре: только на Stamina и только пока
+        слоты этого типа не закрыты S+."""
+        item_type = first(item, 'item_type', None)
+        if first(item, 'characteristic', None) != 'stamina' or item_type not in _ITEM_TYPE_TO_SLOTS:
+            return False
+        return not all(self._is_set_item(getattr(self.state.equipment, slot), 5)
+                       for slot in _ITEM_TYPE_TO_SLOTS[item_type])
+
+    def _sell(self, index: int) -> None:
+        before = self.state.money
+        self._game(_sell_item_at_index, self.state, index)
+        self.result.sold += self.state.money - before
+
+    def _tidy(self) -> None:
+        """Продать лишнее. Сначала всё, что не пригодится; если места всё равно
+        нет – самые слабые из оставленных, у которых нет пары для крафта (пара
+        может быть и надета)."""
+        s = self.state
+
+        def key(item: dict) -> tuple:
+            return (first(item, 'item_type', None), first(item, 'grade', None))
+
+        for index in range(len(s.inventory) - 1, -1, -1):
+            if not self._keep(s.inventory[index]):
+                self._sell(index)
+        while s.inventory and len(s.inventory) >= backpack_capacity(s):
+            keys = [key(it) for it in s.inventory]
+            worn = [key(it) for it in (getattr(s.equipment, slot) for slot in SET_SLOTS)
+                    if it is not None and first(it, 'characteristic', None) == 'stamina']
+            singles = [i for i, k in enumerate(keys) if (keys + worn).count(k) == 1] or list(range(len(keys)))
+            self._sell(min(singles, key=lambda i: self._score(s.inventory[i])))
+            self.result.lost_space += 1
+
+    def _gear(self) -> None:
+        """Разобрать снаряжение после любого изменения: надеть лучшее, продать
+        лишнее, забрать отложенную находку, отметить ступени комплекта."""
+        if not self.items:
+            return
+        s = self.state
+        for _ in range(3):
+            dressed = self._dress()
+            self._tidy()
+            collected = s.pending_drop is not None and self._game(auto_collect_pending_drop, s) is not None
+            if dressed and not collected:
+                break                    # иначе – ещё круг: игра отказала из-за места или пришла находка
+        self._check_set()
+
+    def _forge_locked(self) -> bool:
+        return not any(getattr(self.state.gym, skill) >= 1 for skill in FORGE_SKILLS)
+
+    def _forge_work(self) -> tuple[list, list]:
+        """Работа для кузницы: (что починить, какие пары собрать). Чинить стоит
+        предмет комплекта грейда A и выше с качеством ниже порога (надетый или
+        отложенный) и такой же рюкзак; собирать – пары одинаковых предметов на
+        Stamina."""
+        s = self.state
+
+        def worth(item: Optional[dict]) -> bool:
+            return bool(item is not None and GRADE_TIER.get(first(item, 'grade', None), 0) >= REPAIR_FROM_TIER
+                        and float(first(item, 'quality', 100) or 0) < REPAIR_BELOW)
+
+        tired: list[tuple[dict, Optional[str]]] = [
+            (getattr(s.equipment, slot), slot) for slot in SET_SLOTS
+            if worth(getattr(s.equipment, slot)) and first(getattr(s.equipment, slot), 'characteristic', None) == 'stamina']
+        if worth(s.equipment.back):
+            tired.append((s.equipment.back, 'back'))
+        tired += [(it, None) for it in s.inventory if worth(it) and self._keep(it)]
+        pairs = [g for g in find_craftable_groups(s)
+                 if g['characteristic'] == 'stamina' and g['next_grade'] and g['item_type'] in _ITEM_TYPE_TO_SLOTS]
+        return tired, pairs
+
+    def _forge_job(self, reserve: int = 0, keep_energy: int = 0, repairs: bool = True) -> bool:
+        """Занять кузницу: починить или собрать. Как в игре – ресурсы уходят сразу,
+        предмет забирается (из слота тоже) и возвращается в инвентарь по таймеру;
+        цены, длительность и результат крафта – функциями игры. `reserve` шагов и
+        `keep_energy` энергии отложены на главную покупку дня – их кузница не берёт.
+        `repairs=False` – только крафт."""
+        s = self.state
+        tired, pairs = self._forge_work()
+        if not repairs:
+            tired = []
+        if not (tired or pairs) or self._forge_locked():
+            return False
+        if self.forge is not None:
+            if pairs and repairs:                            # причину пишем раз за заход
+                self.result.craft_blocked['кузница занята'] = self.result.craft_blocked.get('кузница занята', 0) + 1
+            return False
+        steps_free, energy_free = max(0, s.steps.can_use - reserve), max(0, s.energy - keep_energy)
+        for item, slot in sorted(tired, key=lambda pair: float(first(pair[0], 'quality', 0) or 0)):
+            one_steps, one_money, one_energy = repair_cost_effective(1, s)
+            limits = [REPAIR_STEP, int(100 - float(first(item, 'quality', 0) or 0))]
+            limits += [int(have // one) for have, one in
+                       ((steps_free, one_steps), (s.money, one_money), (energy_free, one_energy)) if one > 0]
+            percent = min(limits)
+            if percent < 1:
+                continue
+            steps, money, energy = repair_cost_effective(percent, s)
+            seconds = repair_duration(percent, s)
+            if not try_spend(s, steps=steps, energy=energy, money=float(money)):
+                continue
+            if slot is not None:
+                setattr(s.equipment, slot, None)
+            else:
+                s.inventory[:] = [it for it in s.inventory if it is not item]
+            self.forge = {'end': self.now + seconds / 60, 'item': item, 'repair': percent}
+            self.result.repair_points += percent
+            self._gear()
+            return True
+        noted = False
+        for group in sorted(pairs, key=lambda g: -GRADE_TIER.get(g['grade'], 0)):
+            steps, money, energy = crafting_cost_effective(group['grade'], s)
+            lack = ('шаги' if steps_free < steps else 'энергия' if energy_free < energy
+                    else 'деньги' if s.money < money else None)
+            if lack:
+                if not noted and repairs:                    # один заход – одна причина, по старшей паре
+                    self.result.craft_blocked[lack] = self.result.craft_blocked.get(lack, 0) + 1
+                    noted = True
+                continue
+            # Сначала расходуем то, что лежит в инвентаре, надетое – в последнюю очередь.
+            cands = sorted(group['candidates'], key=lambda c: c[2] is not None)
+            seconds = craft_duration(group['grade'], s)
+            new_item = self._game(craft_item, s, cands[0][0], cands[1][0])
+            if new_item is not None:
+                s.inventory[:] = [it for it in s.inventory if it is not new_item]
+                self.forge = {'end': self.now + seconds / 60, 'item': new_item}
+                self._gear()
+                return True
+        return False
+
     # --- прогон ---
 
     def _draw_day_shape(self) -> tuple:
@@ -476,13 +781,35 @@ class Sim:
 
     def run(self) -> Result:
         s, res = self.state, self.result
-        while self.day < self.max_days and GOAL not in res.walk_day:
+        import settings
+        was_dry = settings.dry_run
+        settings.dry_run = True          # функции игры пишут журнал событий – не здесь
+        try:
+            self._run_days()
+        finally:
+            settings.dry_run = was_dry
+        res.days = self.day
+        res.level = s.char_level.level
+        res.money = s.money
+        res.skills = {k: v for k, v in vars(s.gym).items() if isinstance(v, int) and v > 0}
+        return res
+
+    def _finished(self) -> bool:
+        """Цель прогона: в первом заходе – прогулка 30к; во втором – и она, и
+        полный комплект S+ (игра идёт, пока не сделано и то и другое)."""
+        if self.items and SET_LADDER[-1][0] not in self.result.set_day:
+            return False
+        return GOAL in self.result.walk_day
+
+    def _run_days(self) -> None:
+        s, res = self.state, self.result
+        while self.day < self.max_days and not self._finished():
             self.day += 1
             self.day_steps = max(0, int(self.rng.lognormvariate(math.log(self.player.median), self.player.sigma)))
             self.day_shape = self._draw_day_shape()
             for minute in LOGINS:
                 self._login(minute)
-                if GOAL in res.walk_day:
+                if self._finished():
                     break
             res.walked += s.steps.today
             res.available += s.steps.today + total_bonus_steps(s)
@@ -495,18 +822,17 @@ class Sim:
             # Прогулка 30к начата в последний день и закончится ночью – она засчитана.
             self.now = self.walk['end']
             self._finish_sessions()
-        res.days = self.day
-        res.level = s.char_level.level
-        res.money = s.money
-        res.skills = {k: v for k, v in vars(s.gym).items() if isinstance(v, int) and v > 0}
-        return res
+        if self.forge and SET_LADDER[-1][0] not in res.set_day:
+            # То же с кузницей: работа, начатая в последний день, засчитана.
+            self.now = max(self.now, self.forge['end'])
+            self._finish_sessions()
 
 
 # ----- Сводка -----
 
 def _run_one(job: tuple) -> Result:
-    player, strategy, seed, max_days = job
-    return Sim(player, strategy, seed, max_days).run()
+    player, strategy, seed, max_days, items = job
+    return Sim(player, strategy, seed, max_days, items=items).run()
 
 
 def _worker_init() -> None:
@@ -515,13 +841,13 @@ def _worker_init() -> None:
     settings.dry_run = True
 
 
-def run_many(player: Player, strategy: Strategy, seeds: int, max_days: int) -> list[Result]:
-    return [Sim(player, strategy, seed, max_days).run() for seed in range(seeds)]
+def run_many(player: Player, strategy: Strategy, seeds: int, max_days: int, items: bool = False) -> list[Result]:
+    return [Sim(player, strategy, seed, max_days, items=items).run() for seed in range(seeds)]
 
 
-def run_grid(seeds: int, max_days: int, parallel: bool = True) -> dict:
+def run_grid(seeds: int, max_days: int, parallel: bool = True, items: bool = False) -> dict:
     """Все игроки × все стратегии × повторы. `parallel` – на всех ядрах процессора."""
-    jobs = [(p, s, seed, max_days) for p in PLAYERS for s in STRATEGIES for seed in range(seeds)]
+    jobs = [(p, s, seed, max_days, items) for p in PLAYERS for s in STRATEGIES for seed in range(seeds)]
     if parallel:
         import multiprocessing
         with multiprocessing.Pool(initializer=_worker_init) as pool:
@@ -577,6 +903,30 @@ def summarize(results: list[Result]) -> dict:
     out['blocked'] = blocked
     # Доля от ВСЕХ сыгранных дней (в остальные дни самое желанное было куплено).
     out['blocked_share'] = {k: blocked.get(k, 0) / days_total for k in BLOCK_REASONS} if days_total else {}
+    # Второй заход: ступени комплекта и что игрок делал со снаряжением.
+    for label, _ in SET_LADDER:
+        out['set_' + label] = _median_day([r.set_day[label] for r in results if label in r.set_day], len(results))
+    set_done = sorted(r.set_day['S+'] for r in results if 'S+' in r.set_day)
+    out['set_done'] = len(set_done)
+    out['set_best'] = set_done[0] if set_done else None
+    out['set_worst'] = set_done[-1] if results and len(set_done) == len(results) else None
+    # Счётчики снаряжения – на день сбора комплекта (кто не собрал – за всю игру).
+    def at(r: Result, key: str) -> object:
+        if r.at_set:
+            return r.at_set[key]
+        if key in ('money', 'level'):
+            return getattr(r, key)
+        return r.skills.get('stamina', 0) if key == 'stamina' else getattr(r, key)
+
+    for key in ('found', 'useful', 'crafted', 'repaired', 'repair_points', 'sold', 'lost_space'):
+        out[key] = _median([at(r, key) for r in results])
+    for key in ('money', 'level', 'stamina'):
+        out['set_' + key] = _median([at(r, key) for r in results])
+    runs = max(1, len(results))
+    # Сколько раз пройдена каждая прогулка (в среднем) – видно, где игрок берёт находки.
+    out['walk_count'] = {w: sum(at(r, 'walk_count').get(w, 0) for r in results) / runs for w in WALKS}  # type: ignore[attr-defined]
+    out['craft_blocked'] = {b: sum(at(r, 'craft_blocked').get(b, 0) for r in results) / runs for b in CRAFT_BLOCKS}  # type: ignore[attr-defined]
+    out['from_forge'] = _median([r.at_set['from_forge'] for r in results if r.at_set])
     out['level'] = _median([r.level for r in results])
     out['money'] = _median([r.money for r in results])
     out['skills'] = {key: _median([r.skills.get(key, 0) for r in results]) for key, _ in SHOWN_SKILLS}
@@ -659,16 +1009,104 @@ def report(seeds: int, max_days: int, out: Callable[[str], None] = print, parall
     return table
 
 
+def _best_set(table: dict, player: Player) -> Strategy:
+    """Лучшая стратегия второго захода: раньше всех собрала комплект S+; если не
+    собрала ни одна – та, что дальше по ступеням комплекта и раньше до последней."""
+    def rank(strategy: Strategy) -> tuple:
+        row = table[(player.key, strategy.key)]
+        if row['set_S+'] is not None:
+            return (0, 0, row['set_S+'])
+        reached = [row['set_' + label] for label, _ in SET_LADDER if row['set_' + label] is not None]
+        return (1, -len(reached), reached[-1] if reached else (row['median'] or 10 ** 9))
+    return min(STRATEGIES, key=rank)
+
+
+def _fmt_set_cell(row: dict) -> str:
+    if row['set_S+'] is None:
+        return 'не собрал' + (f" ({row['set_done']} из {row['runs']})" if row['set_done'] else '')
+    spread = f"{row['set_best']}–{row['set_worst']}" if row['set_worst'] else f"от {row['set_best']}"
+    return f"{_fmt_day(row['set_S+'])} [{spread}]"
+
+
+def report_items(seeds: int, max_days: int, out: Callable[[str], None] = print, parallel: bool = True) -> dict:
+    """Второй заход: с находками, снаряжением и кузницей – до полного комплекта S+ на Stamina."""
+    bare = run_grid(seeds, max_days, parallel=parallel, items=False)
+    table = run_grid(seeds, max_days, parallel=parallel, items=True)
+    years = str(round(max_days / 365, 1)).replace('.', ',')
+
+    out('# Симулятор, второй заход: находки, кузница и комплект S+ на Stamina\n')
+    out(f'Повторов на клетку: {seeds}; предел – {max_days} дн. ({years} г.).\n')
+    out('## День, когда во всех шести слотах надеты S+ на Stamina: медиана [разброс]\n')
+    out('| Игрок (шагов в день) | ' + ' | '.join(s.label for s in STRATEGIES) + ' |')
+    out('|---|' + '---|' * len(STRATEGIES))
+    for player in PLAYERS:
+        out(f'| {player.label} | ' + ' | '.join(_fmt_set_cell(table[(player.key, s.key)]) for s in STRATEGIES) + ' |')
+
+    best = {p.key: _best_set(table, p) for p in PLAYERS}
+    out('\n## Дорога к комплекту: стратегия, которая собрала его раньше всех (медиана, дни)\n')
+    out('| Игрок | Стратегия | все слоты не ниже A | не ниже S | S+ | прогулка 30к при этой стратегии |')
+    out('|---|---|---|---|---|---|')
+    for player in PLAYERS:
+        row = table[(player.key, best[player.key].key)]
+        cells = [('не собрал' if row['set_' + label] is None else _fmt_day(row['set_' + label])) for label, _ in SET_LADDER]
+        cells.append(_fmt_cell(row))
+        out(f'| {player.label} | {best[player.key].label} | ' + ' | '.join(cells) + ' |')
+
+    out('\n## Прогулка 30к без снаряжения и с ним: стратегия, лучшая по 30к без снаряжения (медиана, дни)\n')
+    out('| Игрок | Стратегия | 30к без снаряжения | 30к со снаряжением | комплект S+ при этой стратегии |')
+    out('|---|---|---|---|---|')
+    for player in PLAYERS:
+        strategy = _best(bare, player)
+        key = (player.key, strategy.key)
+        out(f"| {player.label} | {strategy.label} | {_fmt_cell(bare[key])} | {_fmt_cell(table[key])} | "
+            f"{_fmt_set_cell(table[key])} |")
+
+    note = 'на день, когда комплект собран; кто не собрал – за всю игру; та же стратегия, что в «Дороге к комплекту»'
+    out(f'\n## Что тормозит комплект ({note})\n')
+    out('Заходы, когда пара для крафта была, а собрать её не вышло, – в среднем за игру, по причинам.\n')
+    out('| Игрок | найдено предметов | из них на Stamina в незакрытый слот | нужных продано из-за места | '
+        + ' | '.join(f'не собрал: {b}' for b in CRAFT_BLOCKS) + ' | из шести S+ собрано в кузнице |')
+    out('|---|---|---|---|' + '---|' * len(CRAFT_BLOCKS) + '---|')
+    for player in PLAYERS:
+        row = table[(player.key, best[player.key].key)]
+        found, useful = int(row['found'] or 0), int(row['useful'] or 0)
+        share = f' ({100 * useful / found:.0f}%)' if found else ''
+        forge = '–' if row['from_forge'] is None else f"{row['from_forge']:.0f}"
+        out(f"| {player.label} | {found} | {useful}{share} | {int(row['lost_space'] or 0)} | "
+            + ' | '.join(f"{row['craft_blocked'][b]:.0f}" for b in CRAFT_BLOCKS) + f' | {forge} |')
+
+    out(f'\n## Что игрок делал со снаряжением (медиана; {note})\n')
+    out('| Игрок | собрано в кузнице | ремонтов | пунктов качества починено | выручено с продажи | денег на руках | уровень персонажа | Stamina |')
+    out('|---|---|---|---|---|---|---|---|')
+    for player in PLAYERS:
+        row = table[(player.key, best[player.key].key)]
+        money = lambda v: f'{v or 0:,.0f} $'.replace(',', ' ')      # noqa: E731
+        out(f"| {player.label} | {int(row['crafted'] or 0)} | {int(row['repaired'] or 0)} | "
+            f"{int(row['repair_points'] or 0)} | {money(row['sold'])} | {money(row['set_money'])} | "
+            f"{int(row['set_level'] or 0)} | {int(row['set_stamina'] or 0)} |")
+
+    out(f'\n## Где игрок брал находки: сколько раз пройдена каждая прогулка (в среднем; {note})\n')
+    out('| Игрок | ' + ' | '.join(WALK_LABELS[w] for w in WALKS) + ' |')
+    out('|---|' + '---|' * len(WALKS))
+    for player in PLAYERS:
+        row = table[(player.key, best[player.key].key)]
+        out(f'| {player.label} | ' + ' | '.join(f"{row['walk_count'][w]:.0f}" for w in WALKS) + ' |')
+    return table
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description='Симулятор игры 2Walks: путь до прогулки 30к')
+    parser = argparse.ArgumentParser(description='Симулятор игры 2Walks: путь до прогулки 30к и до комплекта S+ на Stamina')
     parser.add_argument('--quick', action='store_true', help='быстрый прогон: 5 повторов вместо 20')
     parser.add_argument('--seeds', type=int, default=None, help='повторов на клетку (по умолчанию 20)')
     parser.add_argument('--days', type=int, default=1500, help='предел, дней')
+    parser.add_argument('--items', action='store_true',
+                        help='второй заход: находки, кузница, комплект S+ на Stamina')
     args = parser.parse_args()
     if (args.seeds is not None and args.seeds < 1) or args.days < 1:
         parser.error('--seeds и --days – целые от 1')
     _worker_init()                    # на случай, если что-то всё же попробует записать
-    report(args.seeds if args.seeds is not None else (5 if args.quick else 20), args.days)
+    seeds = args.seeds if args.seeds is not None else (5 if args.quick else 20)
+    (report_items if args.items else report)(seeds, args.days)
 
 
 if __name__ == '__main__':

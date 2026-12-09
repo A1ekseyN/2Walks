@@ -424,3 +424,360 @@ def test_every_strategy_runs_and_report_prints_all_tables(monkeypatch):
     assert sm._fmt_cell({'median': None, 'done': 3, 'runs': 20}) == 'не дошёл (3 из 20)'
     assert sm._fmt_cell({'median': 50.0, 'best': 40, 'worst': None}) == '50 дн. [от 40]'
 
+
+
+# ----- второй заход: находки, снаряжение, кузница -----
+
+def _item(item_type, grade='c-grade', char='stamina', quality=80.0, price=40):
+    from forge import GRADE_BONUS_VALUE
+    return {'item_name': [item_type], 'item_type': [item_type], 'grade': [grade], 'characteristic': [char],
+            'bonus': [GRADE_BONUS_VALUE[grade]], 'quality': [quality], 'price': [price]}
+
+
+def _isim(strategy='core', player=2, seed=0, days=30):
+    st = next(s for s in sm.STRATEGIES if s.key == strategy)
+    return _trained(sm.Sim(sm.PLAYERS[player], st, seed=seed, max_days=days, items=True))
+
+
+def test_finished_walk_gives_a_drop_by_the_game_and_the_item_is_worn(monkeypatch):
+    """Находку выдаёт настоящая функция игры; игрок сразу надевает подходящее."""
+    from drop import Drop_Item
+    calls = []
+
+    def fake_collect(self, hard, state, deferred_events=None):
+        calls.append((hard, deferred_events))
+        state.inventory.append(_item('helmet', 'b-grade'))
+
+    monkeypatch.setattr(Drop_Item, 'item_collect', fake_collect)
+    sim = _isim()
+    sim.day = 3
+    sim._buy('walk', 'walk_easy', sim.walk_cost('walk_easy'))
+    sim.now = sim.walk['end']
+    sim._finish_sessions()
+    assert calls == [('walk_easy', [])]                              # события игры в журнал не уходят
+    assert sim.result.found == 1 and sim.state.inventory == []
+    assert sim.state.equipment.head['grade'] == ['b-grade']
+    # В первом заходе находок нет вовсе.
+    bare = _trained(_sim())
+    bare._buy('walk', 'walk_easy', bare.walk_cost('walk_easy'))
+    bare.now = bare.walk['end']
+    bare._finish_sessions()
+    assert calls == [('walk_easy', [])] and bare.state.equipment.head is None
+
+
+def test_real_drops_fill_the_inventory_without_printing(capsys):
+    sim = _isim()
+    for _ in range(40):
+        sim._drop('walk_hard')
+    assert sim.result.found > 5
+    assert capsys.readouterr().out == ''                             # печать игры заглушена
+    from bonus import backpack_capacity
+    assert len(sim.state.inventory) < backpack_capacity(sim.state)   # место не переполнено
+    assert all(sim._keep(it) for it in sim.state.inventory)          # лишнее продано
+    assert sim.result.sold > 0 and sim.state.session_events == []
+
+
+def test_player_wears_stamina_first_then_better_grade_and_never_broken():
+    sim = _isim()
+    s = sim.state
+    weak, strong = _item('helmet', 'c-grade'), _item('helmet', 'a-grade')
+    other = _item('helmet', 's-grade', char='luck')
+    broken = _item('helmet', 's+grade', quality=0.0)
+    ring_a, ring_b, ring_c = _item('ring', 'b-grade'), _item('ring', 'c-grade'), _item('ring', 'a-grade', char='energy_max')
+    s.inventory.extend([weak, other, broken, strong, ring_a, ring_b, ring_c])
+    sim._dress()
+    assert s.equipment.head is strong                                # Stamina важнее грейда, сломанное не носит
+    assert s.equipment.finger_01 is ring_a and s.equipment.finger_02 is ring_b
+    assert s.equipment.neck is None
+    # Нет предмета на Stamina – в слот идёт запас энергии, а не пустота.
+    necklace = _item('necklace', 'b-grade', char='energy_max')
+    s.inventory.append(necklace)
+    sim._dress()
+    assert s.equipment.neck is necklace
+
+
+def test_tidy_sells_what_is_not_needed_and_keeps_room():
+    from bonus import backpack_capacity
+    sim = _isim()
+    s = sim.state
+    keep = _item('shoes', 'b-grade')
+    s.inventory.extend([keep, _item('shoes', 'a-grade', char='luck'), _item('backpack', 'c-grade', char='backpack_capacity')])
+    money = s.money
+    sim._tidy()
+    assert s.inventory == [keep] and s.money > money
+    # Инвентарь забит предметами на Stamina – уходят самые слабые одиночки, пары для крафта остаются.
+    s.inventory[:] = [_item('helmet', 'c-grade'), _item('helmet', 'c-grade')] + \
+                     [_item(t, g) for t in ('necklace', 't-shirt', 'shoes') for g in ('c-grade', 'b-grade', 'a-grade')]
+    assert len(s.inventory) >= backpack_capacity(s)
+    sim._tidy()
+    assert len(s.inventory) < backpack_capacity(s)
+    assert sum(1 for it in s.inventory if it['item_type'] == ['helmet']) == 2
+
+
+def test_forge_is_unlocked_first_then_crafts_a_pair_by_game_rules():
+    """Кузница закрыта – первым желанием становится её открыть. Открыта – пара
+    одинаковых предметов на Stamina собирается в следующий грейд по цене и за
+    время из игры; результат приходит по таймеру и сразу надевается."""
+    from forge import craft_duration, crafting_cost_effective
+    sim = _isim()
+    s = sim.state
+    s.inventory.extend([_item('helmet', 'b-grade', quality=60.0), _item('helmet', 'b-grade', quality=80.0),
+                        _item('shoes', 'c-grade', char='luck'), _item('shoes', 'c-grade', char='luck')])
+    assert sim._forge_locked() and sim._wishes()[0][:2] == ('skill', 'forge_steps_saving')
+    assert sim._forge_job() is False                                 # закрыта – ничего не делает
+    s.gym.forge_steps_saving = 1
+    assert not sim._forge_locked() and sim._wishes()[0][1] != 'forge_steps_saving'
+    steps, money, energy = crafting_cost_effective('b-grade', s)
+    before = (s.steps.can_use, s.money, s.energy)
+    assert sim._forge_job() is True
+    # Деньги: цена крафта минус выручка за пару на удачу, которую игрок заодно продал.
+    assert (before[0] - s.steps.can_use, before[2] - s.energy) == (steps, energy)
+    assert before[1] - s.money + sim.result.sold == pytest.approx(money) and sim.result.sold > 0
+    assert sim.forge['end'] - sim.now == pytest.approx(craft_duration('b-grade', s) / 60)
+    assert all(it['item_type'] != ['helmet'] for it in s.inventory) and s.equipment.head is None
+    assert sim._forge_job() is False                                 # кузница занята
+    sim.now = sim.forge['end']
+    sim._finish_sessions()
+    assert sim.forge is None and sim.result.crafted == 1
+    assert s.equipment.head['grade'] == ['a-grade'] and s.equipment.head['quality'] == [70.0]
+    assert sim._forge_job() is False                                 # больше собирать нечего
+
+
+def test_worn_item_wears_down_on_every_real_spend():
+    """Износ – как в игре: 100 000 шагов на дело снимают один пункт качества;
+    изнашивают и прогулка, и смена. В первом заходе износа нет."""
+    sim = _isim()
+    helmet = _item('helmet', 'a-grade', quality=50.0)
+    sim.state.equipment.head = helmet
+    sim._wear(100000)
+    assert helmet['quality'][0] == pytest.approx(49.0)
+    cost = sim.walk_cost('walk_easy')
+    sim._buy('walk', 'walk_easy', cost)
+    assert helmet['quality'][0] == pytest.approx(49.0 - cost['steps'] / 100000)
+    sim._recount_steps()
+    before, steps = helmet['quality'][0], sim.state.steps.can_use
+    assert sim._work() is True
+    sim._recount_steps()
+    assert helmet['quality'][0] == pytest.approx(before - (steps - sim.state.steps.can_use) / 100000)
+    bare = _trained(_sim())
+    other = _item('helmet', 'a-grade', quality=50.0)
+    bare.state.equipment.head = other
+    bare._buy('walk', 'walk_easy', bare.walk_cost('walk_easy'))
+    assert bare._work() is True and other['quality'] == [50.0]
+
+
+def test_repair_takes_the_item_out_of_the_slot_until_the_timer_ends():
+    """Ремонт – как в игре: ресурсы уходят сразу, предмет на всё время ремонта
+    забирается из слота (бонуса нет), качество прибавляется в конце. Слабое
+    и чужое не чинится; отложенное на главную покупку кузница не трогает."""
+    from forge import repair_cost_effective, repair_duration
+    sim = _isim()
+    s = sim.state
+    s.gym.forge_steps_saving = 1
+    helmet = _item('helmet', 'a-grade', quality=13.5)
+    spare = _item('helmet', 'c-grade', char='luck', quality=5.0)
+    s.equipment.head = helmet
+    s.equipment.foots = _item('shoes', 'c-grade', quality=3.0)               # слабое – не чиним
+    s.equipment.neck = _item('necklace', 's-grade', char='luck', quality=3.0)  # не Stamina – не чиним
+    s.inventory.append(spare)
+    s.steps.today, s.energy, s.money = 60000, 400, 5000.0
+    sim._recount_steps()
+    assert [it is helmet for it, _ in sim._forge_work()[0]] == [True]
+    steps_all, energy_all = s.steps.can_use, s.energy
+    assert sim._forge_job(reserve=steps_all, keep_energy=0) is False         # всё отложено – не чинит
+    assert sim._forge_job(reserve=0, keep_energy=energy_all) is False
+    one_energy = repair_cost_effective(1, s)[2]
+    assert sim._forge_job(reserve=0, keep_energy=energy_all - 4 * one_energy) is True
+    assert sim.forge['repair'] == 4 and sim.forge['item'] is helmet          # только на свободную энергию
+    assert s.energy == energy_all - 4 * one_energy
+    assert sim.forge['end'] - sim.now == pytest.approx(repair_duration(4, s) / 60)
+    assert helmet['quality'] == [13.5] and sim.result.repaired == 0          # качество – в конце
+    assert s.equipment.head is spare                                         # слот занят запасным
+    assert sim._forge_job() is False                                         # кузница занята
+    sim.now = sim.forge['end']
+    sim._finish_sessions()
+    assert helmet['quality'][0] == pytest.approx(17.5) and sim.result.repaired == 1
+    assert sim.result.repair_points == 4 and s.equipment.head is helmet and sim.forge is None
+    # Рюкзак тоже изнашивается и чинится.
+    s.equipment.back = _item('backpack', 'a-grade', char='backpack_capacity', quality=2.0)
+    s.steps.today, s.energy = 90000, 400
+    sim._recount_steps()
+    assert sim._forge_job() is True and s.equipment.back is None
+
+
+def test_forge_runs_from_a_login_after_the_wish_list():
+    sim = _isim(strategy='walk_now')
+    s = sim.state
+    s.gym.forge_steps_saving = 1
+    s.inventory.extend([_item('helmet', 'c-grade'), _item('helmet', 'c-grade')])
+    s.steps.today, s.energy = 30000, 60
+    sim._recount_steps()
+    sim._act(last=False)
+    assert sim.forge is not None and 'repair' not in sim.forge and sim.forge['item']['grade'] == ['b-grade']
+    # Пара есть, а кузница занята – это записано как причина.
+    s.inventory.extend([_item('shoes', 'c-grade'), _item('shoes', 'c-grade')])
+    sim.walk = None
+    sim._act(last=False)
+    assert sim.result.craft_blocked == {'кузница занята': 1}
+    sim.forge = None
+    s.steps.today, s.energy, s.money = 90000, 60, 0.0
+    sim._recount_steps()
+    assert sim._forge_job() is False and sim.result.craft_blocked['деньги'] == 1
+
+
+def test_broken_item_is_never_worn_and_worn_twin_protects_a_single():
+    from bonus import backpack_capacity
+    sim = _isim()
+    s = sim.state
+    s.inventory.append(_item('helmet', 's-grade', quality=0.0))
+    assert sim._dress() is True and s.equipment.head is None         # единственный шлем сломан – слот пуст
+    # Инвентарь полон: у шлема B пара надета – он остаётся, уходит одиночка слабее.
+    s.inventory.clear()
+    s.equipment.head = _item('helmet', 'b-grade')
+    twin = _item('helmet', 'b-grade', quality=10.0)
+    s.inventory.append(twin)
+    s.inventory.extend(_item(t, g) for t in ('necklace', 't-shirt', 'shoes') for g in ('b-grade', 'a-grade', 's-grade'))
+    assert len(s.inventory) >= backpack_capacity(s)
+    sim._tidy()
+    assert any(it is twin for it in s.inventory) and sim.result.lost_space >= 1
+
+
+def test_farming_stops_when_the_set_is_done_and_the_run_goes_on_to_30k():
+    sim = _isim(strategy='walk_save')
+    sim.state.adventure.counters.update({'walk_easy': 3, 'walk_normal': 3})
+    assert len([w for w in sim._wishes() if w[0] == 'walk']) == 3
+    sim.result.set_day['S+'] = 5
+    assert [w[1] for w in sim._wishes() if w[0] == 'walk'] == ['walk_hard']
+    # Полный прогон: 30к пройдена, комплекта нет – игра идёт до предела дней.
+    run = sm.Sim(sm.PLAYERS[5], next(s for s in sm.STRATEGIES if s.key == 'walk_save'),
+                 seed=0, max_days=70, items=True).run()
+    assert run.walk_day['walk_30k'] < 70 and 'S+' not in run.set_day and run.days == 70
+    assert run.crafted > 0 and run.found > run.useful > 0
+
+
+def test_summarize_counts_the_set_over_all_runs_and_takes_counters_at_the_set_day():
+    def res(i, done):
+        r = sm.Result('p', 's', i, 100, found=900, crafted=90, walk_count={'walk_easy': 500})
+        if done:
+            r.set_day = {'A': 5, 'S': 9, 'S+': 20 + i}
+            r.at_set = {'found': 100 + i, 'useful': 10, 'crafted': 30, 'repaired': 1, 'repair_points': 4.0,
+                        'sold': 50.0, 'lost_space': 2, 'craft_blocked': {'деньги': 4}, 'walk_count': {'walk_easy': 80},
+                        'money': 7.0, 'level': 3, 'stamina': 2, 'from_forge': 6}
+        return r
+
+    row = sm.summarize([res(i, i < 3) for i in range(4)])
+    assert row['set_S+'] == 21.5 and row['set_done'] == 3 and row['set_best'] == 20 and row['set_worst'] is None
+    assert row['found'] == 101.5 and row['crafted'] == 30                 # на день комплекта, а не за игру
+    assert row['walk_count']['walk_easy'] == (80 * 3 + 500) / 4
+    assert row['craft_blocked']['деньги'] == 3 and row['from_forge'] == 6
+    assert sm._fmt_set_cell(row) == '22 дн. [от 20]'
+    lone = sm.summarize([res(i, i < 1) for i in range(4)])
+    assert lone['set_S+'] is None and lone['set_done'] == 1 and lone['found'] == 900
+
+
+def test_items_report_puts_each_grid_into_its_own_column(monkeypatch):
+    monkeypatch.setattr(sm, 'PLAYERS', (sm.PLAYERS[5],))
+    monkeypatch.setattr(sm, 'STRATEGIES', sm.STRATEGIES[1:2])
+    key = (sm.PLAYERS[0].key, sm.STRATEGIES[0].key)
+
+    def fake_grid(seeds, max_days, parallel=True, items=False):
+        row = sm.summarize([sm.Result(key[0], key[1], 0, 300, walk_day={'walk_30k': 200 if items else 100})])
+        return {key: row}
+
+    monkeypatch.setattr(sm, 'run_grid', fake_grid)
+    lines: list[str] = []
+    sm.report_items(seeds=1, max_days=300, out=lines.append, parallel=False)
+    line = next(ln for ln in lines if '100 дн.' in ln)
+    assert line.index('100 дн.') < line.index('200 дн.')              # без снаряжения, затем с ним
+
+
+def test_set_ladder_is_recorded_and_finishes_the_game():
+    sim = _isim()
+    s = sim.state
+    sim.day = 12
+
+    def dress(grade, char='stamina', quality=80.0):
+        types = {'head': 'helmet', 'neck': 'necklace', 'torso': 't-shirt', 'finger_01': 'ring',
+                 'finger_02': 'ring', 'foots': 'shoes'}
+        for slot in sm.SET_SLOTS:
+            setattr(s.equipment, slot, _item(types[slot], grade, char=char, quality=quality))
+        sim._check_set()
+
+    assert set(sm.SET_SLOTS) == {'head', 'neck', 'torso', 'finger_01', 'finger_02', 'foots'}
+    dress('s+grade', char='luck')
+    assert sim.result.set_day == {}                                  # не та характеристика
+    dress('s+grade', quality=0.0)
+    assert sim.result.set_day == {}                                  # сломанное не считается
+    dress('a-grade')
+    assert sim.result.set_day == {'A': 12} and not sim._finished()
+    s.equipment.neck = _item('necklace', 'b-grade')
+    sim.day = 20
+    dress('s-grade')
+    assert sim.result.set_day == {'A': 12, 'S': 20}
+    sim.day = 31
+    dress('s+grade')
+    assert sim.result.set_day == {'A': 12, 'S': 20, 'S+': 31}
+    assert not sim._finished()                                       # комплект собран, но 30к ещё не пройдена
+    sim.result.walk_day['walk_30k'] = 40
+    assert sim._finished()
+
+
+def test_farm_walks_are_offered_from_far_to_near():
+    sim = _isim(strategy='walk_save')
+    sim.state.adventure.counters.update({'walk_easy': 3, 'walk_normal': 3})
+    walks = [w[1] for w in sim._wishes() if w[0] == 'walk']
+    assert walks == ['walk_hard', 'walk_normal', 'walk_easy']        # следующая по цепочке, затем за находками
+    for name in sm.WALKS:
+        sim.state.adventure.counters[name] = 3
+    assert [w[1] for w in sim._wishes() if w[0] == 'walk'] == list(reversed(sm.WALKS))
+    bare = _trained(_sim())
+    bare.state.adventure.counters.update({'walk_easy': 3, 'walk_normal': 3})
+    assert [w[1] for w in bare._wishes() if w[0] == 'walk'] == ['walk_hard']
+
+
+def test_items_run_is_repeatable_leaves_global_random_alone_and_stays_in_trial_mode(monkeypatch):
+    import random
+
+    import history
+    import settings
+    seen = []
+    monkeypatch.setattr(history, 'log_event', lambda *a, **k: seen.append(settings.dry_run))
+    monkeypatch.setattr(settings, 'dry_run', False)
+    random.seed(12345)
+    state = random.getstate()
+    a = sm.Sim(sm.PLAYERS[5], sm.STRATEGIES[3], seed=1, max_days=60, items=True).run()
+    assert random.getstate() == state                                # общий генератор не тронут
+    b = sm.Sim(sm.PLAYERS[5], sm.STRATEGIES[3], seed=1, max_days=60, items=True).run()
+    assert (a.walk_day, a.found, a.crafted, a.sold, a.money, a.set_day) == \
+           (b.walk_day, b.found, b.crafted, b.sold, b.money, b.set_day)
+    assert a.found > 10
+    assert seen and all(seen)                                        # игра звала журнал – только в пробном режиме
+    assert settings.dry_run is False                                 # и режим возвращён, как был
+
+
+def test_items_report_prints_all_tables(monkeypatch):
+    monkeypatch.setattr(sm, 'PLAYERS', (sm.PLAYERS[5],))
+    monkeypatch.setattr(sm, 'STRATEGIES', sm.STRATEGIES[1:3])
+    lines: list[str] = []
+    table = sm.report_items(seeds=1, max_days=25, out=lines.append, parallel=False)
+    text = '\n'.join(lines)
+    for header in ('S+ на Stamina', 'Дорога к комплекту', 'Прогулка 30к без снаряжения и с ним',
+                   'Что тормозит комплект', 'Что игрок делал со снаряжением', 'Где игрок брал находки'):
+        assert header in text
+    assert text.count('| около 20 тыс.') == 6 and 'не собрал' in text
+    assert sum(table[(sm.PLAYERS[0].key, sm.STRATEGIES[0].key)]['walk_count'].values()) > 0
+    row = table[(sm.PLAYERS[0].key, sm.STRATEGIES[0].key)]
+    assert row['found'] > 0 and row['set_S+'] is None and row['set_done'] == 0
+    assert sm._fmt_set_cell({'set_S+': None, 'set_done': 2, 'runs': 10}) == 'не собрал (2 из 10)'
+    assert sm._fmt_set_cell({'set_S+': 400.0, 'set_best': 300, 'set_worst': 500}) == '400 дн. (13 мес.) [300–500]'
+
+
+def test_best_set_strategy_prefers_finished_then_furthest():
+    player = sm.PLAYERS[0]
+    table = {(player.key, st.key): {'set_A': None, 'set_S': None, 'set_S+': None, 'median': None}
+             for st in sm.STRATEGIES}
+    table[(player.key, 'core')].update(set_A=200, set_S=600)
+    table[(player.key, 'wide')].update(set_A=100)
+    assert sm._best_set(table, player).key == 'core'
+    table[(player.key, 'money')].update(set_A=300, set_S=700, **{'set_S+': 1200})
+    assert sm._best_set(table, player).key == 'money'
