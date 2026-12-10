@@ -110,6 +110,16 @@ def _type_weights(state: GameState) -> dict[str, float]:
     return weights
 
 
+def type_probabilities(state: GameState) -> dict[str, float]:
+    """Шанс каждого типа предмета при находке, доли 0..1 (сумма 1) – те же веса,
+    по которым `item_type` выбирает тип. От прогулки не зависит: только от
+    удачи и от того, какие предметы уже есть (см. `_type_weights`). Для показа
+    в окне прогулки (0.3.0h)."""
+    weights = _type_weights(state)
+    total = sum(weights.values())
+    return {t: (w / total if total > 0 else 0.0) for t, w in weights.items()}
+
+
 def compute_grade_probabilities(adventure_name: str, state: GameState) -> dict[str, float]:
     """4.29-replacement (0.2.4f) — аналитическая вероятность каждого грейда
     для приключения с учётом current_luck. Pure (без рандома).

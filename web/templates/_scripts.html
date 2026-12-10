@@ -41,6 +41,29 @@
         return parts.join(" ");
     }
 
+    // Короткая запись для узких карточек сессий на главном нового интерфейса
+    // (0.3.0h): «8д 16:01:05» – только дни, без недель и месяцев, чтобы таймер
+    // входил в одну строку половинной карточки (выбор владельца); от 10 дней –
+    // без секунд («23д 15:50»), от 100 – «365д 23ч» (добавлено, чтобы влезало). Только
+    // там: окно сессии, экраны локаций и консольная игра показывают полную
+    // запись (`formatRemaining` ↔ `functions_02.format_timedelta`).
+    function formatRemainingShort(seconds) {
+        if (seconds <= 0) return "0:00:00";
+        let total = Math.floor(seconds);
+        const d = Math.floor(total / _SEC_DAY); total %= _SEC_DAY;
+        const h = Math.floor(total / _SEC_HOUR); total %= _SEC_HOUR;
+        const m = Math.floor(total / _SEC_MINUTE);
+        const s = total % _SEC_MINUTE;
+        const mm = String(m).padStart(2, "0");
+        // Чем больше дней, тем грубее хвост – строка не длиннее «9д 23:59:59».
+        if (d >= 100) return `${d}д ${h}ч`;
+        if (d >= 10) return `${d}д ${h}:${mm}`;
+        const clock = `${h}:${mm}:${String(s).padStart(2, "0")}`;
+        return d > 0 ? `${d}д ${clock}` : clock;
+    }
+    // Тот же порог, что у `.sessions-compact` в v2/app.css: править оба.
+    const _compactCards = window.matchMedia("(max-width: 899px)");
+
     function tickEnergy() {
         // Energy auto-regen на клиенте (0.2.1c).
         // Сервер отдаёт data-energy (текущее), data-energy-max, data-energy-stamp
@@ -73,8 +96,12 @@
         // Текстовые таймеры (HH:MM:SS до конца сессии).
         document.querySelectorAll("[data-end-ts]").forEach(el => {
             const endTs = parseFloat(el.dataset.endTs);
+            if (Number.isNaN(endTs)) return;                 // пустое значение – не рисуем «NaN:NaN:NaN»
             const remaining = endTs - now;
-            el.textContent = formatRemaining(remaining);
+            // Только таймер самой карточки (.session-timer): окна сессий лежат в том
+            // же блоке .sessions-compact, но показывают полную запись.
+            const short = _compactCards.matches && el.closest(".sessions-compact .session-timer");
+            el.textContent = short ? formatRemainingShort(remaining) : formatRemaining(remaining);
             if (remaining <= 0) {
                 el.classList.add("timer-finished");
                 el.classList.remove("timer-active");

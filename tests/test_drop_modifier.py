@@ -195,3 +195,20 @@ def test_mc_base_distribution_no_luck():
     assert mc['backpack'] == pytest.approx(0.05, abs=0.015)
     for t in ('ring', 'necklace', 'helmet', 'shoes', 't-shirt'):
         assert mc[t] == pytest.approx(0.19, abs=0.02)
+
+
+def test_type_probabilities_are_the_item_type_weights():
+    """0.3.0h: `type_probabilities` (строка «Какой предмет выпадет» в окне
+    прогулки) – доли тех же весов, по которым `item_type` выбирает тип."""
+    from drop import _type_weights, type_probabilities
+    for state in (_example1_state(), _example2_state(), GameState.default_new_game()):
+        weights = _type_weights(state)
+        probs = type_probabilities(state)
+        total = sum(weights.values())
+        assert probs == pytest.approx({t: w / total for t, w in weights.items()})
+        assert sum(probs.values()) == pytest.approx(1.0)
+    mc = _mc_distribution(_example1_state())
+    probs = type_probabilities(_example1_state())
+    for t, share in probs.items():
+        assert mc.get(t, 0.0) == pytest.approx(share, abs=0.02)
+

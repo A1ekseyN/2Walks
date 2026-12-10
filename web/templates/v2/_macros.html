@@ -62,7 +62,7 @@
             <span class="clock">{{ mini("🕑") }}</span>
             {% if s.finished %}<span class="timer-finished">Завершено</span>
             {% elif s.end_ts %}<span data-end-ts="{{ s.end_ts }}" class="timer-active">…</span>
-            {% else %}–{% endif %}
+            {% else %}<span class="timer-none">–</span>{% endif %}
             {# Процент выполнения — справа от таймера. Число обновляет общий JS
                (тот же селектор, что двигает полосу), формат — два знака. #}
             {% if s.start_ts and s.end_ts %}

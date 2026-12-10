@@ -411,29 +411,53 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
 .session .bar { background: #a9c3e6; }
 .session progress.bar::-webkit-progress-bar { background: #a9c3e6; }
 .timer-finished { color: #c2410c; }
-/* Две и больше сессий — в два столбца и без картинки (значок уходит в
-   заголовок), чтобы плитки локаций остались на экране телефона. На широком экране высота
+/* Две и больше сессий — в два столбца, картинка квадратом в правом верхнем углу (0.3.0h),
+   чтобы плитки локаций остались на экране телефона. На широком экране высота
    не ограничена — там карточки остаются обычными. */
-@media (max-width: 899px) {
+@media (max-width: 899px) {   /* тот же порог – в `_compactCards` (_scripts.html): править оба */
     .sessions-compact { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-    .sessions-compact .session { min-height: 0; border-radius: 18px; }
-    .sessions-compact .session-art { display: none; }
-    /* Значка в заголовке компактной карточки нет (0.2.9d, решение владельца):
-       он дублировал картинку плитки той же локации прямо под карточками. */
-    .sessions-compact .session-body { padding: 8px 12px 10px; }
-    .sessions-compact .session-title { font-size: 13px; min-height: 2.4em; }
-    .sessions-compact .session-sub { font-size: 12px; }
-    /* Длинный таймер («1 нед 2 д 3:42:10») в половинной карточке переносится по пробелам. */
+    .sessions-compact .session { position: relative; min-height: 0; border-radius: 18px; }
+    /* Картинка – маленький скруглённый квадрат в правом верхнем углу, рядом с
+       названием (0.3.0h, выбор владельца: сцена видна целиком и не отнимает
+       места у времени; вариант «фоном слева» пробовали – главное в кадре
+       попадало в зону, где картинка гаснет). Высоту карточки не меняет. */
+    .sessions-compact .session-art {
+        position: absolute; top: 7px; right: 7px; z-index: 1;
+        flex: none; width: 42px; height: 42px; border-radius: 12px; overflow: hidden;
+        box-shadow: 0 0 0 2px #fff, 0 2px 6px rgba(12, 40, 95, 0.25);
+    }
+    .sessions-compact .session-art > span { font-size: 26px; }      /* картинки нет – запасной эмодзи */
+    /* Сетка в три ряда: название; таймер одной строкой; полоса и процент справа от
+       неё. `.session-timer` «растворён» (display: contents) – его дети встают прямо
+       в сетку, поэтому ряды заданы явно: иначе процент (он в разметке раньше
+       полосы) занял бы свой ряд, а полоса ушла бы на следующий. */
+    .sessions-compact .session-body {
+        position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center; column-gap: 6px; padding: 8px 10px 9px 12px;
+    }
+    /* Название не заходит под картинку. */
+    .sessions-compact .session-title { grid-column: 1 / -1; grid-row: 1; font-size: 13px; padding-right: 46px; }
     .sessions-compact .session-title-2 { display: block; }
+    .sessions-compact .session-sub { font-size: 12px; }
+    .sessions-compact .session-timer { display: contents; }
+    .sessions-compact .session-timer .clock { display: none; }
+    .sessions-compact .session-timer > [data-end-ts],
+    .sessions-compact .session-timer > .timer-finished,
+    .sessions-compact .session-timer > .timer-none {
+        grid-column: 1 / -1; grid-row: 2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        /* Около 15 px на экране 393 и 13 на 340. Самая длинная строка короткой записи –
+           «9д 23:59:59» – обязана входить целиком и на 340 (проверять в браузере). */
+        font-size: clamp(12px, 3.8vw, 16px); font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1.2;
+    }
+    .sessions-compact .session .bar { grid-column: 1; grid-row: 3; height: 8px; margin-top: 3px; }
+    .sessions-compact .session-pct { grid-column: 2; grid-row: 3; font-size: 11px; margin: 0; }
+    /* Три правила ниже – без `.sessions-compact`: действуют на любую карточку сессии
+       на узком экране (так с 01.12.2026; см. TASKS 6.56). */
 .session-kind, .session-sub { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .session-sub { font-size: 14px; font-weight: 700; color: var(--muted); }
 .session-timer { font-size: clamp(15px, 4.6vw, 19px); }
-    .sessions-compact .session-timer > * { min-width: 0; white-space: normal; }
     /* Нечётная последняя карточка (3 сессии) — на всю ширину, без пустой ячейки. */
     .sessions-compact .session:nth-of-type(odd):last-of-type { grid-column: 1 / -1; }
-    .sessions-compact .session-timer .clock { display: none; }
-    .sessions-compact .session-pct { font-size: 12px; }
-    .sessions-compact .session .bar { height: 8px; margin-top: 4px; }
 }
 
 /* ---------- Плитки локаций ---------- */
@@ -563,13 +587,17 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
 /* Панель — карточка с содержимым экрана. */
 .panel { padding: 14px 16px; margin-top: 12px; }
 .panel-title { margin: 0 0 10px; font-size: 17px; font-weight: 800; }
-.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+/* Столбцы – по ширине своего текста, а не поровну (0.3.0h, выбор владельца):
+   «15д 12ч [372ч]» шире трети карточки, а «Ставке» хватает половины столбца.
+   Если не входит и так (узкий экран + смена от 100 дней) – столбцы сжимаются
+   и текст уходит в многоточие, за край карточки не вылезает. */
+.facts { display: flex; justify-content: space-between; gap: 6px; }
 /* Три факта активной смены: каждая колонка по центру (раньше текст был
    прижат влево и строка выглядела сдвинутой — замечание владельца, 0.2.9a).
    Число на узком экране чуть уменьшается, чтобы «2д 7ч [55]» и «1 234.56 $»
    помещались без многоточия. */
-.fact { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; text-align: center; }
-.fact span { font-size: 12px; font-weight: 800; color: var(--muted); }
+.fact { display: flex; flex: 0 1 auto; flex-direction: column; align-items: center; gap: 2px; min-width: 0; text-align: center; }
+.fact span { max-width: 100%; font-size: 12px; font-weight: 800; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fact b { max-width: 100%; font-size: clamp(13px, 3.9vw, 17px); font-weight: 900; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hint { margin: 0; font-size: 14px; font-weight: 700; color: var(--muted); }
 /* Жёлтая плашка-предупреждение — с тенью-«подставкой» в тон (0.2.9a, просьба владельца). */
@@ -1211,6 +1239,15 @@ button.map-node { margin: 0; padding: 0; border: 0; background: none; font: inhe
 .map-node-home .map-dot-icon img { width: 30px; height: 30px; object-fit: contain; border-radius: 0; }
 .map-node-home:active .map-dot { transform: translateY(2px); box-shadow: 0 1px 3px rgba(20, 36, 74, 0.45); }
 .map-node.is-locked .map-dot { background: #d9dde6; border-color: #eef0f4; box-shadow: 0 2px 6px rgba(20, 36, 74, 0.3); font-size: 15px; }
+/* Закрытая прогулка (0.3.0h, выбор владельца): картинка места серая и светлая –
+   видно, что ждёт дальше; замок – кружком на правом верхнем углу, там же, где у
+   пройденных стоит галочка (закрытой она не положена). Без картинки – серый блок. */
+.map-node.is-locked .map-dot img, .walk-locked .vac-art img { filter: grayscale(1) contrast(0.8) brightness(1.15); }
+.map-lock {
+    position: absolute; top: -6px; left: calc(50% + 11px); z-index: 2;
+    width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+    background: #fff; font-size: 12px; line-height: 1; box-shadow: 0 1px 3px rgba(20, 36, 74, 0.45);
+}
 /* Цена в подписи точки: значок шагов перед числом; зелёная — шагов хватает,
    красная — нет. Батарея после цены — не хватает энергии. */
 .map-price { white-space: nowrap; }
@@ -1271,7 +1308,10 @@ body.map-open .resbar { position: sticky; top: 8px; }
 /* Обложка: широкая картинка места, название — поверх неё. */
 /* Тень как у плашек внутри карточек: «подставка» в тон + мягкая. */
 .adv-cover { position: relative; border-radius: 14px; overflow: hidden; margin-bottom: 4px; box-shadow: 0 3px 0 #cdbf9c, 0 7px 14px rgba(60, 46, 14, 0.28); }
-.adv-cover img { display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: cover; }
+/* Обложка невысокая (11:4 вместо 3:2 картинки, 0.3.0h): с ней в окно на экране
+   393×705 входит строка «Какой предмет выпадет» и кнопка «Начать» без прокрутки. */
+.adv-cover img { display: block; width: 100%; aspect-ratio: 11 / 4; object-fit: cover; object-position: center 62%; }
+.adv-done { position: absolute; top: 8px; right: 8px; padding: 2px 9px; border-radius: 999px; background: rgba(255, 255, 255, 0.88); color: var(--ink); font-size: 12px; font-weight: 800; box-shadow: 0 1px 3px rgba(20, 36, 74, 0.35); }
 .adv-cover .panel-title {
     position: absolute; left: 0; right: 0; bottom: 0; margin: 0; padding: 26px 12px 9px;
     color: #fff; background: linear-gradient(transparent, rgba(10, 20, 50, 0.8)); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
@@ -1304,7 +1344,12 @@ body.map-open .resbar { position: sticky; top: 8px; }
     padding: 10px 14px 10px 10px;
     opacity: 0.72;
 }
-.walk-locked .vac-art { background: #ddd6c4; font-size: 24px; }
+.walk-locked .vac-art { position: relative; background: #ddd6c4; font-size: 24px; }
+.walk-lock {
+    position: absolute; right: 3px; bottom: 3px; width: 20px; height: 20px; border-radius: 50%;
+    display: grid; place-items: center; background: #fff; font-size: 11px; line-height: 1;
+    box-shadow: 0 1px 3px rgba(20, 36, 74, 0.45);
+}
 .walk-bar { font-size: 17px; line-height: 1; letter-spacing: 2px; color: var(--ink); }
 .walk-hint { white-space: normal !important; }
 .walk-form { margin: 0; }
@@ -1343,6 +1388,26 @@ body.map-open .resbar { position: sticky; top: 8px; }
 .odds-total { background: #e6dcc0; }
 .odds-total .odds-name { color: var(--ink); }
 .odds-note { margin: 0; font-size: 12.5px; }
+/* Число заходов – жирным и тёмным: в сером тексте подсказки обычный жирный не выделялся. */
+.odds-note b { font-weight: 900; }
+.odds-note b:not(.cmp-up) { color: var(--ink); }
+/* «Какой предмет выпадет» (0.3.0h): шесть типов в ряд, значок и процент; тип с
+   самым высоким шансом – в жёлтой рамке. */
+.types { padding: 8px 6px 9px; border-radius: 14px; background: #efe7d3; box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12); }
+.types-h { margin: 0 4px 6px; font-size: 13px; font-weight: 800; color: var(--muted); }
+.types-g { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; }
+.ty { display: grid; justify-items: center; gap: 1px; padding: 4px 0 3px; border-radius: 10px; min-width: 0; }
+.ty img { width: 28px; height: 28px; object-fit: contain; }
+.ty-emoji { font-size: 22px; line-height: 28px; }
+/* Под значком по центру стоят ЦИФРЫ, а знак «%» висит справа от них и в
+   центровке не участвует: у строки «15.5%» знак легче цифр, и число на глаз
+   казалось сдвинутым влево от значка (замечание владельца), хотя по пикселям
+   стояло ровно. Цифры обычные, не табличные – у табличных слева от «1» пусто. */
+.ty b { position: relative; font-size: clamp(10.5px, 3.05vw, 12px); font-weight: 900; letter-spacing: -0.01em; white-space: nowrap; }
+.ty-pct { position: absolute; left: 100%; bottom: 0; margin-left: 1px; font-style: normal; font-size: 0.82em; font-weight: 800; color: var(--muted); }
+/* В раскрытой строке списка блоки идут подряд без общего зазора (в окне его даёт сетка). */
+.vac-open .types { margin-top: 10px; }
+.ty-top { background: #fff; box-shadow: 0 0 0 2px var(--gold), 0 2px 5px rgba(60, 46, 14, 0.2); }
 .adv-odds { display: grid; gap: 10px; }
 .adv-odds > * { margin: 0; }
 .odd b { font-size: 11px; font-weight: 800; color: var(--muted); white-space: nowrap; }

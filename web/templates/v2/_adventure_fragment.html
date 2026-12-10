@@ -27,7 +27,7 @@
     </li>
     {% endfor %}
 </ul>
-{% if w.odds.note %}<p class="hint odds-note">{{ w.odds.note }}</p>{% endif %}
+{% if w.odds.bonus %}<p class="hint odds-note">Бонус за <b>{{ w.odds.bonus.count }}</b> {{ w.odds.bonus.word }}{% if w.odds.bonus.gain %}: <b class="cmp-up">+{{ w.odds.bonus.gain }}%</b>{% endif %}</p>{% endif %}
 {% endif %}
 {%- endmacro %}
 
@@ -36,6 +36,24 @@
 {% include "v2/_notices.html" %}
 
 {% set a = v2.adventure %}
+
+{# Какой предмет выпадет: шанс каждого типа при находке (0.3.0h). Одинаковая у
+   всех прогулок – тип зависит от удачи и снаряжения, не от места. #}
+{% macro drop_types(types) -%}
+{% if types %}
+<div class="types">
+    <div class="types-h">Какой предмет выпадет</div>
+    <div class="types-g">
+        {% for t in types %}
+        <span class="ty{% if t.top %} ty-top{% endif %}" title="{{ t.label }}">
+            {% if t.img %}<img src="{{ t.img }}" alt="">{% else %}<span class="ty-emoji" aria-hidden="true">{{ t.emoji }}</span>{% endif %}
+            <span class="sr-only">{{ t.label }}{% if t.top %}, вероятнее всего{% endif %}: </span><b>{{ t.pct }}<i class="ty-pct">%</i></b>
+        </span>
+        {% endfor %}
+    </div>
+</div>
+{% endif %}
+{%- endmacro %}
 
 {% set map_block %}
 {# Карта приключений: фон-картинка и точки прогулок поверх (координаты в
@@ -62,14 +80,14 @@
         {% if a.active %}
         <span class="map-node {{ cls }}" style="left: {{ n.x }}%; top: {{ n.y }}%"
               title="{{ n.title }}{% if n.locked %} – закрыто{% endif %}">
-            <span class="map-dot">{% if n.locked %}<span aria-hidden="true">🔒</span>{% elif n.img %}<img src="{{ n.img }}" alt="">{% else %}<span aria-hidden="true">{{ n.emoji }}</span>{% endif %}</span>
+            <span class="map-dot">{% if n.img %}<img src="{{ n.img }}" alt="">{% elif n.locked %}<span aria-hidden="true">🔒</span>{% else %}<span aria-hidden="true">{{ n.emoji }}</span>{% endif %}</span>{% if n.locked and n.img %}<span class="map-lock" aria-hidden="true">🔒</span>{% endif %}
             {% if n.check %}<span class="map-check map-check-{{ n.check.kind }}" aria-hidden="true">✓</span>{% endif %}
             {{ map_label(n) }}
         </span>
         {% else %}
         <button type="button" class="map-node {{ cls }}" data-map-pick="{{ n.name }}" aria-pressed="false"
                 style="left: {{ n.x }}%; top: {{ n.y }}%" aria-label="{{ n.title }}{% if n.locked %} – закрыто{% elif n.check %} – {{ n.check.text }}{% endif %}{% if n.steps_ok is sameas false %}, не хватает шагов{% endif %}{% if n.short_energy %}, не хватает энергии{% endif %}">
-            <span class="map-dot">{% if n.locked %}<span aria-hidden="true">🔒</span>{% elif n.img %}<img src="{{ n.img }}" alt="">{% else %}<span aria-hidden="true">{{ n.emoji }}</span>{% endif %}</span>
+            <span class="map-dot">{% if n.img %}<img src="{{ n.img }}" alt="">{% elif n.locked %}<span aria-hidden="true">🔒</span>{% else %}<span aria-hidden="true">{{ n.emoji }}</span>{% endif %}</span>{% if n.locked and n.img %}<span class="map-lock" aria-hidden="true">🔒</span>{% endif %}
             {% if n.check %}<span class="map-check map-check-{{ n.check.kind }}" aria-hidden="true">✓</span>{% endif %}
             {{ map_label(n) }}
         </button>
@@ -97,6 +115,9 @@
                 <div class="adv-cover">
                     <img src="{{ w.img_wide }}" alt="" loading="lazy">
                     <h2 class="panel-title">{% if w.locked %}<span aria-hidden="true">🔒</span> {% endif %}{{ w.label }}</h2>
+                    {# Счётчик прохождений – плашкой на обложке, а не отдельной строкой
+                       (0.3.0h): место под строку «Какой предмет выпадет». #}
+                    {% if not w.locked %}<span class="adv-done">Пройдено раз: <b>{{ w.done_count }}</b></span>{% endif %}
                 </div>
                 {% else %}
                 <h2 class="panel-title">{% if w.locked %}<span aria-hidden="true">🔒</span> {% endif %}{{ w.label }}</h2>
@@ -114,7 +135,8 @@
                     <span>{{ ui.mini("🕑") }} {{ format_minutes(w.cost_time_min) }}</span>
                 </span>
                 {{ odds_rows(w) }}
-                <p class="hint walk-done">Пройдено раз: <b>{{ w.done_count }}</b></p>
+                {{ drop_types(a.types) }}
+                {% if not w.img_wide %}<p class="hint walk-done">Пройдено раз: <b>{{ w.done_count }}</b></p>{% endif %}
                 {% if w.can_afford %}
                 <form hx-post="/web/adventure/start" hx-target="#status-bar" hx-swap="innerHTML" class="walk-form">
                     <input type="hidden" name="adv_name" value="{{ w.name }}">
@@ -187,7 +209,8 @@
         {% for w in a.walks %}
         {% if w.locked %}
         <div class="card walk-locked">
-            <span class="vac-art"><span aria-hidden="true">🔒</span></span>
+            {# Закрытая прогулка: серая картинка места и замок в углу – как точка на карте (0.3.0h). #}
+            <span class="vac-art">{% if w.img %}<img src="{{ w.img }}" alt=""><span class="walk-lock" aria-hidden="true">🔒</span>{% else %}<span aria-hidden="true">🔒</span>{% endif %}</span>
             <span class="vac-body">
                 <span class="vac-title">{{ w.label }}</span>
                 <span class="vac-rates">
@@ -218,6 +241,7 @@
             </summary>
             <div class="vac-open">
                 {{ odds_rows(w) }}
+                {{ drop_types(a.types) }}
                 <p class="hint walk-done">Пройдено раз: <b>{{ w.done_count }}</b></p>
                 {% if w.can_afford %}
                 <form hx-post="/web/adventure/start" hx-target="#status-bar" hx-swap="innerHTML" class="walk-form">

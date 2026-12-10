@@ -2043,10 +2043,44 @@ def _v2_adventure_odds(state, name: str) -> Optional[dict]:
         return None
     rows.append(row("Любой предмет", 1.0 - float(plain.get("nothing", 0.0)),
                     1.0 - float(current.get("nothing", 0.0)), total=True))
-    note = ""
+    # Подпись под шансами: «Бонус за 2 пустых захода: +14.43%» (0.3.0h, просьба
+    # владельца: «Бонус» с большой, число жирным). Прибавка – разница ПОКАЗАННЫХ
+    # чисел итоговой строки «Любой предмет» (оба уже округлены до сотых): считать
+    # от неокруглённых нельзя – подпись расходилась бы со строкой на 0.01.
+    bonus = None
     if any(r["boosted"] for r in rows):
-        note = f'бонус за {count} {_ru_plural(count, "пустой заход", "пустых захода", "пустых заходов")}'
-    return {"rows": rows, "note": note}
+        shown_before = round((1.0 - float(plain.get("nothing", 0.0))) * 100, 2)
+        shown_after = round((1.0 - float(current.get("nothing", 0.0))) * 100, 2)
+        gain = shown_after - shown_before
+        bonus = {"count": count,
+                 "word": _ru_plural(count, "пустой заход", "пустых захода", "пустых заходов"),
+                 "gain": f"{gain:.2f}" if rows[-1]["boosted"] and gain >= 0.005 else ""}
+    return {"rows": rows, "bonus": bonus}
+
+
+def _v2_drop_types(state) -> list[dict]:
+    """Строка «Какой предмет выпадет» в окне прогулки (0.3.0h, выбор владельца):
+    шанс каждого типа предмета при находке. Одинаковая у всех прогулок – тип от
+    прогулки не зависит (`drop.type_probabilities`). Порядок – как у групп
+    инвентаря, чтобы значок всегда стоял на своём месте. `top` – у типа с самым
+    высоким шансом, только если он один (при удаче 0 пять типов равны – рамки нет)."""
+    from drop import type_probabilities
+    probs = type_probabilities(state)
+    rows = []
+    for item_type, emoji, label in _ITEM_TYPE_GROUP_LABELS:
+        if item_type not in probs:
+            continue
+        rows.append({"type": item_type, "emoji": emoji, "label": label,
+                     "img": _v2_asset(f"item-{item_type}"),
+                     "pct": f"{probs[item_type] * 100:.1f}", "top": False})
+    # Лидер – по ПОКАЗАННЫМ числам: два типа с одинаковым «18.6» не должны
+    # отличаться рамкой из-за разницы в сотых.
+    if rows:
+        best = max(float(r["pct"]) for r in rows)
+        leaders = [r for r in rows if float(r["pct"]) == best]
+        if len(leaders) == 1:
+            leaders[0]["top"] = True
+    return rows
 
 
 def _build_v2_adventure_view(state, context: dict) -> dict:
@@ -2065,7 +2099,8 @@ def _build_v2_adventure_view(state, context: dict) -> dict:
             check=_v2_walk_check(adv["name"], state.adventure.counters.get(adv["name"], 0), bool(adv["locked"])),
             # Имя — из фиксированного списка `_ADVENTURE_DISPLAY`, не из сейва.
             img=_v2_asset(f'adventure-{adv["name"]}'),
-            # Широкая картинка места (3:2) — обложка карточки прогулки.
+            # Широкая картинка места (файл 3:2) — обложка окна прогулки; с 0.3.0h
+            # показывается полосой 11:4 (обрезка сверху и снизу — см. `.adv-cover img`).
             img_wide=_v2_asset(f'adventure-{adv["name"]}-wide'),
             # Нехватка шагов коротко — для строки цены в окне: «27 300 (−25.7к)».
             missing_steps_short=_v2_short_steps(int((adv.get("missing") or {}).get("steps") or 0)),
@@ -2108,6 +2143,7 @@ def _build_v2_adventure_view(state, context: dict) -> dict:
             "check": _v2_walk_check(w["name"], w["done_count"], bool(w["locked"])),
         })
     view: dict = {"active": bool(base["active"]), "walks": walks, "journey": None, "current": None,
+                  "types": _v2_drop_types(state),
                   "map": {"img": map_img, "nodes": nodes,
                           # `drawn` — домик уже есть на картинке: значок не рисуем.
                           "home": {"x": home[0], "y": home[1], "drawn": raster},

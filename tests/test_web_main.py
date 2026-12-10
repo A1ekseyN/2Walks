@@ -11052,6 +11052,102 @@ def test_v2_triumphs_section_order_follows_catalog():
     assert names('energy') == ['Workhorse', 'Disciplined', 'Pathfinder', 'Endurance']
 
 
+def test_v2_locked_walk_shows_its_picture_with_a_lock(tmp_path, monkeypatch):
+    """0.3.0h: закрытая прогулка – картинка места (серой её делает CSS) и замок
+    в углу, на карте и в списке; без картинки – прежний блок с одним замком."""
+    import web.main as wm
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    _setup_state(state)
+    hdr = {"X-2Walks-UI": "v2:adventure"}
+    with TestClient(app) as client:
+        bare = client.get("/status", headers=hdr).text
+        assert 'class="map-lock"' not in bare and 'class="walk-lock"' not in bare
+        monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+        # Без картинки – прежний замок ВНУТРИ квадрата, и на карте, и в списке.
+        bare_node = bare.split('data-map-pick="walk_hard"', 1)[1].split('</button>', 1)[0]
+        assert '🔒' in bare_node.split('class="map-dot"', 1)[1].split('map-label', 1)[0]
+        assert '🔒' in bare.split('class="card walk-locked"')[1].split('class="vac-body"', 1)[0]
+        (tmp_path / "adventure-walk_hard.webp").write_bytes(b"x")
+        (tmp_path / "adventure-walk_easy.webp").write_bytes(b"x")      # открытая: картинка есть, замка нет
+        (tmp_path / "adventure-walk_hard-wide.webp").write_bytes(b"x")
+        body = client.get("/status", headers=hdr).text
+    assert body.count('class="map-lock"') == 1 and body.count('class="walk-lock"') == 1
+    open_node = body.split('data-map-pick="walk_easy"', 1)[1].split('</button>', 1)[0]
+    assert 'adventure-walk_easy.webp' in open_node and 'map-lock' not in open_node
+    # У закрытой прогулки с обложкой счётчика прохождений на обложке нет.
+    locked_pane = body.split('data-map-pane="walk_hard"', 1)[1].split('data-map-pane=', 1)[0]
+    assert 'adventure-walk_hard-wide.webp' in locked_pane and 'adv-done' not in locked_pane
+    node = body.split('data-map-pick="walk_hard"', 1)[1].split('</button>', 1)[0]
+    assert 'adventure-walk_hard.webp' in node and 'class="map-lock"' in node
+    row = body.split('class="card walk-locked"')[2]                # район, затем лес
+    assert 'adventure-walk_hard.webp' in row.split('</div>', 1)[0]
+    from pathlib import Path
+    css = (Path(wm.__file__).parent / "static" / "v2" / "app.css").read_text(encoding="utf-8")
+    assert '.map-node.is-locked .map-dot img, .walk-locked .vac-art img { filter: grayscale(1)' in css
+
+
+def test_v2_walk_window_shows_item_type_chances(tmp_path, monkeypatch):
+    """0.3.0h: в окне прогулки – строка «Какой предмет выпадет»: шесть типов с
+    шансом из `drop.type_probabilities`; рамка – у единственного лидера."""
+    import re
+    import drop
+    import web.main as wm
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date())
+    _setup_state(state)
+    hdr = {"X-2Walks-UI": "v2:adventure"}
+    with TestClient(app) as client:
+        body = client.get("/status", headers=hdr).text
+        pane = body.split('data-map-pane="walk_easy"', 1)[1].split('data-map-pane=', 1)[0]
+        assert len(re.findall(r'<span class="ty(?: ty-top)?"', pane)) == 6 and 'Какой предмет выпадет' in pane
+        assert 'ty-top' not in pane                    # удача 0: пять типов равны, лидера нет
+        shown = [float(x) for x in re.findall(r'<b>([0-9.]+)<i class="ty-pct">%</i></b>', pane.split('class="types"', 1)[1])]
+        assert shown == [19.0, 19.0, 19.0, 19.0, 19.0, 5.0]
+        locked = body.split('data-map-pane="walk_30k"', 1)[1].split('</section>', 1)[0]
+        assert 'class="types"' not in locked           # у закрытой прогулки строки нет
+        # Удача и готовый S+ шлем: буст уходит остальным типам, шлем – без буста.
+        state.gym.luck_skill = 10
+        state.inventory.append({'item_name': ['x'], 'item_type': ['helmet'], 'grade': ['s+grade'],
+                                'characteristic': ['stamina'], 'bonus': [5], 'quality': [90.0], 'price': [1]})
+        body = client.get("/status", headers=hdr).text
+        pane = body.split('data-map-pane="walk_easy"', 1)[1].split('data-map-pane=', 1)[0]
+        shown = [float(x) for x in re.findall(r'<b>([0-9.]+)<i class="ty-pct">%</i></b>', pane.split('class="types"', 1)[1])]
+        probs = drop.type_probabilities(state)
+        order = [t for t, _, _ in wm._ITEM_TYPE_GROUP_LABELS]
+        assert shown == [round(probs[t] * 100, 1) for t in order]
+        assert abs(sum(probs.values()) - 1.0) < 1e-9 and probs['helmet'] < probs['necklace']
+        # Обложка есть – счётчик прохождений на ней, отдельной строки в окне нет.
+        monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+        (tmp_path / "adventure-walk_easy-wide.webp").write_bytes(b"x")
+        body = client.get("/status", headers=hdr).text
+        pane = body.split('data-map-pane="walk_easy"', 1)[1].split('data-map-pane=', 1)[0]
+        assert 'class="adv-done"' in pane and 'walk-done' not in pane
+        # В раскрытой строке списка – та же строка типов и прежний счётчик.
+        row = body.split('id="walk-walk_easy"', 1)[1].split('</details>', 1)[0]
+        assert 'class="types"' in row and 'walk-done' in row
+        # Один тип заметно нужнее остальных – рамка ровно у него.
+        for t in ('necklace', 't-shirt', 'ring', 'shoes', 'backpack'):
+            state.inventory.append({'item_name': ['x'], 'item_type': [t], 'grade': ['s+grade'],
+                                    'characteristic': ['stamina'], 'bonus': [5], 'quality': [90.0], 'price': [1]})
+        state.inventory[:] = [it for it in state.inventory if it['item_type'] != ['helmet']]
+        # Кольца считаются по надетым пальцам, не по инвентарю.
+        ring = next(it for it in state.inventory if it['item_type'] == ['ring'])
+        state.equipment.finger_01, state.equipment.finger_02 = dict(ring), dict(ring)
+        body = client.get("/status", headers=hdr).text
+        pane = body.split('data-map-pane="walk_easy"', 1)[1].split('data-map-pane=', 1)[0]
+        assert pane.count('class="ty ty-top"') == 1
+        assert 'class="ty ty-top" title="Шлемы"' in pane
+
+
+def test_drop_type_row_covers_every_drop_type():
+    """Строка «Какой предмет выпадет» берёт подписи из `_ITEM_TYPE_GROUP_LABELS`:
+    тип, добавленный только в `drop._DROP_TYPES`, молча выпал бы из строки."""
+    import drop
+    import web.main as wm
+    assert set(drop._DROP_TYPES) <= {t for t, _, _ in wm._ITEM_TYPE_GROUP_LABELS}
+
+
 def test_v2_adventure_map_nodes(tmp_path, monkeypatch):
     """0.2.9b: на экране «Приключение» — карта: точка на каждую прогулку (кнопка),
     под картой — карточки прогулок (показывается выбранная); фон — картинка."""
@@ -11141,7 +11237,7 @@ def test_v2_adventure_odds_rows_show_bonus():
     state = GameState.default_new_game()
     state.date_last_enter = str(datetime.now().date())
     plain_view = _v2_adventure_odds(state, 'walk_easy')
-    assert plain_view['note'] == '' and not any(r['boosted'] for r in plain_view['rows'])
+    assert plain_view['bonus'] is None and not any(r['boosted'] for r in plain_view['rows'])
     assert plain_view['rows'][-1]['label'] == 'Любой предмет' and plain_view['rows'][-1]['total']
     state.adventure.pity['walk_easy'] = 2
     view = _v2_adventure_odds(state, 'walk_easy')
@@ -11149,7 +11245,9 @@ def test_v2_adventure_odds_rows_show_bonus():
     now = compute_grade_probabilities_with_pity('walk_easy', state)
     total = view['rows'][-1]
     assert total['base'] == f"{(1 - base['nothing']) * 100:.2f}%" and total['now'] == f"{(1 - now['nothing']) * 100:.2f}%"
-    assert total['boosted'] and view['note'] == 'бонус за 2 пустых захода'
+    # Прибавка – разница ПОКАЗАННЫХ чисел строки, а не неокруглённых долей.
+    gain = f"{float(total['now'][:-1]) - float(total['base'][:-1]):.2f}"
+    assert total['boosted'] and view['bonus'] == {'count': 2, 'word': 'пустых захода', 'gain': gain}
     grade_rows = view['rows'][:-1]
     assert grade_rows and all(r['boosted'] for r in grade_rows)
     for r in grade_rows:                                   # числа — из расчёта самой игры
@@ -11160,7 +11258,9 @@ def test_v2_adventure_odds_rows_show_bonus():
         body = client.get("/status", headers={"X-2Walks-UI": "v2:adventure"}).text
     pane = body.split('data-map-pane="walk_easy"', 1)[1].split('data-map-pane="', 1)[0]
     assert f'<span class="odds-base">{total["base"]}</span>' in pane
-    assert f'<b class="cmp-up">{total["now"]}</b>' in pane and 'бонус за 2 пустых захода' in pane
+    assert f'<b class="cmp-up">{total["now"]}</b>' in pane
+    # 0.3.0h: «Бонус» с большой, число жирным, прибавка к шансу находки.
+    assert f'Бонус за <b>2</b> пустых захода: <b class="cmp-up">+{gain}%</b>' in pane
     other = body.split('data-map-pane="walk_normal"', 1)[1].split('data-map-pane="', 1)[0]
     assert 'cmp-up' not in other and 'odds-note' not in other     # без бонуса — одно число
     assert 'class="odds"' not in body                              # прежних блоков в ряд больше нет
@@ -12348,6 +12448,83 @@ def test_v2_gym_group_header_shows_picture_when_present(tmp_path, monkeypatch):
         page = client.get("/status", headers={"X-2Walks-UI": "v2:gym"}).text
         assert 'vac-art vac-art-gym"><img src="/static/v2/img/gym-group-body.webp' in page
         assert "gym-group-steps" not in page          # у группы без картинки — эмодзи
+
+
+def test_compact_session_cards_keep_the_picture_and_use_the_short_timer():
+    """Две идущие сессии на главном: карточки узкие, но картинка в разметке есть
+    (стили ставят её квадратом в правый верхний угол), а общий скрипт умеет короткую запись времени
+    только для таких карточек. JS-раннера в проекте нет – саму запись проверять
+    в браузере (см. docs/web_v2.md)."""
+    from pathlib import Path
+
+    import web.main as wm
+    state = GameState()
+    now = datetime.now()
+    state.work.active, state.work.work_type, state.work.salary, state.work.hours = True, "watchman", 2, 8
+    state.work.start, state.work.end = now, now + timedelta(days=8)
+    state.training.active, state.training.skill_name = True, "stamina"
+    state.training.timestamp, state.training.time_end = now.timestamp(), now + timedelta(days=1)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    assert 'class="sessions sessions-compact"' in body
+    cards = body.split('id="active-sessions"', 1)[1].split("</section>", 1)[0]
+    assert cards.count('class="session-art"') == 2 and cards.count("data-end-ts=") >= 2
+    root = Path(wm.__file__).parent
+    script = (root / "templates" / "_scripts.html").read_text(encoding="utf-8")
+    assert "function formatRemainingShort(" in script
+    # Короткая запись – только у таймера карточки: окна сессий лежат в том же
+    # блоке .sessions-compact, но обязаны показывать полную запись.
+    assert 'el.closest(".sessions-compact .session-timer")' in script
+    assert "<dialog" in cards                                         # окна и правда внутри блока
+    for dialog in re.findall(r"<dialog.*?</dialog>", cards, re.S):
+        assert "data-end-ts=" not in dialog or 'class="session-timer"' not in dialog
+    assert len(re.findall(r'class="session-timer">.*?data-end-ts=', cards, re.S)) == 2
+    assert "function formatRemaining(" in script                      # полная запись остаётся для всего остального
+    css = (root / "static" / "v2" / "app.css").read_text(encoding="utf-8")
+    block = css[css.index("@media (max-width: 899px) {   /* тот же порог"):css.index("Плитки локаций")]
+    assert not re.search(r"\.sessions-compact \.session-art\s*\{[^}]*display:\s*none", block)
+    # Полоса и процент – в одном ряду сетки (без явного ряда процент вставал над полосой).
+    assert re.search(r"\.sessions-compact \.session \.bar \{[^}]*grid-row: 3", block)
+    assert re.search(r"\.sessions-compact \.session-pct \{[^}]*grid-row: 3", block)
+    # Порог узкого экрана один и тот же в стилях и в скрипте.
+    assert 'window.matchMedia("(max-width: 899px)")' in script
+
+
+def test_short_timer_text_by_running_the_script():
+    """Короткая запись времени для узких карточек – исполняем саму функцию из
+    общего скрипта (нужен node; без него тест пропускается)."""
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    import web.main as wm
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node не установлен")
+    script = (Path(wm.__file__).parent / "templates" / "_scripts.html").read_text(encoding="utf-8")
+    consts = "".join(re.findall(r"^\s*const _SEC_\w+ = [^\n]+\n", script, re.M))
+    full = script[script.index("function formatRemaining("):script.index("// Короткая запись")]
+    short = script[script.index("function formatRemainingShort("):script.index("const _compactCards")]
+    day = 86400
+    cases = {
+        0: "0:00:00", -5: "0:00:00", 3661: "1:01:01", day - 1: "23:59:59", day: "1д 0:00:00",
+        8 * day + 16 * 3600 + 65: "8д 16:01:05", 10 * day - 1: "9д 23:59:59", 10 * day: "10д 0:00",
+        23 * day + 15 * 3600 + 50 * 60 + 18: "23д 15:50", 100 * day - 1: "99д 23:59",
+        100 * day: "100д 0ч", 365 * day + 23 * 3600 + 59: "365д 23ч",
+    }
+    code = consts + full + short + f"""
+const cases = {json.dumps({str(k): v for k, v in cases.items()}, ensure_ascii=False)};
+const bad = Object.entries(cases).filter(([s, want]) => formatRemainingShort(Number(s)) !== want)
+    .map(([s, want]) => s + ': ' + formatRemainingShort(Number(s)) + ' вместо ' + want);
+// Полная запись не тронута – она обязана совпадать с консольной игрой.
+if (formatRemaining(8 * 86400 + 16 * 3600 + 65) !== '1 нед 1 д 16:01:05') bad.push('formatRemaining изменилась');
+console.log(JSON.stringify(bad));
+"""
+    out = subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == []
 
 
 def test_every_tab_has_a_picture_on_disk():
