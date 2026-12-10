@@ -1667,6 +1667,8 @@ _V2_SCREENS: dict[str, dict[str, str]] = {
     "forge": {"fragment": "v2/_forge_fragment.html", "title": "Кузница"},
     "character": {"fragment": "v2/_character_fragment.html", "title": "Персонаж"},
     "triumphs": {"fragment": "v2/_triumphs_fragment.html", "title": "Достижения"},
+    # Вход и приложение (0.3.0g): имя и адрес игрока, приглашение, выход, версия.
+    "settings": {"fragment": "v2/_settings_fragment.html", "title": "Настройки"},
     # Список игроков (4.53.6) – экран только для владельца: остальным вместо
     # него отдаётся главный (`_v2_screen`) или 404 (`_v2_shell`).
     "players": {"fragment": "v2/_players_fragment.html", "title": "Игроки"},
@@ -3198,7 +3200,7 @@ def _v2_when(ts: float, now: Optional[float] = None) -> str:
 
 
 def _v2_invites_left() -> dict:
-    """Сколько приглашений осталось у игрока – для кнопки на экране «Персонаж».
+    """Сколько приглашений осталось у игрока – для кнопки на экране «Настройки».
     По списку из короткой памяти сервера; не прочитался – кнопка без числа."""
     player = OWNER_ID if _owner_side(current_player_id()) else current_player_id()
     if not web_auth.REQUIRED or player == OWNER_ID:
@@ -3452,9 +3454,10 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
         {"key": "character", "label": "Персонаж", "emoji": "👤", "href": link("character")},
         {"key": "inventory", "label": "Инвентарь", "emoji": "🎒", "href": link("inventory")},
         {"key": "triumphs", "label": "Достижения", "emoji": "🏆", "href": link("triumphs")},
+        {"key": "settings", "label": "Настройки", "emoji": "⚙️", "href": link("settings")},
     ]
-    # «Игроки» открываются с экрана «Персонаж» – подсвечена его вкладка.
-    active_tab = ("character" if screen == "players"
+    # «Игроки» открываются с экрана «Настройки» – подсвечена его вкладка.
+    active_tab = ("settings" if screen == "players"
                   else screen if screen in {tab["key"] for tab in tabs} else "home")
     for tab in tabs:
         tab["active"] = tab["key"] == active_tab
@@ -3521,6 +3524,7 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
         view["players"] = _build_v2_players_view()
     elif screen == "character":
         view["character"] = _build_v2_character_view(state, context)
+    elif screen == "settings":
         view["invites"] = _v2_invites_left()
     elif screen == "forge":
         view["forge"] = _build_v2_forge_view(state, context)
@@ -3754,13 +3758,17 @@ async def web_invite(request: Request):
     её может только сам игрок (в таблице лежит отпечаток).
 
     Приглашение создаётся, только когда ссылку точно будет где показать: запрос
-    пришёл с экрана «Персонаж», и ответ не заменится сообщением о конфликте
+    пришёл с экрана «Настройки», и ответ не заменится сообщением о конфликте
     сохранений. Иначе место из трёх было бы потрачено, а ссылку никто не увидел.
     """
     if not web_auth.REQUIRED:
         raise HTTPException(status_code=404, detail="Нет такой страницы")
     context = _dashboard_context(request)
-    if _v2_screen(request) != "character" or _stale_now():
+    if _v2_screen(request) == "character" and not _stale_now():
+        # Страница «Персонаж», открытая до 0.3.0g: кнопка приглашения была там.
+        # Молча ничего не сделать нельзя – отправляем на «Настройки».
+        return HTMLResponse("", status_code=200, headers={"HX-Redirect": "/settings"})
+    if _v2_screen(request) != "settings" or _stale_now():
         return _render_dashboard_or_stale(request, "_status_fragment.html", context)
     player = _logged_player()
     token, error, left = web_auth.invite_from(player)

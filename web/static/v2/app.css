@@ -1429,7 +1429,7 @@ body::after {
     bottom: calc(8px + env(safe-area-inset-bottom));
     z-index: 50;
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, 1fr);   /* пять вкладок (0.3.0g) */
     width: min(calc(100% - 2 * var(--side)), 536px);
     height: var(--tabbar-h);
     border: 2px solid #2c4179;
@@ -1443,27 +1443,32 @@ body::after {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 2px;
+    gap: 1px;
     min-width: 0;
     color: #c7d6f5;
     text-decoration: none;
-    font-size: clamp(10px, 2.9vw, 12px);
+    font-size: clamp(8.5px, 2.45vw, 12px);   /* пять подписей в ряд: «Достижения» – самая длинная, должна входить целиком */
+    letter-spacing: -0.01em;
     font-weight: 800;
 }
-.tab-ico { height: 30px; display: grid; place-items: center; font-size: 26px; line-height: 1; }
-.tab-ico img { height: 30px; width: auto; }
-.tab:not(.is-active) .tab-ico { filter: grayscale(0.6) brightness(1.35); opacity: 0.85; }
+/* Значок 40 px (0.3.0g, выбор владельца из пяти вариантов: 30 смотрелся мелко,
+   44 прижимал черту активной вкладки к подписи). */
+.tab-ico { height: 40px; display: grid; place-items: center; font-size: 32px; line-height: 1; }
+.tab-ico img { height: 40px; width: auto; }
+/* Значки – картинки (0.3.0g): неактивные приглушены слегка, иначе золото и
+   красное выцветают до бежевого. */
+.tab:not(.is-active) .tab-ico { filter: grayscale(0.3) brightness(1.08); opacity: 0.82; }
 /* Счётчик на вкладке: красный кружок у правого верхнего угла значка. Лежит в
    .tab (не в .tab-ico — тот у неактивной вкладки приглушён фильтром). */
 .tab { position: relative; }
 .tab-badge {
-    position: absolute; top: 2px; left: calc(50% + 6px);
+    position: absolute; top: 2px; left: calc(50% + 10px);   /* у правого верхнего угла значка 40 px */
     min-width: 18px; height: 18px; padding: 0 5px;
     border-radius: 999px; background: var(--danger); color: #fff;
     font-size: 11px; font-weight: 900; line-height: 18px; text-align: center;
     box-shadow: 0 0 0 2px var(--navy);
 }
-.tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 2px; }
+.tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 1px; }
 .tab.is-active { color: var(--gold); }
 .tab.is-active::after {
     content: "";
@@ -1635,8 +1640,8 @@ body.reloading #save-overlay { opacity: 1; transition: none; }
     font-weight: 700;
 }
 .auth-card > .hint { margin-top: 12px; }
-#ch-account form { margin-top: 10px; }
-#ch-account .note .ch-address { background: #fff; }
+#st-account form { margin-top: 10px; }
+#st-account .note .ch-address { background: #fff; }
 /* Экран «Игроки» (только владелец). */
 .pl-row { padding: 12px 0; border-top: 2px solid var(--card-line); }
 .pl-row:first-child { border-top: 0; }

@@ -1,0 +1,68 @@
+{# Экран «Настройки» нового интерфейса (/settings). Рендерится в #status-bar:
+   при загрузке страницы и как ответ на действие с этого экрана (заголовок
+   X-2Walks-UI: v2:settings). Здесь всё, что относится не к игре, а к входу и
+   приложению: имя и адрес игрока, приглашение друга, список игроков (владелец),
+   выход, версия и ссылка на старый интерфейс. До 0.3.0g блок входа жил на
+   экране «Персонаж».
+
+   Действие одно – POST /web/invite (ссылка показывается один раз). #}
+{% import "v2/_macros.html" as ui with context %}
+{{ ui.screen_header(v2.title) }}
+{% include "v2/_notices.html" %}
+
+{# ---------- Вход (4.53.5) ---------- #}
+{% if auth_on %}
+<section class="card panel ch-card" id="st-account">
+    <div class="bank-head">
+        <h2 class="panel-title">Игрок: {{ login_name }}</h2>
+    </div>
+    <p class="hint">Твой адрес для входа с другого устройства (там понадобится код):</p>
+    <p class="ch-address">{{ login_address }}</p>
+
+    {# Пригласить друга (4.53.6): у каждого игрока три приглашения, у владельца
+       без лимита. Ссылка показывается один раз – сразу после нажатия. #}
+    {% if invite and invite.link %}
+    <div class="note" style="--note: #10b981; margin-top: 12px;">
+        <strong>Приглашение готово</strong>
+        <small>Отправь ссылку другу. Она сработает один раз и действует 7 дней. Здесь она больше не появится – сохрани её сейчас.</small>
+        <p class="ch-address">{{ invite.link }}</p>
+        <div class="btn-row">
+            <button type="button" class="btn" data-share-url="{{ invite.link }}" data-share-text="Приглашение в 2Walks">Поделиться</button>
+        </div>
+    </div>
+    {% elif invite and invite.error %}
+    <p class="hint hint-warn" style="margin-top: 12px;">{{ invite.error }}</p>
+    {% endif %}
+    {# Остаток виден всегда, а не только после нажатия; у владельца лимита нет. #}
+    {% set left = invite.left if (invite and invite.link and invite.left is not none) else v2.invites.left %}
+    {% if left is not none and left <= 0 %}
+    <button type="button" class="btn btn-wide" disabled>Приглашения закончились</button>
+    <p class="hint">У каждого игрока три приглашения. Место освободится, если выданная ссылка так и не будет использована за 7 дней.</p>
+    {% else %}
+    <form hx-post="/web/invite" hx-target="#status-bar" hx-swap="innerHTML">
+        <button type="submit" class="btn btn-wide">Пригласить друга</button>
+    </form>
+    {% if left is not none %}<p class="hint">Осталось приглашений: <b>{{ left }}</b> из <b>{{ v2.invites.limit }}</b></p>{% endif %}
+    {% endif %}
+    {% if is_owner %}
+    <a class="btn btn-ghost btn-wide" href="/players" style="margin-top: 10px;">Игроки</a>
+    {% endif %}
+    {# Обычная форма, не htmx: после выхода открывается страница входа. #}
+    <form method="post" action="/logout" onsubmit="return confirm('Выйти на этом устройстве? Чтобы войти снова, понадобится код.');">
+        <button type="submit" class="btn btn-ghost btn-wide">Выйти на этом устройстве</button>
+    </form>
+</section>
+{% else %}
+<section class="card panel ch-card" id="st-auth-off">
+    <h2 class="panel-title">Вход выключен</h2>
+    <p class="hint">Игра открыта без имени и кода – приглашения и выход недоступны.</p>
+</section>
+{% endif %}
+
+<section class="card panel ch-card" id="st-app">
+    <h2 class="panel-title">Приложение</h2>
+    <p class="hint">Версия игры: <b>{{ version }}</b></p>
+    <a class="btn btn-ghost btn-wide" href="/classic" style="margin-top: 10px;">Старый интерфейс</a>
+</section>
+
+{% include "v2/_tabbar.html" %}

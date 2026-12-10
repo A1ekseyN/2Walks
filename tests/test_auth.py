@@ -189,7 +189,7 @@ def test_invite_registers_new_player_with_own_save(sheets):
             assert game.state.steps.today == 3000
         assert game.state.steps.today == 0 and game.state.money == 1000.0      # сейв владельца не тронут
         assert client.post("/save/new", follow_redirects=False).status_code == 404
-        character = client.get("/status", headers={"X-2Walks-UI": "v2:character", "X-2Walks-Save": "misha"}).text
+        character = client.get("/status", headers={"X-2Walks-UI": "v2:settings", "X-2Walks-Save": "misha"}).text
         # Имя показывается так, как его ввели; адрес — в едином виде.
         assert "Игрок: Misha" in character and "http://testserver/play/misha</p>" in character
         assert 'action="/logout"' in character
@@ -261,7 +261,7 @@ def test_owner_sets_pin_by_link_and_keeps_both_saves(sheets):
         assert client.post("/save/new", follow_redirects=False).status_code == 303
         home = client.get("/").text
         assert f'"X-2Walks-Save": "{OWNER_SECOND_SAVE_ID}"' in home and 'action="/save/main"' in home
-        character = client.get("/status", headers={"X-2Walks-UI": "v2:character",
+        character = client.get("/status", headers={"X-2Walks-UI": "v2:settings",
                                                    "X-2Walks-Save": OWNER_SECOND_SAVE_ID}).text
         assert f"Игрок: {auth.OWNER_LOGIN_NAME}" in character      # вошёл владелец, сейв — второй
         assert f"http://testserver/play/{auth.OWNER_LOGIN_ID}</p>" in character
@@ -405,7 +405,7 @@ def test_switch_off_restores_old_behaviour(sheets, monkeypatch):
     with TestClient(app) as client:
         assert client.get("/", follow_redirects=False).status_code == 200
         assert client.get("/login", follow_redirects=False).status_code == 303
-        character = client.get("/status", headers={"X-2Walks-UI": "v2:character"}).text
+        character = client.get("/status", headers={"X-2Walks-UI": "v2:settings"}).text
         assert 'action="/logout"' not in character
 
 
@@ -670,7 +670,7 @@ def test_owner_logs_in_under_login_name_not_internal_id(sheets):
             "/status", headers={"X-2Walks-UI": "v2", "X-2Walks-Save": OWNER_ID}).text
         assert client.get(f"/play/{auth.OWNER_LOGIN_ID}", follow_redirects=False).status_code == 303
         assert client.get(f"/play/{OWNER_ID}", follow_redirects=False).status_code == 200
-        character = client.get("/status", headers={"X-2Walks-UI": "v2:character", "X-2Walks-Save": OWNER_ID}).text
+        character = client.get("/status", headers={"X-2Walks-UI": "v2:settings", "X-2Walks-Save": OWNER_ID}).text
         assert f"Игрок: {auth.OWNER_LOGIN_NAME}" in character
 
 
@@ -682,7 +682,7 @@ def test_friend_name_is_shown_as_typed_on_a_new_device(sheets):
     with TestClient(app) as client:
         client.post("/login", data={"name": "misha", "pin": "4821"})
         auth._cache.clear()                                        # имя запомнено вместе с устройством
-        character = client.get("/status", headers={"X-2Walks-UI": "v2:character", "X-2Walks-Save": "misha"}).text
+        character = client.get("/status", headers={"X-2Walks-UI": "v2:settings", "X-2Walks-Save": "misha"}).text
         assert "Игрок: MiSha" in character and "http://testserver/play/misha</p>" in character
 
 
@@ -703,11 +703,30 @@ def _login(client, name="misha", pin="4821"):
 
 
 def _ch(player):
-    return {"X-2Walks-UI": "v2:character", "X-2Walks-Save": player}
+    return {"X-2Walks-UI": "v2:settings", "X-2Walks-Save": player}
 
 
 def _token_from(body: str) -> str:
     return body.split("/join/", 1)[1].split("<", 1)[0].split('"', 1)[0].strip()
+
+
+def test_account_block_lives_on_settings_and_invite_needs_that_screen(sheets):
+    """Блок входа – на экране «Настройки» (0.3.0g). Приглашение, запрошенное с
+    другого экрана, не создаётся: ссылку там негде показать."""
+    _registered(sheets)
+    with TestClient(app) as client:
+        _login(client)
+        settings = client.get("/status", headers=_ch("misha")).text
+        character = client.get("/status", headers={"X-2Walks-UI": "v2:character", "X-2Walks-Save": "misha"}).text
+        assert 'id="st-account"' in settings and 'hx-post="/web/invite"' in settings
+        assert 'action="/logout"' in settings and "Вход выключен" not in settings
+        assert 'hx-post="/web/invite"' not in character and 'action="/logout"' not in character
+        # Страница «Персонаж», открытая до обновления игры: кнопка ведёт на «Настройки».
+        old = client.post("/web/invite", headers={"X-2Walks-UI": "v2:character", "X-2Walks-Save": "misha"})
+        assert old.headers.get("HX-Redirect") == "/settings" and sheets.invites == []
+        assert "Приглашение готово" not in old.text
+        assert "Приглашение готово" in client.post("/web/invite", headers=_ch("misha")).text
+        assert len(sheets.invites) == 1
 
 
 def test_friend_invites_a_friend_three_times(sheets):
@@ -816,6 +835,8 @@ def test_owner_sees_players_with_level_inviter_and_last_seen(sheets):
         page = owner.get("/players")
         assert page.status_code == 200
         body = owner.get("/status", headers=hdr).text
+        assert 'class="tab is-active" href="/settings" aria-current="page"' in body   # «Игроки» открыты из «Настроек»
+        assert body.count('aria-current="page"') == 1
         rows = body.split('class="pl-row')[1:]
         assert len(rows) == 3                                        # владелец, misha, petya; второй сейв – не игрок
         assert auth.OWNER_LOGIN_NAME in rows[0] and "это ты" in rows[0] and "pl-actions" not in rows[0]
@@ -924,7 +945,7 @@ def test_when_labels():
 
 def test_invitation_is_created_only_when_the_link_can_be_shown(sheets, monkeypatch):
     """Приглашение не тратится, если ссылку негде показать: запрос не с экрана
-    «Персонаж» или ответ заменится сообщением о конфликте сохранений."""
+    «Настройки» или ответ заменится сообщением о конфликте сохранений."""
     import web.main as wm
     _registered(sheets)
     with TestClient(app) as client:
@@ -982,11 +1003,11 @@ def test_no_player_management_in_emergency_no_login_mode(sheets, monkeypatch):
         assert client.get("/players", follow_redirects=False).status_code == 404
         body = client.get("/status", headers={"X-2Walks-UI": "v2:players"}).text
         assert "pl-row" not in body
-        assert client.post("/web/invite", headers={"X-2Walks-UI": "v2:character"}).status_code == 404
+        assert client.post("/web/invite", headers={"X-2Walks-UI": "v2:settings"}).status_code == 404
         for action in ("disable", "enable", "pin_link"):
             r = client.post(f"/web/players/{action}", data={"player_id": "misha"}, headers={"X-2Walks-UI": "v2:players"})
             assert r.status_code == 404
-        character = client.get("/status", headers={"X-2Walks-UI": "v2:character"}).text
+        character = client.get("/status", headers={"X-2Walks-UI": "v2:settings"}).text
         assert "/web/invite" not in character and 'href="/players"' not in character
     assert sheets.invites == [] and sheets.players[0]['disabled'] is False
 
@@ -999,7 +1020,7 @@ def test_owner_on_second_save_is_still_the_owner(sheets):
         game.state.char_level.level = 7
         owner.get("/status", headers={"X-2Walks-UI": "v2", "X-2Walks-Save": OWNER_ID})
         assert owner.post("/save/new", follow_redirects=False).status_code == 303
-        hdr = {"X-2Walks-UI": "v2:character", "X-2Walks-Save": OWNER_SECOND_SAVE_ID}
+        hdr = {"X-2Walks-UI": "v2:settings", "X-2Walks-Save": OWNER_SECOND_SAVE_ID}
         for _ in range(4):
             body = owner.post("/web/invite", headers=hdr).text
             assert "Приглашение готово" in body and "Осталось приглашений" not in body

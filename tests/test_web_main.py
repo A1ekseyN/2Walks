@@ -11728,6 +11728,50 @@ def test_v2_forge_screen_resource_icons_come_from_one_table(tmp_path, monkeypatc
     assert 'data-fg-out="steps"' in body                 # число по-прежнему обновляет app.js
 
 
+def test_v2_settings_screen_is_the_fifth_tab():
+    """«Настройки» – пятая вкладка: вход и приложение. С экрана «Персонаж» блок
+    входа ушёл туда."""
+    _setup_state(_state_for_character())
+    with TestClient(app) as client:
+        response = client.get("/settings")
+        home = client.get("/").text
+        character = client.get("/character").text
+        fragment = client.get("/status", headers={"X-2Walks-UI": "v2:settings"}).text
+    assert response.status_code == 200
+    body = response.text
+    assert '<h1 class="screen-title">Настройки</h1>' in body
+    assert '"X-2Walks-UI": "v2:settings"' in body.split("<body", 1)[1].split(">", 1)[0]
+    assert 'class="tab is-active" href="/settings" aria-current="page"' in fragment
+    assert fragment.count('aria-current="page"') == 1
+    for page in (home, character, fragment):
+        assert page.count('<a class="tab') == 5 and 'href="/settings"' in page
+        assert [page.index(f'href="{href}"', page.index('class="tabbar"')) for href in
+                ('/', '/character', '/inventory', '/triumphs', '/settings')] == sorted(
+            page.index(f'href="{href}"', page.index('class="tabbar"')) for href in
+            ('/', '/character', '/inventory', '/triumphs', '/settings'))
+    # Вход в тестах выключен: блок приложения есть, блока игрока нет.
+    assert 'id="st-app"' in fragment and 'href="/classic"' in fragment and 'id="st-auth-off"' in fragment
+    assert 'id="st-account"' not in fragment
+    # Версия и ссылка на старый интерфейс – в карточке; подвал страницы их не повторяет.
+    assert 'class="footnote"' not in body and 'class="footnote"' in home
+    with TestClient(app) as client:
+        old = client.get("/v2/settings", follow_redirects=False)
+    assert old.status_code == 302 and old.headers["location"] == "/settings"
+    assert 'hx-post="/web/invite"' not in fragment
+    assert 'id="ch-account"' not in character and 'id="st-account"' not in character
+
+
+def test_v2_tab_pictures_are_used_when_present(tmp_path, monkeypatch):
+    import web.main as wm
+    _setup_state(_state_for_character())
+    monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+    (tmp_path / "tab-settings.webp").write_bytes(b"x")
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    bar = body.split('class="tabbar"', 1)[1]
+    assert 'tab-settings.webp' in bar and bar.count('<img') == 1     # остальным – запасной значок
+
+
 def test_v2_character_screen_icons_come_from_one_table(tmp_path, monkeypatch):
     """0.2.9g — «Персонаж»: значки характеристик у очков навыков и в заголовках
     блоков (шаги, энергия, Speed, Luck, уровень, серия) — те же картинки, что в
@@ -12304,6 +12348,21 @@ def test_v2_gym_group_header_shows_picture_when_present(tmp_path, monkeypatch):
         page = client.get("/status", headers={"X-2Walks-UI": "v2:gym"}).text
         assert 'vac-art vac-art-gym"><img src="/static/v2/img/gym-group-body.webp' in page
         assert "gym-group-steps" not in page          # у группы без картинки — эмодзи
+
+
+def test_every_tab_has_a_picture_on_disk():
+    """У каждой нижней вкладки есть свой значок-картинка: новая вкладка без
+    картинки стояла бы с эмодзи среди нарисованных."""
+    from pathlib import Path
+
+    import web.main as wm
+    folder = Path(wm.__file__).parent / "static" / "v2" / "img"
+    _setup_state()
+    with TestClient(app) as client:
+        bar = client.get("/status", headers=_V2_HEADERS).text.split('class="tabbar"', 1)[1]
+    keys = ["home"] + re.findall(r'href="/([a-z]+)"', bar)
+    assert keys == ["home", "character", "inventory", "triumphs", "settings"]
+    assert [key for key in keys if not (folder / f"tab-{key}.webp").exists()] == []
 
 
 def test_every_gym_group_has_a_picture_on_disk():
