@@ -412,26 +412,60 @@ def test_loadout_final_inventory_size_counts_swaps_and_lost_items():
     assert loadout_final_inventory_size(s, [('finger_02', ring, None), ('finger_01', None, ring)]) == 1
 
 
-def test_apply_loadout_ring_relocation():
-    """Ring переезжает с finger_01 на finger_02 (новый best ring надевается)."""
+def test_apply_loadout_worn_ring_keeps_its_finger():
+    """0.3.0j: надетое кольцо остаётся на своём пальце – новое лучшее надевается
+    на свободный палец, а не выселяет старое на второй."""
     r_old = _make_item(item_name='old', item_type='ring',
                        characteristic='luck', bonus=5)
     r_better = _make_item(item_name='better', item_type='ring',
                           characteristic='luck', bonus=8)
     s = _state_with_items(equipment={'finger_01': r_old},
                           inventory=[r_better])
+    r_old, r_better = s.equipment.finger_01, s.inventory[0]
 
     target = find_optimal_loadout(s, 'luck')
-    # best ring = r_better → finger_01, second = r_old → finger_02.
-    assert target['finger_01'] is r_better
-    assert target['finger_02'] is r_old
+    assert target['finger_01'] is r_old
+    assert target['finger_02'] is r_better
 
     success, warnings = apply_loadout(s, target)
     assert success is True
     assert warnings == []
-    assert s.equipment.finger_01 is r_better
-    assert s.equipment.finger_02 is r_old
+    assert s.equipment.finger_01 is r_old
+    assert s.equipment.finger_02 is r_better
     assert r_better not in s.inventory
+
+
+def test_optimizer_lone_ring_on_second_finger_is_not_moved():
+    """0.3.0j (находка ревью): единственное подходящее кольцо надето на второй
+    палец. Раньше оно становилось целью и для первого пальца – «Применить»
+    снимал кольцо с первого пальца и ничего не надевал взамен."""
+    r_stamina = _make_item(item_name='st', item_type='ring',
+                           characteristic='stamina', bonus=4)
+    r_energy = _make_item(item_name='en', item_type='ring',
+                          characteristic='energy_max', bonus=5)
+    s = _state_with_items(equipment={'finger_01': r_stamina, 'finger_02': r_energy})
+    r_stamina, r_energy = s.equipment.finger_01, s.equipment.finger_02
+
+    target = find_optimal_loadout(s, 'energy_max')
+    assert target['finger_01'] is r_stamina and target['finger_02'] is r_energy
+    assert preview_loadout_diff(s, target) == []
+    apply_loadout(s, target)
+    assert s.equipment.finger_01 is r_stamina and s.equipment.finger_02 is r_energy
+
+
+def test_optimizer_does_not_swap_two_worn_rings():
+    """0.3.0j: два подходящих кольца уже надеты «не по порядку» (слабое на первом
+    пальце) – менять местами незачем."""
+    r_weak = _make_item(item_name='weak', item_type='ring', characteristic='luck', bonus=3)
+    r_strong = _make_item(item_name='strong', item_type='ring', characteristic='luck', bonus=5)
+    s = _state_with_items(equipment={'finger_01': r_weak, 'finger_02': r_strong})
+    r_strong = s.equipment.finger_02
+    assert preview_loadout_diff(s, find_optimal_loadout(s, 'luck')) == []
+    # Третье, лучшее из инвентаря, вытесняет слабое, сильное остаётся на своём пальце.
+    r_best = _make_item(item_name='best', item_type='ring', characteristic='luck', bonus=8)
+    s.inventory.append(r_best)
+    target = find_optimal_loadout(s, 'luck')
+    assert target['finger_01'] is r_best and target['finger_02'] is r_strong
 
 
 def test_apply_loadout_lost_item_skips_with_warning():

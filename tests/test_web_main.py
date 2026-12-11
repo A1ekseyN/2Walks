@@ -7319,18 +7319,35 @@ def test_v2_work_vacancy_without_resources_shows_shortfall():
     from work import Work
     req = Work(state).work_requirements["watchman"]
     first = body.split('Не хватает на 1 ч:', 1)[1].split('</p>', 1)[0]
-    assert f'<span aria-hidden="true">🏃</span> <b>{req["steps"] - 100}</b>' in first
+    assert f'<span aria-hidden="true">🏃</span> <b>{req["steps"] - 100}</b> шаг' in first
     # Сам расчёт: шаги и энергия, только то, чего не хватает.
     from web.main import _v2_work_missing
     probe = GameState()
     probe.steps.can_use, probe.energy = 100, 2
     assert _v2_work_missing(probe, {"steps": 168, "energy": 4}) == [
-        {"emoji": "🏃", "n": 68}, {"emoji": "🔋", "n": 2}]
+        {"emoji": "🏃", "n": 68, "word": "шагов"}, {"emoji": "🔋", "n": 2, "word": "энергии"}]
     probe.energy = 50
-    assert _v2_work_missing(probe, {"steps": 168, "energy": 4}) == [{"emoji": "🏃", "n": 68}]
+    assert _v2_work_missing(probe, {"steps": 168, "energy": 4}) == [
+        {"emoji": "🏃", "n": 68, "word": "шагов"}]
+    # 0.3.0j: слово после числа склоняется – 1 шаг, 2 шага, 21 шаг, 11 шагов.
+    for have, word in ((167, "шаг"), (166, "шага"), (147, "шаг"), (157, "шагов"), (163, "шагов")):
+        probe.steps.can_use = have
+        assert _v2_work_missing(probe, {"steps": 168, "energy": 4})[0]["word"] == word
+    probe.steps.can_use, probe.energy = 500, 3
+    assert _v2_work_missing(probe, {"steps": 168, "energy": 4}) == [
+        {"emoji": "🔋", "n": 1, "word": "энергия"}]
+    probe.energy = 50
     probe.steps.can_use = 500
     assert _v2_work_missing(probe, {"steps": 168, "energy": 4}) == []
     assert _v2_work_missing(probe, None) == []
+    # 0.3.0j: одна нехватка – в строку, две – каждая своей строкой с тире.
+    from web.main import templates
+    macro = templates.env.get_template("v2/_macros.html").module.missing
+    one = str(macro([{"emoji": "🏃", "n": 2, "word": "шага"}]))
+    assert 'miss-line' not in one and '–' not in one and '<b>2</b> шага' in one
+    two = str(macro([{"emoji": "🏃", "n": 1168, "word": "шагов"},
+                     {"emoji": "🔋", "n": 14, "word": "энергии"}]))
+    assert two.count('class="miss miss-line">– ') == 2 and ' · ' not in two
 
 
 def test_v2_work_start_from_work_screen_shows_active_shift():
@@ -9234,10 +9251,16 @@ def test_v2_equipment_optimize_preview_and_apply():
         body = client.post("/web/loadout/preview", data={"characteristic": "stamina"}, headers=_V2_EQ).text
         assert 'data-eq-force="optimize"' in body and 'id="eq-preview"' in body
         preview = body.split('id="eq-preview"', 1)[1].split('</section>', 1)[0]
-        assert 'Подбор под' in preview and '<span class="eq-change-slot">Голова</span>' in preview
+        assert 'Подбор под' in preview and '<span class="eq-change-slot">Голова<' in preview
         assert '+4 Stamina' in preview and '+5 Stamina' in preview
+        # Шагов сегодня ещё нет – в шагах разницы не видно, итог показывает сам
+        # бонус предметов (а не «0 → 0 (0)»); прибавка слота – в процентах.
+        assert state.steps.today == 0
         assert 'eq-total eq-total-main' in preview and 'Stamina</span>' in preview
-        assert '<b>+4</b> → <b>+5</b>' in preview and '(+1)' in preview
+        assert '<b>+4</b> → <b>+5</b>' in preview and '<span class="cmp-up">(+1)</span>' in preview
+        assert 'Шаги на сегодня' not in preview and '+1%</b>' in preview
+        # 0.3.0j: в строке «было → стало» качества нет ни у старого, ни у нового предмета.
+        assert 'class="q ' not in preview.split('class="eq-changes"', 1)[1].split('</ul>', 1)[0]
         assert 'hx-post="/web/loadout/optimize"' in preview and 'name="characteristic" value="stamina"' in preview
         assert 'hx-get="/status"' in preview and '>Отмена<' in preview
         assert state.equipment.head['bonus'] == [4]                 # предпросмотр ничего не меняет
@@ -9291,7 +9314,8 @@ def test_v2_equipment_presets_save_preview_load_delete():
         assert 'Набор' in preview and 'Голова' in preview and 'hx-post="/web/preset/load"' in preview
         assert 'name="name" value="Ходьба"' in preview
         # Итог по характеристике, которая меняется (шлем +5 → +4 Stamina).
-        assert '<b>+5</b> → <b>+4</b>' in preview and 'cmp-down' in preview and 'eq-total-main' not in preview
+        assert '<b>+5</b> → <b>+4</b>' in preview and '<span class="cmp-down">(−1)</span>' in preview
+        assert 'eq-total-main' not in preview and 'eq-gain' not in preview
         body = client.post("/web/preset/load", data={"name": "Ходьба"}, headers=_V2_EQ).text
         assert state.equipment.head['bonus'] == [4] and 'id="eq-preview"' not in body
         body = client.post("/web/preset/delete", data={"name": "Ходьба"}, headers=_V2_EQ).text
@@ -9354,6 +9378,10 @@ def test_v2_equipment_preview_blocked_when_result_does_not_fit():
         assert '<a href="/inventory">Освободить место</a>' in preview
         assert 'hx-post="/web/preset/load"' not in preview and '>Закрыть<' in preview
         assert 'eq-changes' in preview                                # что поменялось бы — видно
+        # 0.3.0j: в строке «было → стало» числа качества нет (в слотах оно остаётся).
+        changes = preview.split('class="eq-changes"', 1)[1].split('</ul>', 1)[0]
+        assert 'class="q ' not in changes and 'class="grade grade-mini' in changes
+        assert 'class="q ' in body.split('id="eq-preview"', 1)[0] + body.split('</section>', 1)[1]
         # Сервер и правда отказал бы — и отказ виден на этом экране.
         body = client.post("/web/preset/load", data={"name": "Без обуви"}, headers=_V2_EQ).text
     assert 'class="note note-error"' in body and 'data-eq-tabs' in body
@@ -9476,20 +9504,125 @@ def test_v2_equipment_optimize_button_states():
 
 def test_v2_equipment_preview_shows_gains_and_losses():
     """Подбор под одну характеристику снимает предметы на другую — в итоге видно
-    и прирост, и потери; выбранная характеристика первой."""
+    и прирост, и потери; выбранная характеристика первой. С 0.3.0j строки
+    показывают то, что получится в игре: запас энергии, шаги на сегодня, удачу."""
+    from bonus import compute_energy_max
+    from drop import current_luck
     state = _state_for_inventory([_inv_item('helmet', 'a-grade', 'energy_max', 3),
                                   _inv_item('ring', 's-grade', 'energy_max', 4)])
     state.equipment.head = _inv_item('helmet', 's+grade', 'stamina', 5)
     state.equipment.finger_01 = _inv_item('ring', 's-grade', 'luck', 4)
+    state.steps.today, state.steps.used = 1000, 1010
+    _setup_state(state)
+    with TestClient(app) as client:
+        home = client.get("/status", headers=_V2_EQ).text          # состояние после финализаторов
+        emax, luck, free = compute_energy_max(state), current_luck(state), state.steps.can_use
+        steps_max = int(re.search(r'class="res">.*?/ ([\d ]+)</span>', home, re.S).group(1).replace(' ', ''))
+        body = client.post("/web/loadout/preview", data={"characteristic": "energy_max"}, headers=_V2_EQ).text
+    preview = body.split('id="eq-preview"', 1)[1].split('</section>', 1)[0]
+    rows = re.findall(r'<li class="eq-total([^"]*)">.*?</span> (\w[\w ]*)</span>.*?<b>([\d ]+)</b> → <b>([\d ]+)</b>\s*'
+                      r'<span class="(cmp-\w+)">\(([-+−][\d ]+)\)', preview, re.S)
+    fmt = lambda n: f"{n:,}".replace(",", " ")
+    assert rows == [(' eq-total-main', 'Запас энергии', fmt(emax), fmt(emax + 7), 'cmp-up', '+7'),
+                    ('', 'Шаги на сегодня', fmt(steps_max), fmt(steps_max - 50), 'cmp-down', '−50'),
+                    ('', 'Luck', fmt(luck), fmt(luck - 4), 'cmp-down', '−4')]
+    # Потеря шагов (50) больше свободного остатка – предупреждение до «Применить».
+    assert 0 < free <= 50
+    assert f'После переодевания свободных шагов не останется (сейчас {free}).' in preview
+    # После «Применить» игра показывает ровно то, что обещал предпросмотр.
+    with TestClient(app) as client:
+        after = client.post("/web/loadout/optimize", data={"characteristic": "energy_max"}, headers=_V2_EQ).text
+    assert compute_energy_max(state) == emax + 7 and current_luck(state) == luck - 4
+    assert int(re.search(r'class="res">.*?/ ([\d ]+)</span>', after, re.S).group(1).replace(' ', '')) == steps_max - 50
+    # Граница плашки: потеря ровно равна остатку – плашка есть; остаток на шаг больше – нет.
+    for used, shown in ((1000, True), (999, False)):
+        state = _state_for_inventory([_inv_item('helmet', 'a-grade', 'energy_max', 3)])
+        state.equipment.head = _inv_item('helmet', 's+grade', 'stamina', 5)
+        state.steps.today, state.steps.used = 1000, used
+        _setup_state(state)
+        with TestClient(app) as client:
+            client.get("/status", headers=_V2_EQ)
+            assert state.steps.can_use == (50 if shown else 51)
+            body = client.post("/web/loadout/preview", data={"characteristic": "energy_max"}, headers=_V2_EQ).text
+        assert ('свободных шагов не останется (сейчас 50).' in body) is shown
+    # Хватает свободных шагов – плашки нет.
+    state.steps.used = 0
     _setup_state(state)
     with TestClient(app) as client:
         body = client.post("/web/loadout/preview", data={"characteristic": "energy_max"}, headers=_V2_EQ).text
+    assert 'свободных шагов не останется' not in body
+
+
+def test_v2_equipment_optimize_preview_shows_gain_per_slot():
+    """0.3.0j: справа от названия слота – прибавка этой замены к характеристике
+    подбора: новая характеристика – весь бонус, та же – разница, сломанный
+    надетый считается за ноль, свободный палец – весь бонус нового кольца. Сумма по строкам = итог. У набора прибавки нет."""
+    broken = _inv_item('t-shirt', 's-grade', 'energy_max', 4)
+    broken['quality'] = [0]
+    state = _state_for_inventory([_inv_item('helmet', 'a-grade', 'energy_max', 3),
+                                  _inv_item('ring', 's+grade', 'energy_max', 5),
+                                  _inv_item('t-shirt', 'b-grade', 'energy_max', 2)])
+    state.equipment.head = _inv_item('helmet', 's+grade', 'stamina', 5)
+    state.equipment.finger_01 = _inv_item('ring', 'a-grade', 'energy_max', 3)
+    state.equipment.torso = broken
+    state.equipment.neck = _inv_item('necklace', 'a-grade', 'energy_max', 3)
+    state.inventory.append(_inv_item('necklace', 's+grade', 'energy_max', 5))   # +3 → +5 той же характеристики
+    state.equipment.back = _inv_item('backpack', 'c-grade', 'backpack_capacity', 2)
+    state.inventory.append(_inv_item('backpack', 'a-grade', 'backpack_capacity', 6))
+    _setup_state(state)
+    with TestClient(app) as client:
+        client.post("/web/preset/save", data={"name": "Как есть"}, headers=_V2_EQ)
+        body = client.post("/web/loadout/preview", data={"characteristic": "energy_max"}, headers=_V2_EQ).text
+        preview = body.split('id="eq-preview"', 1)[1].split('</section>', 1)[0]
+        gains = {slot: (cls, num) for slot, cls, num in re.findall(
+            r'<span class="eq-change-slot">([^<]+)<b class="eq-gain (cmp-\w+)">.*?([-+]\d+)</b>', preview, re.S)}
+        assert gains == {'Голова': ('cmp-up', '+3'), 'Торс': ('cmp-up', '+2'), 'Шея': ('cmp-up', '+2'),
+                         'Палец 2': ('cmp-up', '+5')}   # надетое кольцо +3 остаётся на первом пальце
+        # Рюкзак подбор меняет заодно: строка есть, прибавки (нулевой) у неё нет.
+        assert '<span class="eq-change-slot">Спина</span>' in preview
+        # Сломанный надетый предмет помечен – это объясняет замену.
+        assert 'item-broken-mark' in preview
+        # Заголовок – со значком характеристики, а не голым эмодзи (как итог под списком).
+        from web.main import _v2_icons
+        assert 'Подбор под ' + str(_v2_icons(None, '🔋 Energy Max')) in preview
+        total = re.search(r'eq-total-main.*?<span class="cmp-up">\(\+(\d+)\)', preview, re.S).group(1)
+        assert int(total) == sum(int(num) for _, num in gains.values())
+        client.post("/web/loadout/optimize", data={"characteristic": "energy_max"}, headers=_V2_EQ)
+        body = client.post("/web/preset/preview_load", data={"name": "Как есть"}, headers=_V2_EQ).text
+        preview = body.split('id="eq-preview"', 1)[1].split('</section>', 1)[0]
+        assert 'eq-changes' in preview and 'eq-gain' not in preview
+
+
+def test_v2_equipment_preview_steps_and_speed_totals():
+    """0.3.0j: итог подбора – игровые значения. Stamina – шаги на сегодня (процент
+    от пройденного, округление как в игре), прибавка слота – в процентах;
+    Speed – общий Speed в процентах. После «Применить» числа совпадают."""
+    read_max = lambda text: int(re.search(r'class="res">.*?/ ([\d ]+)</span>', text, re.S).group(1).replace(' ', ''))
+    state = _state_for_equipment()
+    state.steps.today = 1050                    # 4% = 42, 5% = 52.5 → 52: +10 шагов
+    _setup_state(state)
+    with TestClient(app) as client:
+        before = read_max(client.get("/status", headers=_V2_EQ).text)
+        body = client.post("/web/loadout/preview", data={"characteristic": "stamina"}, headers=_V2_EQ).text
+        preview = body.split('id="eq-preview"', 1)[1].split('</section>', 1)[0]
+        fmt = lambda n: f"{n:,}".replace(",", " ")
+        assert 'Шаги на сегодня</span>' in preview
+        assert f'<b>{fmt(before)}</b> → <b>{fmt(before + 10)}</b>' in preview
+        assert '<span class="cmp-up">(+10)</span>' in preview and '+1%</b>' in preview
+        after = client.post("/web/loadout/optimize", data={"characteristic": "stamina"}, headers=_V2_EQ).text
+    assert read_max(after) == before + 10
+
+    state = _state_for_inventory([_inv_item('shoes', 'a-grade', 'speed_skill', 4)])
+    state.equipment.foots = _inv_item('shoes', 'b-grade', 'speed_skill', 2)
+    state.gym.speed_skill, state.char_level.skill_speed = 6, 2
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/loadout/preview", data={"characteristic": "speed_skill"}, headers=_V2_EQ).text
+        character = client.get("/status", headers=_V2_CH).text
     preview = body.split('id="eq-preview"', 1)[1].split('</section>', 1)[0]
-    rows = re.findall(r'<li class="eq-total([^"]*)">.*?</span> (\w[\w ]*)</span>.*?<b>\+(\d+)</b> → <b>\+(\d+)</b>\s*<span class="(cmp-\w+)">\(([-+]\d+)\)',
-                      preview, re.S)
-    assert rows == [(' eq-total-main', 'Energy Max', '0', '7', 'cmp-up', '+7'),
-                    ('', 'Stamina', '5', '0', 'cmp-down', '-5'),
-                    ('', 'Luck', '4', '0', 'cmp-down', '-4')]
+    assert 'Speed</span>' in preview and '<b>10%</b> → <b>12%</b>' in preview
+    assert '<span class="cmp-up">(+2%)</span>' in preview and '+2</b>' in preview
+    assert '<span class="ch-total">10%</span>' in character       # «было» – то же, что на «Персонаже»
 
 
 # ----- 4.69.2.7: экран «Кузница» нового интерфейса -----
@@ -12813,3 +12946,20 @@ def test_v2_home_unclaimed_banner_for_several_keeps_separate_button():
     assert 'note-award' not in banner
     assert '<a href="/triumphs#unclaimed" class="btn">Посмотреть и собрать</a>' in banner
 
+
+
+def test_v2_inventory_tab_shows_backpack_fill_on_every_screen():
+    """0.3.0j: на вкладке «Инвентарь» – «занято/вместимость», на всех экранах."""
+    from bonus import backpack_capacity
+    state = _state_for_character()
+    state.inventory = [{"item_name": ["Кольцо"], "item_type": ["ring"], "grade": ["c-grade"],
+                        "characteristic": ["luck"], "bonus": [1], "quality": [80.0], "price": [10]}
+                       for _ in range(3)]
+    _setup_state(state)
+    expected = f'3/{backpack_capacity(state)}'
+    with TestClient(app) as client:
+        for screen in ("v2", "v2:bank", "v2:inventory", "v2:character"):
+            text = client.get("/status", headers={"X-2Walks-UI": screen}).text
+            assert text.count('class="tab-count"') == 1, screen
+            tab = text.split('href="/inventory"', 1)[1].split('</a>', 1)[0]
+            assert f'class="tab-count">{expected}<' in tab, screen

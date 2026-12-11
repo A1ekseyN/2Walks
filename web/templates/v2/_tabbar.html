@@ -7,6 +7,8 @@
            главном). Вне .tab-ico: у неактивной вкладки значок приглушён фильтром,
            и счётчик внутри него выцвел бы. #}
         {% if tab.badge %}<span class="tab-badge">{{ tab.badge }}<span class="sr-only"> – {{ tab.badge_label }}</span></span>{% endif %}
+        {# Заполнение рюкзака на вкладке «Инвентарь» (0.3.0j) – тоже вне .tab-ico. #}
+        {% if tab.count %}<span class="tab-count">{{ tab.count }}<span class="sr-only"> – занято мест в рюкзаке</span></span>{% endif %}
         <span class="tab-label">{{ tab.label }}</span>
     </a>
     {% endfor %}

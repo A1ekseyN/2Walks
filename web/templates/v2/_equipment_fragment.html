@@ -24,37 +24,42 @@
 </span>
 {%- endmacro %}
 
-{# Предмет одной строкой (кандидат на замену, строка предпросмотра). #}
-{% macro item_short(it) -%}
-{% if it %}<span class="eq-unit">{% if it.grade %}<span class="grade grade-mini {{ it.grade_class }}">{{ it.grade }}</span>{% endif %}<span class="eq-short">{{ it.bonus_label }}{% if it.broken %} · <span class="item-broken-mark">сломан</span>{% elif it.quality %} · <b class="q {{ it.quality_class }}">{{ it.quality }}</b>{% endif %}</span></span>{% else %}<span class="eq-short eq-none">пусто</span>{% endif %}
+{# Предмет одной строкой (кандидат на замену, строка предпросмотра).
+   `quality=False` – без числа качества (предпросмотр подбора и набора, 0.3.0j:
+   на выбор оно не влияет, а без него «было → стало» входит в одну строку);
+   пометка «сломан» остаётся – она объясняет замену. #}
+{% macro item_short(it, quality=True) -%}
+{% if it %}<span class="eq-unit">{% if it.grade %}<span class="grade grade-mini {{ it.grade_class }}">{{ it.grade }}</span>{% endif %}<span class="eq-short">{{ it.bonus_label }}{% if it.broken %} · <span class="item-broken-mark">сломан</span>{% elif it.quality and quality %} · <b class="q {{ it.quality_class }}">{{ it.quality }}</b>{% endif %}</span></span>{% else %}<span class="eq-short eq-none">пусто</span>{% endif %}
 {%- endmacro %}
 
 {# Предпросмотр подбора / набора: что поменяется, «Применить» и «Отмена». #}
 {% macro preview_card(p) -%}
 <section class="card panel eq-preview" id="eq-preview">
     <h2 class="panel-title">
-        {% if p.kind == 'optimize' %}Подбор под {{ p.subject_label }}{% else %}Набор {{ p.subject_label }}{% endif %}
+        {% if p.kind == 'optimize' %}Подбор под {{ p.subject_label|v2icons }}{% else %}Набор {{ p.subject_label }}{% endif %}
     </h2>
     {% if p.changes %}
     <ul class="eq-changes">
         {% for c in p.changes %}
         <li>
-            <span class="eq-change-slot">{{ c.slot }}</span>
-            <span class="eq-change-row">{{ item_short(c.old) }} <span class="eq-arrow" aria-hidden="true">→</span> {{ item_short(c.new) }}</span>
+            <span class="eq-change-slot">{{ c.slot }}{% if c.gain %}<b class="eq-gain {% if c.gain > 0 %}cmp-up{% else %}cmp-down{% endif %}">{% if p.gain_icon %}{{ ui.mini(p.gain_icon) }} {% endif %}{% if c.gain > 0 %}+{% else %}−{% endif %}{{ c.gain|abs }}{{ p.gain_unit }}</b>{% endif %}</span>
+            <span class="eq-change-row">{{ item_short(c.old, quality=False) }} <span class="eq-arrow" aria-hidden="true">→</span> {{ item_short(c.new, quality=False) }}</span>
         </li>
         {% endfor %}
     </ul>
-    {# Итог по каждой характеристике, которая меняется, — и прирост, и потери. #}
+    {# Итог по каждой характеристике, которая меняется, — и прирост, и потери.
+       С 0.3.0j – то, что получится в игре: «Запас энергии 72 → 94 (+22)». #}
     {% if p.totals %}
     <ul class="eq-totals">
         {% for t in p.totals %}
         <li class="eq-total{% if t.primary %} eq-total-main{% endif %}">
             <span>{{ ui.mini(t.icon) }} {{ t.label }}</span>
-            <span class="eq-total-nums"><b>+{{ t.before }}</b> → <b>+{{ t.after }}</b>
-                <span class="{% if t.delta > 0 %}cmp-up{% elif t.delta < 0 %}cmp-down{% else %}cmp-same{% endif %}">({{ '%+d' % t.delta }})</span></span>
+            <span class="eq-total-nums"><b>{% if t.plus %}+{% endif %}{{ ui.num(t.before) }}{{ t.unit }}</b> → <b>{% if t.plus %}+{% endif %}{{ ui.num(t.after) }}{{ t.unit }}</b>
+                <span class="{% if t.delta > 0 %}cmp-up{% elif t.delta < 0 %}cmp-down{% else %}cmp-same{% endif %}">({% if t.delta > 0 %}+{% elif t.delta < 0 %}−{% endif %}{{ ui.num(t.delta|abs) }}{{ t.unit }})</span></span>
         </li>
         {% endfor %}
     </ul>
+    {% if p.steps_warning %}<p class="hint hint-warn">{{ p.steps_warning }}</p>{% endif %}
     {% endif %}
     {% else %}
     <p class="hint">{% if p.kind == 'optimize' %}Сейчас уже надето лучшее – менять нечего.{% elif p.warnings %}Менять нечего.{% else %}Этот набор уже надет – менять нечего.{% endif %}</p>

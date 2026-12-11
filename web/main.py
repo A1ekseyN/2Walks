@@ -181,14 +181,16 @@ def _work_one_hour_shortfall(state, req: dict) -> str:
 
 def _v2_work_missing(state, req: Optional[dict]) -> list:
     """Сколько не хватает на один час работы – для нового интерфейса (0.3.0i,
-    выбор владельца): только нехватка, «🏃 68 · 🔋 2», без «нужно … (есть …)».
+    выбор владельца): только нехватка, «🏃 68 шагов · 🔋 2 энергии» (слово – с 0.3.0j), без «нужно … (есть …)».
     Те же числа, что у `_work_one_hour_shortfall`; хватает всего – пустой список."""
     from bonus import apply_energy_optimization_work
     if not req:
         return []
     pairs = (("🏃", req['steps'] - state.steps.can_use),
              ("🔋", apply_energy_optimization_work(req['energy'], state) - state.energy))
-    return [{"emoji": emoji, "n": lack} for emoji, lack in pairs if lack > 0]
+    words = {"🏃": ("шаг", "шага", "шагов"), "🔋": ("энергия", "энергии", "энергии")}
+    return [{"emoji": emoji, "n": lack, "word": _ru_plural(lack, *words[emoji])}
+            for emoji, lack in pairs if lack > 0]
 
 
 def _build_work_vacancies(state) -> list:
@@ -2963,7 +2965,20 @@ def _build_v2_equipment_view(state, context: dict) -> dict:
             "slot": _EQUIPMENT_SLOT_LABELS.get(slot, slot),
             "old": _v2_item_row(old) if old else None,
             "new": _v2_item_row(new_item) if new_item else None,
+            # Прибавка этого слота к характеристике подбора (0.3.0j, идея
+            # владельца): «+3 Energy Max вместо +5 Stamina» даёт +3, замена
+            # +3 на +5 той же характеристики – +2. Теми же действующими
+            # значениями, что итог под списком (сломанный = 0), поэтому сумма
+            # по строкам сходится с ним. Исключение – Stamina: итог там в шагах,
+            # а прибавка слота – в процентах от пройденного («+1%», `gain_unit`),
+            # чтобы «+1» рядом со значком шагов не читалось как один шаг.
+            # У набора нет одной характеристики – там прибавки нет; нулевая
+            # (смена рюкзака) не показывается.
+            "gain": (worn_bonus(preview["subject_key"], {slot: new_item})
+                     - worn_bonus(preview["subject_key"], {slot: old})) if is_optimize else 0,
         } for slot, old, new_item in diff]
+        gain_icon = next((c["icon"] for c in loadout["characteristics"]
+                          if c["key"] == preview["subject_key"]), "") if is_optimize else ""
         # То же правило, что в `loadout.apply_loadout`: считается, сколько
         # предметов окажется в инвентаре ПОСЛЕ переодевания (обмен «снял — надел»
         # его не увеличивает). Не помещаются — «Применить» ответил бы отказом,
@@ -2979,14 +2994,54 @@ def _build_v2_equipment_view(state, context: dict) -> dict:
         # Итог по всем характеристикам, которые меняются: подбор под одну часто
         # снимает предметы на другую (29 Stamina ради 21 Energy Max) — цену
         # переодевания видно целиком. У подбора выбранная характеристика первой.
+        # С 0.3.0j строка показывает не бонус предметов («+0 → +22»), а то, что
+        # получится в игре (выбор владельца): запас энергии, шаги на сегодня,
+        # общий Speed и общую удачу – «72 → 94 (+22)». «Было» – из тех же
+        # значений, что на остальных экранах; «станет» = было + разница бонуса
+        # предметов (у шагов – разница шагов, которые даёт Stamina предметов,
+        # той же формулой, что `bonus.equipment_bonus_stamina_steps`).
+        from drop import current_luck as _current_luck
+
+        def game_total(key: str, before: int, now_after: int) -> dict:
+            unit = ""
+            if key == "energy_max":
+                label, base, delta = "Запас энергии", int(context["energy_max_now"]), now_after - before
+            elif key == "stamina":
+                per_point = state.steps.today / 100
+                label, base = "Шаги на сегодня", int(context["max_steps"])
+                delta = round(per_point * now_after) - round(per_point * before)
+            elif key == "speed_skill":
+                label, unit, delta = "Speed", "%", now_after - before
+                base = int(state.gym.speed_skill + before + state.char_level.skill_speed)
+            elif key == "luck":
+                label, base, delta = "Luck", int(_current_luck(state)), now_after - before
+            else:
+                label, base, delta = _V2_CHARACTERISTIC_NAMES.get(key, key), before, now_after - before
+            if key == "stamina" and delta == 0:
+                # Шагов сегодня ещё нет (или их мало) – в шагах разница нулевая,
+                # и строка «0 → 0 (0)» выглядела бы так, будто замена ничего не
+                # даёт. Показываем сам бонус предметов, как до 0.3.0j.
+                return {"key": key, "label": "Stamina", "before": before, "after": now_after,
+                        "delta": now_after - before, "unit": "", "plus": True}
+            return {"key": key, "label": label, "before": base, "after": base + delta,
+                    "delta": delta, "unit": unit, "plus": False}
+
         totals = []
         for c in loadout["characteristics"]:
             before, now_after = worn_bonus(c["key"], current), worn_bonus(c["key"], after)
             primary = is_optimize and c["key"] == preview["subject_key"]
             if before != now_after or (primary and diff):
-                totals.append({"icon": c["icon"], "label": c["label"], "before": before,
-                               "after": now_after, "delta": now_after - before, "primary": primary})
+                totals.append(dict(game_total(c["key"], before, now_after),
+                                   icon=c["icon"], primary=primary))
         totals.sort(key=lambda t: not t["primary"])
+        # Потеря Stamina уменьшает шаги на сегодня; если она больше свободного
+        # остатка – свободных шагов не останется, и об этом стоит сказать до
+        # нажатия «Применить» (0.3.0j).
+        steps_warning = ""
+        steps_total = next((t for t in totals if t["key"] == "stamina"), None)
+        free_now = int(state.steps.can_use)
+        if steps_total and steps_total["delta"] < 0 and free_now > 0 and free_now + steps_total["delta"] <= 0:
+            steps_warning = f"После переодевания свободных шагов не останется (сейчас {free_now:,}).".replace(",", " ")
         final_size = loadout_final_inventory_size(state, diff)
         blocked = ""
         if changes and final_size > capacity:
@@ -3009,9 +3064,12 @@ def _build_v2_equipment_view(state, context: dict) -> dict:
             "subject_key": preview["subject_key"],
             "subject_label": preview["subject_label"],
             "changes": changes,
+            "gain_icon": gain_icon,
+            "gain_unit": "%" if is_optimize and preview["subject_key"] == "stamina" else "",
             "bonus_before": bonus_before,
             "bonus_after": bonus_after,
             "totals": totals,
+            "steps_warning": steps_warning,
             "warnings": warnings,
             "blocked": blocked,
             "apply_endpoint": preview["apply_endpoint"],
@@ -3646,6 +3704,13 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
         tab["img"] = _v2_asset(f'tab-{tab["key"]}')
         tab["badge"] = ""
         tab["badge_label"] = ""
+        tab["count"] = ""
+    # Заполнение рюкзака на вкладке «Инвентарь» – «16/18», жёлтой плашкой, как
+    # «7/8» на плитке «Экипировка» (0.3.0j, выбор владельца). На всех экранах:
+    # после находки или покупки место видно без перехода в инвентарь.
+    for tab in tabs:
+        if tab["key"] == "inventory":
+            tab["count"] = f'{len(state.inventory)}/{int(context["inventory_capacity"])}'
     # Нераспределённые очки навыков — счётчик на вкладке «Персонаж», только на
     # главном экране (решение владельца): про них легко забыть.
     if screen == "home" and state.char_level.up_skills > 0:

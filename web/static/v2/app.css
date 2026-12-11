@@ -1009,7 +1009,9 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 .eq-preview { display: grid; gap: 10px; border-color: var(--gold); }
 .eq-preview > * { margin: 0; }
 .eq-changes li { display: grid; gap: 2px; padding: 8px 10px; border-radius: 12px; background: #fff; box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12); }
-.eq-change-slot { font-size: 12px; font-weight: 800; color: var(--muted); }
+.eq-change-slot { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; font-weight: 800; color: var(--muted); }
+/* Прибавка слота к характеристике подбора – справа от названия слота (0.3.0j). */
+.eq-gain { font-size: 14px; white-space: nowrap; }
 .eq-change-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 14px; }
 .eq-arrow { color: var(--muted); font-weight: 900; }
 .eq-totals { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
@@ -1566,6 +1568,19 @@ body::after {
     font-size: 11px; font-weight: 900; line-height: 18px; text-align: center;
     box-shadow: 0 0 0 2px var(--navy);
 }
+/* Заполнение рюкзака «16/18» на вкладке «Инвентарь» (0.3.0j): жёлтая плашка,
+   как «7/8» на плитке «Экипировка»; начинается чуть правее середины значка. */
+.tab-count {
+    position: absolute; top: 3px; left: calc(50% + 2px);
+    padding: 1px 6px; border-radius: 999px;
+    background: var(--gold); color: var(--navy);
+    font-size: 11px; font-weight: 900; line-height: 1.4; white-space: nowrap;
+    box-shadow: 0 0 0 2px var(--navy);
+}
+/* Узкий телефон: вкладки теснее, плашка мельче и левее – не задевает кубок «Достижений». */
+@media (max-width: 360px) {
+    .tab-count { left: calc(50% - 2px); padding: 0 5px; font-size: 10px; }
+}
 .tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 1px; }
 .tab.is-active { color: var(--gold); }
 .tab.is-active::after {
@@ -1825,3 +1840,8 @@ body.reloading #save-overlay { opacity: 1; transition: none; }
 .note .note-award-head small { margin: 0; white-space: nowrap; }
 .note .note-award-head small b { font-weight: 900; color: var(--ink); }
 .note .note-award small.note-desc { margin-top: 4px; }
+
+/* Плашка нехватки на «Работе»: «значок 2 шага» не рвётся посередине (0.3.0j);
+   когда не хватает и шагов, и энергии – две строки с тире под подписью. */
+.miss { white-space: nowrap; }
+.miss-line { display: block; }   /* шаги и энергия – каждое своей строкой */

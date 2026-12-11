@@ -109,9 +109,10 @@
 {# Число с разрядами через пробел: 12 500. #}
 {% macro num(value) -%}{{ "{:,}".format(value).replace(",", " ") }}{%- endmacro %}
 
-{# Чего не хватает на час работы: только нехватка, «значок 68 · значок 2». #}
+{# Чего не хватает на час работы: только нехватка. Одно – в строку с подписью
+   («значок 68 шагов»); и шаги, и энергия – каждое своей строкой с тире (0.3.0j). #}
 {% macro missing(items) -%}
-{% for m in items %}{{ mini(m.emoji) }} <b>{{ num(m.n) }}</b>{% if not loop.last %} · {% endif %}{% endfor %}
+{% for m in items %}<span class="miss{% if items|length > 1 %} miss-line{% endif %}">{% if items|length > 1 %}– {% endif %}{{ mini(m.emoji) }} <b>{{ num(m.n) }}</b>{% if m.word %} {{ m.word }}{% endif %}</span>{% endfor %}
 {%- endmacro %}
 
 {# Кнопка с ценой: слева действие, справа — что спишется. Общий элемент для

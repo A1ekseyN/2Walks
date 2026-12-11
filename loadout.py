@@ -130,7 +130,8 @@ def find_optimal_loadout(state: GameState, characteristic: str) -> dict[str, Opt
     energy_max). Включает все 7 слотов Equipment.
 
     Ring-слоты: top-2 ring'а с искомой characteristic из пула. finger_01 =
-    best, finger_02 = second. Если matching ring всего один — finger_01 =
+    best, finger_02 = second – кроме случая, когда одно из них уже надето на
+    другом пальце: надетое кольцо остаётся на месте (0.3.0j). Если matching ring всего один — finger_01 =
     он, finger_02 = current item (keep). Если matching rings нет — оба
     finger остаются current. Если top-2 X-rings заменяют current non-X
     rings — это intentional aggressive trade-off (игрок видит в preview
@@ -168,10 +169,19 @@ def find_optimal_loadout(state: GameState, characteristic: str) -> dict[str, Opt
         key=lambda i: _bonus_for(i, characteristic),
         reverse=True,
     )
-    if rings:
-        result['finger_01'] = rings[0]
-    if len(rings) >= 2:
-        result['finger_02'] = rings[1]
+    # Кольцо, которое уже надето, остаётся на своём пальце (0.3.0j): раньше
+    # лучшее всегда шло на первый палец. Единственное подходящее кольцо со
+    # второго пальца оказывалось целью сразу для двух слотов – «Применить»
+    # снимал кольцо с первого пальца и ничего не надевал взамен; а два надетых
+    # кольца «не в том порядке» менялись местами без пользы.
+    top = rings[:2]
+    cur_1, cur_2 = state.equipment.finger_01, state.equipment.finger_02
+    if top and (top[0] is cur_2 or (len(top) == 2 and top[1] is cur_1)):
+        top = [top[1] if len(top) == 2 else None, top[0]]
+    if top and top[0] is not None:
+        result['finger_01'] = top[0]
+    if len(top) >= 2 and top[1] is not None:
+        result['finger_02'] = top[1]
 
     # Рюкзак: лучший по числу слотов (не зависит от выбранной характеристики).
     result['back'] = _best_backpack(state)
