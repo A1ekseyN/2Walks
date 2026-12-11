@@ -1130,6 +1130,10 @@ def test_forge_check_done_repair_pushes_session_event(monkeypatch):
     assert len(evs) == 1
     assert evs[0]['item_type'] == 'shoes'
     assert evs[0]['to_quality'] == pytest.approx(60.0)
+    # 0.3.0i: событие несёт сам предмет (для кнопки «Надеть» – он уже в
+    # инвентаре) и его снимок для показа.
+    assert evs[0]['item_ref'] is item and item in state.inventory
+    assert evs[0]['item'] == item and evs[0]['item'] is not item
 
 
 def test_forge_check_done_craft_pushes_session_event(monkeypatch):
@@ -1146,6 +1150,8 @@ def test_forge_check_done_craft_pushes_session_event(monkeypatch):
     assert len(evs) == 1
     assert evs[0]['item_type'] == 'ring'
     assert evs[0]['to_grade'] == 'a-grade'
+    assert evs[0]['item_ref'] is state.inventory[-1]
+    assert evs[0]['item'] == state.inventory[-1] and evs[0]['item'] is not state.inventory[-1]
 
 
 def test_forge_check_done_stale_no_session_event(monkeypatch):

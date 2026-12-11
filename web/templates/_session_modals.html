@@ -75,7 +75,9 @@
     {% if state.forge.active and forge_view.active_session and forge_start_ts and forge_end_ts %}
     <dialog id="modal-forge-session">
         <article>
-            <header><strong>{{ ic("🔨") }} Кузница – {{ forge_view.active_session.label }}</strong></header>
+            {# Новый интерфейс – своими словами («Крафт · Ожерелье S+ · +5 Stamina»);
+               готовая подпись старого английская («Necklace s+grade»). #}
+            <header><strong>{{ ic("🔨") }} {% if v2 is defined and v2 and v2.forge_title %}{{ v2.forge_title }}{% else %}Кузница – {{ forge_view.active_session.label }}{% endif %}</strong></header>
             <div class="session-row"><span>{{ ic("⏱") }} Прошло</span><strong data-elapsed-start-ts="{{ forge_start_ts }}">…</strong></div>
             <div class="session-row"><span>{{ ic("🕑") }} Осталось</span><strong data-end-ts="{{ forge_end_ts }}" class="timer-active">…</strong></div>
             <div class="session-row"><span>{{ ic("⏳") }} Длительность</span><strong>{{ format_minutes(((forge_end_ts - forge_start_ts) / 60) | int) }}</strong></div>
@@ -83,8 +85,10 @@
             <progress data-progress-start-ts="{{ forge_start_ts }}" data-progress-end-ts="{{ forge_end_ts }}" value="{{ '%.2f' % forge_progress }}" max="100"></progress>
             <div class="session-row"><span>{{ ic("📅") }} Начато</span><strong data-abs-ts="{{ forge_start_ts }}">…</strong></div>
             <div class="session-row"><span>{{ ic("🏁") }} Завершится</span><strong data-abs-ts="{{ forge_end_ts }}">…</strong></div>
+            {% if not (v2 is defined and v2 and v2.forge_title) %}
             <hr>
             <div class="session-row"><span>{{ ic("🔧") }} Операция</span><strong>{{ forge_view.active_session.detail }}</strong></div>
+            {% endif %}
             <footer><button data-close-modal class="outline" style="width: auto;">Закрыть</button></footer>
         </article>
     </dialog>

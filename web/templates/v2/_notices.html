@@ -27,7 +27,35 @@
             <button type="submit" title="Закрыть" aria-label="Закрыть">×</button>
         </form>
         <strong>{{ ev.emoji }} {{ ev.title }}</strong>
+        {% if ev.item %}
+        {# Кузница (0.3.0i): предмет строкой, как в Инвентаре, и «Надеть». #}
+        {% set it = ev.item %}
+        <div class="note-item">
+            <span class="vac-art item-art">{{ ui.art(it.img, it.emoji) }}</span>
+            <span class="vac-body">
+                <span class="item-top"><span class="vac-title">{{ it.name }}</span></span>
+                <span class="vac-rates item-facts">
+                    <span class="item-bonus">{{ it.bonus_label }}</span>
+                    {% if it.quality %}<span>качество {% if it.quality_from %}{{ it.quality_from }} → {% endif %}<b class="q {{ it.quality_class }}">{{ it.quality }}</b></span>{% endif %}
+                </span>
+            </span>
+            {% if it.grade %}<span class="grade {{ it.grade_class }}">{{ it.grade }}</span>{% endif %}
+        </div>
+        {% if it.index is not none and (it.wear or v2.screen != 'inventory') %}
+        <div class="btn-row">
+            {% for w in it.wear %}
+            <form hx-post="/web/equipment/wear" hx-target="#status-bar" hx-swap="innerHTML">
+                <input type="hidden" name="inventory_index" value="{{ it.index }}">
+                <input type="hidden" name="slot_attr" value="{{ w.slot }}">
+                <button type="submit" class="btn btn-small">{{ w.label }}</button>
+            </form>
+            {% endfor %}
+            {% if v2.screen != 'inventory' %}<a href="/inventory" class="btn btn-ghost btn-small">В инвентарь</a>{% endif %}
+        </div>
+        {% endif %}
+        {% else %}
         <small>{{ ev.text }}</small>
+        {% endif %}
         {% if ev.drop is defined %}
             {% if ev.drop %}
             <small class="note-strong">

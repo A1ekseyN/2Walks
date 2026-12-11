@@ -324,8 +324,10 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
     padding: 12px 40px 12px 16px;
     border-radius: 16px;
     /* Цветной полосы слева нет (0.2.9a, просьба владельца): на синем фоне
-       страницы она терялась. Предупреждения и ошибки отличаются фоном. */
-    background: #fff;
+       страницы она терялась. Предупреждения и ошибки отличаются фоном.
+       Фон – как у карточек (0.3.0i, выбор владельца): белое сообщение рядом с
+       кремовой карточкой выглядело блоком из другого набора. */
+    background: var(--card);
     /* Как у карточек и плиток: плотная «подставка» снизу + мягкая тень. Одной
        мягкой тени на синем фоне почти не видно. */
     box-shadow: 0 5px 0 rgba(12, 40, 95, 0.22), 0 12px 24px rgba(12, 40, 95, 0.22);
@@ -334,6 +336,20 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
 .note small { display: block; margin-top: 2px; color: var(--muted); font-size: 14px; }
 .note small.note-strong { color: var(--ink); margin-top: 6px; }
 .note ul { margin: 8px 0 0; padding-left: 18px; font-size: 14px; }
+/* Предмет в сообщении кузницы: строка как в Инвентаре – белая на «подставке»,
+   как остальные мелкие блоки на кремовом (.fg-cand, .eq-cand). */
+.note-item {
+    display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 8px 10px;
+    border-radius: 12px; background: #fff;
+    box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12);
+}
+/* В сообщении строка уже, чем в Инвентаре (отступы сообщения): бонус – по своей
+   ширине, а не столбцом 7.8em, иначе на 393 px сообщение вылезает за экран. */
+.notes > .note { min-width: 0; }
+.note-item .item-bonus { flex: 0 0 auto; }
+.note-item .item-facts { flex-wrap: wrap; gap: 2px 10px; }
+.note:has(.note-item) { padding-right: 16px; }      /* строка предмета – на всю ширину; крестик стоит над ней */
+.note:has(.note-item) > strong { padding-right: 28px; }
 .note-warn { --note: #d97706; background: #fff3e0; margin-bottom: var(--gap); padding-right: 16px; }
 .note-error { --note: var(--danger); background: #fdecea; margin-bottom: var(--gap); padding-right: 16px; }
 .note-close { position: absolute; top: 2px; right: 2px; margin: 0; }
@@ -458,6 +474,10 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
 .session-timer { font-size: clamp(15px, 4.6vw, 19px); }
     /* Нечётная последняя карточка (3 сессии) — на всю ширину, без пустой ячейки. */
     .sessions-compact .session:nth-of-type(odd):last-of-type { grid-column: 1 / -1; }
+    /* Кузница: в узкой карточке название предмета не помещается – остаются значок
+       типа и бонус («[значок] Stamina +5»); в карточке на всю ширину оно на месте. */
+    .sessions-compact .sub-name { display: none; }
+    .sessions-compact .session:nth-of-type(odd):last-of-type .sub-name { display: inline; }
 }
 
 /* ---------- Плитки локаций ---------- */
@@ -863,7 +883,7 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 .item-dup, .item-craft { padding: 8px 10px; border-radius: 12px; font-size: 14px; font-weight: 700; }
 .item-dup { background: #fdecc0; color: #7a4a00; box-shadow: 0 2px 0 #e8c56f, 0 4px 10px rgba(122, 74, 0, 0.15); }   /* как .hint-warn */
 .item-craft { background: #e5f0ff; color: #12448a; box-shadow: 0 2px 0 #b3cdf2, 0 4px 10px rgba(18, 68, 138, 0.14); }
-.inv-full { padding: 3px 10px; border-radius: 999px; background: var(--gold); color: var(--navy); font-size: 13px; font-weight: 900; }
+.inv-full { padding: 3px 10px; border-radius: 999px; background: var(--gold); color: var(--navy); box-shadow: 0 2px 0 #c99a12, 0 4px 10px rgba(92, 74, 30, 0.12); font-size: 13px; font-weight: 900; }   /* тень как у .skill-lvl-max */
 /* Сортировка — одной строкой: четыре чипа делят ширину (подпись «Сортировка»
    убрана — с ней четыре не помещались; название — в aria-label группы). */
 .inv-sort { display: flex; flex-wrap: nowrap; gap: 4px; padding-bottom: 3px; }
@@ -1079,6 +1099,16 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 .fg-result b { color: var(--ink); font-weight: 900; font-variant-numeric: tabular-nums; }
 /* Цена: четыре числа одной строкой, при больших — перенос. */
 /* Тень-«подставка» в тон плашки — как у плашек грейда и кнопок. */
+/* Пустая вкладка: заголовок и текст по центру (прижатый влево абзац оставлял
+   дыры справа), у крафта – схема «два одинаковых → один грейдом выше». */
+.fg-empty { text-align: center; }
+.fg-empty-h { margin: 0 0 6px; font-size: 17px; font-weight: 900; color: var(--ink); }
+.fg-one-line { font-size: clamp(10.5px, 3.2vw, 14px); white-space: nowrap; }
+.fg-empty-two { font-size: clamp(11px, 3.45vw, 14px); margin: 0 -6px; }
+.fg-scheme { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 8px 0 12px; font-size: 22px; color: var(--muted); }
+.fg-scheme-it { position: relative; display: inline-block; }
+.fg-scheme-it .item-art { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 14px; }
+.fg-scheme-it .grade { position: absolute; right: -8px; bottom: -6px; min-width: 24px; padding: 1px 6px; font-size: 12px; }
 .fg-cost { gap: 4px 12px; padding: 9px 10px; border-radius: 12px; background: #efe7d3; box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12); font-size: clamp(12px, 3.5vw, 14px); color: var(--ink); }
 .fg-cost b { font-weight: 900; }
 .fg-cost .rate-short, .fg-cost .rate-short b { color: var(--danger); }
@@ -1116,6 +1146,9 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 .ch-row-label { flex: 1 1 auto; min-width: 0; }
 .ch-row-note { flex: 0 0 auto; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .ch-row-value { flex: 0 0 auto; min-width: 64px; text-align: right; font-weight: 900; font-variant-numeric: tabular-nums; }
+/* Итог под тёмной чертой: «Всего бонусов  +66%  +445» (в тех же столбцах). */
+.ch-row-total { border-top-color: var(--ink); font-weight: 900; }
+.ch-row-total .ch-row-note { font-size: 15px; font-weight: 900; color: var(--ink); }
 .ch-row-zero { color: var(--muted); }
 .ch-row-zero .ch-row-value { font-weight: 800; }
 /* Очки навыков. */

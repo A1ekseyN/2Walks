@@ -2420,7 +2420,7 @@ def test_energy_interval_with_regen_bonus():
     assert state.energy == 32
     # И data-energy-interval = 45 в DOM.
     body = response.text
-    assert 'data-energy-interval="45"' in body
+    assert 'data-energy-interval="45.0"' in body
 
 
 def test_energy_interval_speed_skill_does_not_affect_regen():
@@ -2434,7 +2434,7 @@ def test_energy_interval_speed_skill_does_not_affect_regen():
         response = client.get("/status")
 
     body = response.text
-    assert 'data-energy-interval="60"' in body  # speed_skill игнорируется
+    assert 'data-energy-interval="60.0"' in body  # speed_skill игнорируется
 
 
 def test_format_real_time_helper():
@@ -6896,7 +6896,11 @@ def test_v2_training_adventure_forge_session_cards():
     # Заголовок карточки — в две строки: локация и под ней название.
     assert '<span class="session-sub">Stamina → 5 ур.</span>' in body
     assert '<span class="session-sub">Прогулка вокруг озера</span>' in body
-    for kind in ('Спортзал', 'Приключение', 'Кузница'):
+    # Кузница (0.3.0i): что делается и с чем – «Ремонт +10%» / «👟 Обувь · Stamina +3»
+    # (название предмета – в своём блоке: в узкой карточке его прячет CSS).
+    assert ('<span class="session-sub"><span aria-hidden="true">👟</span> '
+            '<span class="sub-name">Обувь · </span>Stamina +3</span>') in body
+    for kind in ('Спортзал', 'Приключение', 'Ремонт +10%'):
         # Название локации — без значка перед ним (0.2.9d: значок дублировал плитку).
         assert f'<span class="session-kind">{kind}</span>' in body
     assert ' · ' not in body.split('id="active-sessions"', 1)[1].split('session-timer', 1)[0]
@@ -6907,6 +6911,128 @@ def test_v2_training_adventure_forge_session_cards():
     assert body.count('class="tile-badge tile-badge-pct"') == 3     # Спортзал, Приключение, Кузница
     # Банк закрыт (замок), Кузница открыта и занята («идёт», без замка).
     assert body.count('<span class="tile-badge">🔒</span>') == 1
+
+
+def test_v2_forge_session_lines_say_what_is_made():
+    """0.3.0i: карточка кузницы на главном – «Крафт S+» / «📿 Ожерелье · Stamina +5»,
+    «Ремонт +10%» / предмет без грейда; у рюкзака – слоты; без предмета в
+    сессии – прежняя подпись."""
+    from web.main import _v2_forge_session_lines
+    state = GameState()
+    state.forge.active = True
+    state.forge.op_type = "craft"
+    state.forge.payload = {"result": _forge_item('necklace', 's+grade', 90.0, 'stamina', 5)}
+    assert _v2_forge_session_lines(state, "x") == ("Крафт S+", "Stamina +5", "Ожерелье", "📿")
+    state.forge.payload = {"result": _forge_item('backpack', 'a-grade', 90.0, 'backpack_capacity', 6)}
+    assert _v2_forge_session_lines(state, "x") == ("Крафт A", "+6 слотов", "Рюкзак", "🎒")
+    state.forge.op_type = "repair"
+    # Ремонт: грейда в строке нет; сломанный предмет – бонус по номиналу.
+    state.forge.payload = {"item": _forge_item('t-shirt', 's-grade', 0.0, 'energy_max', 4), "percent": 7}
+    assert _v2_forge_session_lines(state, "x") == ("Ремонт +7%", "Energy Max +4", "Футболка", "👕")
+    state.forge.payload = {}
+    assert _v2_forge_session_lines(state, "Necklace s+grade") == ("Кузница", "Necklace s+grade", "", "")
+
+
+def test_v2_forge_craft_card_and_window_through_a_real_session():
+    """0.3.0i: настоящая сессия крафта → на главном «Крафт A» / «Обувь · Stamina +3»,
+    а окно сессии озаглавлено по-русски, без английской подписи старого
+    интерфейса."""
+    from forge import start_craft_session
+    state = _forge_unlocked_state()
+    state.steps.today = state.steps.can_use = 50000
+    state.energy = 200
+    state.money = 5000.0
+    a, b = _forge_item(grade='b-grade', quality=90.0), _forge_item(grade='b-grade', quality=90.0)
+    state.inventory.extend([a, b])
+    assert start_craft_session(state, a, b)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    assert '<span class="session-kind">Крафт A</span>' in body
+    assert '<span class="sub-name">Обувь · </span>Stamina +3</span>' in body
+    # В узкой карточке название предмета скрыто, в карточке на всю ширину – нет.
+    import web.main as wm
+    css = (Path(wm.__file__).parent / "static" / "v2" / "app.css").read_text()
+    assert ".sessions-compact .sub-name { display: none; }" in css
+    assert ":last-of-type .sub-name { display: inline; }" in css
+    window = body.split('id="modal-forge-session"', 1)[1].split('</dialog>', 1)[0]
+    assert 'Крафт · Обувь A · +3 Stamina' in window
+    assert 'a-grade' not in window and 'Shoes' not in window
+
+
+def test_v2_forge_done_note_shows_the_item_with_wear_button():
+    """0.3.0i: «Крафт завершён» / «Ремонт завершён» – предмет строкой как в
+    Инвентаре и «Надеть» (индекс – по живому инвентарю); без английской
+    подписи. Предмет ушёл из инвентаря – строка остаётся, кнопок нет."""
+    import copy
+    state = _forge_unlocked_state()
+    crafted = _forge_item('necklace', 's+grade', 87.5, 'stamina', 5)
+    repaired = _forge_item('ring', 'a-grade', 50.0, 'luck', 3)
+    state.inventory.extend([_forge_item(), crafted, repaired])
+    state.push_session_event('forge_crafted', item_type='necklace', characteristic='stamina',
+                             to_grade='s+grade', item=copy.deepcopy(crafted), item_ref=crafted)
+    state.push_session_event('forge_repaired', item_type='ring', grade='a-grade',
+                             from_quality=40.0, to_quality=50.0,
+                             item=copy.deepcopy(repaired), item_ref=repaired)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    notes = body.split('id="session-events"', 1)[1].split('</section>', 1)[0]
+    craft, repair = notes.split('Ремонт завершён')
+    assert 'Крафт завершён' in craft and 'Necklace' not in notes and 's+grade' not in notes
+    assert '<span class="vac-title">Ожерелье</span>' in craft
+    assert '+5 Stamina' in craft and '87.50' in craft and 'grade-sp' in craft
+    assert 'name="inventory_index" value="1"' in craft and '>Надеть<' in craft
+    assert 'href="/inventory"' in craft
+    # Ремонт: «качество 40.00 → 50.00», у кольца – два пальца.
+    assert '<span class="vac-title">Кольцо</span>' in repair
+    assert 'качество 40.00 → <b' in repair and '>50.00</b>' in repair
+    assert repair.count('name="inventory_index" value="2"') == 2
+    assert 'На палец 1' in repair and 'На палец 2' in repair
+    # Кнопка из сообщения действительно надевает: кольцо на второй палец.
+    form = repair.split('На палец 2', 1)[0].rsplit('<form', 1)[1]
+    assert 'hx-post="/web/equipment/wear"' in form and 'name="slot_attr" value="finger_02"' in form
+    with TestClient(app) as client:
+        after = client.post("/web/equipment/wear", data={"inventory_index": "2", "slot_attr": "finger_02"},
+                            headers=_V2_HEADERS).text
+    assert state.equipment.finger_02 is repaired
+    # Предмет надет – кнопок нет, даже если в инвентаре лежит точно такой же.
+    state.inventory.append(copy.deepcopy(repaired))
+    with TestClient(app) as client:
+        twin = client.get("/status", headers=_V2_HEADERS).text
+    assert 'slot_attr' not in twin.split('Ремонт завершён', 1)[1].split('Закрыть все')[0]
+    state.inventory.pop()
+    ring_note = after.split('Ремонт завершён', 1)[1].split('</div>\n    <div class="note"', 1)[0]
+    assert '<span class="vac-title">Кольцо</span>' in ring_note and 'slot_attr' not in ring_note.split('Закрыть все')[0]
+    # Состояние перечитано (в инвентаре другие объекты) – кнопка находит такой
+    # же предмет по полям.
+    state.inventory[1] = copy.deepcopy(crafted)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    craft = body.split('id="session-events"', 1)[1].split('Ремонт завершён')[0]
+    assert 'name="inventory_index" value="1"' in craft
+    # Рюкзак из сообщения не надевается (замена меняет вместимость) – только «В инвентарь».
+    pack = _forge_item('backpack', 'c-grade', 60.0, 'backpack_capacity', 2)
+    state.inventory.append(pack)
+    state.push_session_event('forge_repaired', item_type='backpack', grade='c-grade', from_quality=50.0,
+                             to_quality=60.0, item=copy.deepcopy(pack), item_ref=pack)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    pack_note = body.split('<span class="vac-title">Рюкзак</span>', 1)[1].split('Закрыть все', 1)[0]
+    assert 'href="/inventory"' in pack_note and 'slot_attr' not in pack_note
+    # Предмет продан – строка есть, кнопок нет.
+    del state.inventory[1]
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    craft = body.split('id="session-events"', 1)[1].split('Ремонт завершён')[0]
+    assert '<span class="vac-title">Ожерелье</span>' in craft
+    assert 'inventory_index' not in craft
+    # Событие без снимка (старое) – прежний текст.
+    state.session_events.clear()
+    state.push_session_event('forge_crafted', item_type='necklace', characteristic='stamina', to_grade='s+grade')
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    assert 'Крафт завершён' in body and 'note-item' not in body
 
 
 def test_v2_pending_drop_banner():
@@ -7188,6 +7314,23 @@ def test_v2_work_vacancy_without_resources_shows_shortfall():
     assert 'нет ресурсов' in body
     assert 'Не хватает на 1 ч' in body
     assert 'type="radio" name="hours"' not in body
+    # 0.3.0i: только нехватка – «🏃 68», без «нужно … (есть …)».
+    assert 'нужно' not in body and '(есть' not in body
+    from work import Work
+    req = Work(state).work_requirements["watchman"]
+    first = body.split('Не хватает на 1 ч:', 1)[1].split('</p>', 1)[0]
+    assert f'<span aria-hidden="true">🏃</span> <b>{req["steps"] - 100}</b>' in first
+    # Сам расчёт: шаги и энергия, только то, чего не хватает.
+    from web.main import _v2_work_missing
+    probe = GameState()
+    probe.steps.can_use, probe.energy = 100, 2
+    assert _v2_work_missing(probe, {"steps": 168, "energy": 4}) == [
+        {"emoji": "🏃", "n": 68}, {"emoji": "🔋", "n": 2}]
+    probe.energy = 50
+    assert _v2_work_missing(probe, {"steps": 168, "energy": 4}) == [{"emoji": "🏃", "n": 68}]
+    probe.steps.can_use = 500
+    assert _v2_work_missing(probe, {"steps": 168, "energy": 4}) == []
+    assert _v2_work_missing(probe, None) == []
 
 
 def test_v2_work_start_from_work_screen_shows_active_shift():
@@ -7326,6 +7469,12 @@ def test_v2_work_active_without_resources_shows_add_shortfall():
     with TestClient(app) as client:
         body = client.get("/status", headers=_V2_WORK).text
     assert 'Не хватает на +1 ч' in body
+    assert 'нужно' not in body and '(есть' not in body
+    add = body.split('Не хватает на +1 ч:', 1)[1].split('</p>', 1)[0]
+    from work import Work
+    req = Work(state).work_requirements["watchman"]
+    # Шагов ноль – не хватает всей цены часа (энергия за время теста восстановилась).
+    assert f'<span aria-hidden="true">🏃</span> <b>{req["steps"]}</b>' in add
     assert 'type="radio"' not in body
     assert 'Сменить вакансию можно после' in body
     assert 'Идёт смена · Сторож' in body
@@ -7418,6 +7567,11 @@ def test_v2_energy_eta_text():
     assert _v2_energy_eta(0, 60, 60, now, now) == "1 ч 0 мин"
     assert _v2_energy_eta(70, 71, 60, now - 600, now) == ""           # уже должна была восстановиться
     assert _v2_energy_eta(10, 71, 0, now, now) == ""                  # нет интервала
+    # 0.3.0i: дробный интервал.
+    assert _v2_energy_eta(0, 71, 54.6, now, now) == "1 ч 5 мин"       # 3876.6 с
+    assert _v2_energy_eta(70, 71, 54.6, now - 54, now) == "1 мин"
+    assert _v2_energy_eta(0, 100, 40.2, now, now) == "1 ч 7 мин"      # ровно 4020 с, не 68 мин
+    assert _v2_energy_eta(0, 72, 54.6, 0.0, 0.0) == "1 ч 6 мин"       # время полной зарядки
 
 
 def test_v2_home_shows_energy_eta_only_when_not_full():
@@ -9472,7 +9626,7 @@ def test_v2_forge_repair_starts_session_and_keeps_screen():
     # Списки остаются (планировать следующее), запуск — нет.
     assert body.count('data-fg-item') == 4
     assert 'hx-post="/web/forge/repair"' not in body and 'hx-post="/web/forge/craft/preview"' in body
-    assert 'Починить можно будет, когда кузница освободится.' in body
+    assert 'Починить можно, когда кузница освободится.' in body
     assert 'fg-dot' not in body
 
 
@@ -9596,7 +9750,12 @@ def test_v2_forge_s_plus_pair_is_not_offered():
     _setup_state(state)
     with TestClient(app) as client:
         body = client.get("/status", headers=_V2_FORGE).text
-    assert 'Улучшать нечего.' in body
+    # 0.3.0i: заголовок, схема «S + S → S+» и короткий текст по центру.
+    empty = body.split('class="card panel fg-empty"')[-1].split('</section>', 1)[0]
+    assert '<p class="fg-empty-h">Улучшать нечего</p>' in empty
+    assert empty.count('class="fg-scheme-it"') == 3
+    assert empty.count('grade grade-s"') == 2 and empty.count('grade grade-sp"') == 1
+    assert 'Два одинаковых дают один грейдом выше.<br>Одинаковые – тип, характеристика и грейд.' in empty
 
 
 def test_v2_forge_locked_links_to_gym_group():
@@ -9962,11 +10121,14 @@ def test_v2_character_steps_breakdown_matches_game_formulas():
         ("Экипировка", "+4%", "+" + fmt(equipment_bonus_stamina_steps(state))),
         ("Очки уровня", "+5%", "+" + fmt(level_steps_bonus(state))),
         ("Серия дней", "+3%", "+" + fmt(daily_steps_bonus(state))),
+        # 0.3.0i: итог под чертой – сумма процентов и сумма шагов.
+        ("Всего бонусов", "+24%", "+1 920"),
     ]
     total = 8000 + total_bonus_steps(state)
     assert total == 8000 + 960 + 320 + 400 + 240
     assert f'<span class="ch-total">{fmt(total)}</span>' in block
-    assert 'всего +1 920 (24.00%)' in block
+    assert 'class="ch-row ch-row-total"' in block and 'всего +' not in block
+    assert 'Бонусы считаются от пройденного сегодня. Потрачено' in block
 
 
 def test_v2_character_energy_breakdown_sums_to_total():
@@ -9976,7 +10138,8 @@ def test_v2_character_energy_breakdown_sums_to_total():
     rows = _ch_rows(block)
     assert [(r[0], r[2]) for r in rows] == [
         ("База", "50"), ("Спортзал · Energy Max", "+8"), ("Экипировка", "+3"),
-        ("Очки уровня", "+3"), ("Серия дней", "+3")]
+        ("Очки уровня", "+3"), ("Серия дней", "+3"), ("Всего бонусов", "+17")]
+    assert 'class="ch-row ch-row-total"' in block
     assert compute_energy_max(state) == 67 and '<span class="ch-total">67</span>' in block
 
 
@@ -9996,7 +10159,36 @@ def test_v2_character_other_characteristics():
     assert [(r[0], r[2]) for r in _ch_rows(regen)] == [("Спортзал", "10"), ("Очки уровня", "0")]
     assert 'Работа, тренировки и приключения короче' in speed and 'Выше шанс находки' in luck
     assert '<span class="ch-total">10%</span>' in regen
-    assert f'+1 энергия каждые {energy_regen_interval(60, state)} сек.' in regen
+    # 0.3.0i: дробный интервал, энергия в час и время полной зарядки.
+    assert energy_regen_interval(60, state) == 54.0
+    assert '+1 энергия каждые 54.0 сек · 66.7 в час.' in regen
+    assert 'С нуля до полной – 1 ч 1 мин.' in regen      # 67 энергии × 54 сек
+    # Energy Regen стоит сразу под «Запасом энергии», до Speed и Luck.
+    assert (view_body.index('Запас энергии') < view_body.index('</span> Energy Regen</h2>')
+            < view_body.index('</span> Speed</h2>') < view_body.index('</span> Luck</h2>'))
+
+
+def test_v2_gym_energy_regen_row_shows_now_and_next():
+    """0.3.0i: в раскрытой строке навыка Energy Regen – сколько сейчас (секунды
+    и энергия в час) и что даст следующий уровень; очки уровня учтены."""
+    state = GameState.default_new_game()
+    state.gym.energy_regen_skill = 7
+    state.char_level.skill_energy_regen = 2
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers={"X-2Walks-UI": "v2:gym"}).text
+    assert 'Сейчас: +1 за 54.6 сек · 65.9 в час' in body
+    assert 'Станет: +1 за 54.0 сек · 66.7 в час' in body
+    assert body.count('class="hint skill-detail"') == 2      # только у этого навыка
+    # Дробный интервал доходит до счётчика энергии в браузере как есть.
+    with TestClient(app) as client:
+        home = client.get("/status", headers=_V2_HEADERS).text
+    assert 'data-energy-interval="54.6"' in home
+    # На максимуме навыка следующего уровня нет – только «Сейчас».
+    state.gym.energy_regen_skill = 30
+    with TestClient(app) as client:
+        body = client.get("/status", headers={"X-2Walks-UI": "v2:gym"}).text
+    assert 'Сейчас: +1 за 40.8 сек' in body and 'Станет:' not in body
 
 
 def test_v2_character_streak_block():
@@ -10097,7 +10289,7 @@ def test_v2_character_zero_state_and_broken_equipment():
     state.date_last_enter = str(datetime.now().date())
     body = _ch_body(state)
     steps = _ch_block(body, "ch-steps")
-    assert 'всего +0 (0.00%)' in steps and steps.count('ch-row-zero') == 5
+    assert ('Всего бонусов', '+0%', '+0') in _ch_rows(steps) and steps.count('ch-row-zero') == 5
     assert 'Уровень 0</h2>' in body and 'До 1-го уровня' in body
     assert 'Сейчас серия даёт +0% и +0.' in _ch_block(body, "ch-streak")
     # Сломанный предмет бонуса не даёт — в таблице ноль, итог без него.

@@ -49,7 +49,7 @@ from bonus import (
     apply_earnings_boost, apply_energy_optimization_adventure, apply_energy_optimization_gym,
     apply_energy_optimization_work, apply_money_saving, apply_move_optimization_adventure,
     apply_move_optimization_gym, auto_collect_pending_drop, backpack_capacity, compute_energy_max,
-    energy_regen_interval, forge_repair_multiplier,
+    energy_regen_interval, forge_repair_multiplier, regen_points,
 )
 from drop import Drop_Item
 from equipment_bonus import _is_broken
@@ -270,8 +270,8 @@ class Sim:
             return
         interval = energy_regen_interval(60, s)
         self.energy_carry += minutes * 60
-        gained = int(self.energy_carry // interval)
-        self.energy_carry -= gained * interval
+        gained = regen_points(self.energy_carry, interval)
+        self.energy_carry = max(0.0, self.energy_carry - gained * interval)
         s.energy = min(cap, s.energy + gained)
         if s.energy >= cap:
             self.energy_carry = 0.0

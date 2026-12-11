@@ -9,6 +9,7 @@
 Все handler'ы 3-5 — stub'ы для отложенной 4.59.3 (Gems system).
 """
 
+import copy
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -778,11 +779,14 @@ def forge_check_done(state: GameState) -> GameState:
         print(f'\n🔨 Кузница: ремонт завершён – quality '
               f'{log_payload["from_quality"]} → {log_payload["to_quality"]}.')
         # 4.48.12 — web-уведомление о завершении ремонта.
+        # `item` – снимок для показа, `item_ref` – сам предмет в инвентаре (кнопка
+        # «Надеть» ищет его по identity; события живут только в памяти).
         state.push_session_event(
             'forge_repaired',
             item_type=log_payload['item_type'], grade=log_payload['grade'],
             from_quality=log_payload['from_quality'],
-            to_quality=log_payload['to_quality'])
+            to_quality=log_payload['to_quality'],
+            item=copy.deepcopy(repair_item_ref), item_ref=repair_item_ref)
     else:
         print(f'\n🔨 Кузница: крафт завершён – '
               f'{str(log_payload["item_type"]).title()} {log_payload["to_grade"]}.')
@@ -791,7 +795,8 @@ def forge_check_done(state: GameState) -> GameState:
             'forge_crafted',
             item_type=log_payload['item_type'],
             characteristic=log_payload['characteristic'],
-            to_grade=log_payload['to_grade'])
+            to_grade=log_payload['to_grade'],
+            item=copy.deepcopy(result), item_ref=result)
     return state
 
 

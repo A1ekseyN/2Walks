@@ -548,12 +548,22 @@ def test_energy_regen_interval_skill_100_clamped_to_one():
     assert energy_regen_interval(60, state) == 1
 
 
-def test_energy_regen_interval_returns_int_type():
-    """Тип всегда int — для consistency с speed_skill_equipment_and_level_bonus."""
+def test_energy_regen_interval_is_fractional():
+    """0.3.0i (решение владельца): дробная часть не отбрасывается – каждый
+    уровень даёт ровно 0.6 сек, «пустых» уровней нет (раньше 8-й и 10-й
+    уровни давали те же 55 и 54 сек, что 7-й и 9-й)."""
+    from bonus import energy_per_hour, energy_regen_interval_for
     state = GameState.default_new_game()
-    state.gym.energy_regen_skill = 10
-    result = energy_regen_interval(60, state)
-    assert isinstance(result, int)
+    seen = []
+    for level in range(0, 11):
+        state.gym.energy_regen_skill = level
+        seen.append(energy_regen_interval(60, state))
+    assert seen == [60.0, 59.4, 58.8, 58.2, 57.6, 57.0, 56.4, 55.8, 55.2, 54.6, 54.0]
+    assert all(isinstance(v, float) for v in seen)
+    # Очки уровня складываются с навыком; та же формула – у «что даст следующий».
+    state.gym.energy_regen_skill, state.char_level.skill_energy_regen = 7, 2
+    assert energy_regen_interval(60, state) == energy_regen_interval_for(9) == 54.6
+    assert round(energy_per_hour(54.6), 1) == 65.9 and energy_per_hour(60) == 60 and energy_per_hour(0) == 0.0
 
 
 # ----- 4.22 (0.2.4j) — apply_energy_optimization_* -----

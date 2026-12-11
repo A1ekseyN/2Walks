@@ -84,7 +84,10 @@
                 return;
             }
             const elapsed = now - stamp;
-            const points = Math.max(0, Math.floor(elapsed / interval));
+            // Интервал дробный (0.3.0i): перед отбрасыванием дроби округляем до
+            // миллионных – как bonus.regen_points на сервере (ровно на границе
+            // деление даёт 9.9999999 или 10.0000001). Править оба.
+            const points = Math.max(0, Math.floor(Math.round(elapsed / interval * 1e6) / 1e6));
             const updated = Math.min(energy + points, max);
             el.textContent = updated;
         });

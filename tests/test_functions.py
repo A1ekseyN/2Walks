@@ -226,6 +226,45 @@ def test_energy_time_charge_below_max_adds_points():
     assert state.energy == 33
 
 
+def test_energy_time_charge_with_fractional_interval(monkeypatch):
+    """0.3.0i: интервал дробный (Energy Regen 9 → 54.6 сек). Ровно десять
+    интервалов дают десять единиц (`546 // 54.6` в Python равно 9.0 – на этом
+    ловился первый вариант правки), остаток времени сохраняется в отметке."""
+    import functions
+    now = 1_000_000.0
+    monkeypatch.setattr(functions, 'timestamp_now', lambda: now)
+    state = GameState.default_new_game()
+    state.gym.energy_regen_skill = 9
+    state.energy = 10
+    state.energy_time_stamp = now - 546
+    energy_time_charge(state)
+    assert state.energy == 20 and isinstance(state.energy, int)
+    assert state.energy_time_stamp == pytest.approx(now)
+    # Десять интервалов и 14 секунд сверху: те же десять, 14 секунд в запасе.
+    state.energy = 10
+    state.energy_time_stamp = now - 560
+    energy_time_charge(state)
+    assert state.energy == 20
+    assert now - state.energy_time_stamp == pytest.approx(14.0)
+    # Чуть меньше десяти интервалов – девять.
+    state.energy = 10
+    state.energy_time_stamp = now - 545.9
+    energy_time_charge(state)
+    assert state.energy == 19
+
+
+def test_regen_points_matches_whole_intervals_at_every_level():
+    """Ровно k интервалов → k единиц, на волосок раньше → k-1 – для любого
+    уровня Energy Regen (общая функция сервера и симулятора)."""
+    from bonus import energy_regen_interval_for, regen_points
+    for total in range(0, 100):
+        interval = energy_regen_interval_for(total)
+        for k in (1, 2, 5, 10, 37, 199):
+            assert regen_points(round(k * interval, 6), interval) == k, (total, k)
+            assert regen_points(k * interval - 0.01, interval) == k - 1, (total, k)
+    assert regen_points(100, 0) == 0 and regen_points(-5, 60) == 0
+
+
 def test_no_free_energy_after_spend_from_max():
     """Conformance-тест на баг "бесплатная энергия после максимума" (bugs.txt,
     задача 2.2.3, исправлено в 0.2.0l).

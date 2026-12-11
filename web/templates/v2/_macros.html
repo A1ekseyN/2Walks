@@ -55,7 +55,9 @@
         {# На главном — в две строки: локация, под ней что именно идёт. #}
         <span class="session-title session-title-2">
             <span class="session-kind">{{ s.title }}</span>
-            <span class="session-sub">{{ s.subtitle }}</span>
+            {# Кузница: значок типа предмета и его название перед бонусом; название
+               в узкой карточке прячет CSS (.sub-name) – там мало места. #}
+            <span class="session-sub">{% if s.sub_icon %}{{ mini(s.sub_icon) }} {% endif %}{% if s.sub_name %}<span class="sub-name">{{ s.sub_name }} · </span>{% endif %}{{ s.subtitle }}</span>
         </span>
         {% endif %}
         <span class="session-timer">
@@ -106,6 +108,11 @@
 
 {# Число с разрядами через пробел: 12 500. #}
 {% macro num(value) -%}{{ "{:,}".format(value).replace(",", " ") }}{%- endmacro %}
+
+{# Чего не хватает на час работы: только нехватка, «значок 68 · значок 2». #}
+{% macro missing(items) -%}
+{% for m in items %}{{ mini(m.emoji) }} <b>{{ num(m.n) }}</b>{% if not loop.last %} · {% endif %}{% endfor %}
+{%- endmacro %}
 
 {# Кнопка с ценой: слева действие, справа — что спишется. Общий элемент для
    экранов, где действие одно и стоит ресурсов (Приключение; в Спортзале не

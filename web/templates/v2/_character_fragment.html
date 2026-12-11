@@ -15,7 +15,7 @@
 {% macro breakdown(rows, sign=True) -%}
 <ul class="ch-rows">
     {% for r in rows %}
-    <li class="ch-row{% if not r.value %} ch-row-zero{% endif %}">
+    <li class="ch-row{% if r.total %} ch-row-total{% elif not r.value %} ch-row-zero{% endif %}">
         <span class="ch-row-label">{{ r.label }}</span>
         {% if r.note %}<span class="ch-row-note">{{ r.note }}</span>{% endif %}
         <b class="ch-row-value">{% if sign and not loop.first %}+{% endif %}{{ ui.num(r.value) }}</b>
@@ -89,7 +89,7 @@
         <span class="ch-total">{{ ui.num(ch.steps.total) }}</span>
     </div>
     {{ breakdown(ch.steps.rows) }}
-    <p class="hint">Бонусы считаются от пройденного сегодня: всего +{{ ui.num(ch.steps.bonus) }} ({{ '%.2f' % ch.steps.bonus_pct }}%). Потрачено {{ ui.num(ch.steps.used) }}, осталось {{ ui.num(ch.steps.left) }}.</p>
+    <p class="hint">Бонусы считаются от пройденного сегодня. Потрачено {{ ui.num(ch.steps.used) }}, осталось {{ ui.num(ch.steps.left) }}.</p>
 </section>
 
 {# ---------- Энергия ---------- #}
@@ -110,6 +110,7 @@
     </div>
     {{ breakdown(o.rows, sign=False) }}
     <p class="hint">{{ o.effect|capitalize }}.</p>
+    {% if o.note %}<p class="hint">{{ o.note }}</p>{% endif %}
 </section>
 {% endfor %}
 

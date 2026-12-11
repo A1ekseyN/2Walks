@@ -179,6 +179,18 @@ def _work_one_hour_shortfall(state, req: dict) -> str:
     )
 
 
+def _v2_work_missing(state, req: Optional[dict]) -> list:
+    """Сколько не хватает на один час работы – для нового интерфейса (0.3.0i,
+    выбор владельца): только нехватка, «🏃 68 · 🔋 2», без «нужно … (есть …)».
+    Те же числа, что у `_work_one_hour_shortfall`; хватает всего – пустой список."""
+    from bonus import apply_energy_optimization_work
+    if not req:
+        return []
+    pairs = (("🏃", req['steps'] - state.steps.can_use),
+             ("🔋", apply_energy_optimization_work(req['energy'], state) - state.energy))
+    return [{"emoji": emoji, "n": lack} for emoji, lack in pairs if lack > 0]
+
+
 def _build_work_vacancies(state) -> list:
     """Собирает данные для меню выбора вакансии (не работаешь).
 
@@ -1492,6 +1504,48 @@ def _build_away_report_view(state) -> dict:
     return view
 
 
+def _forge_note_item(state, ev: dict, quality_from: Any = None) -> Optional[dict]:
+    """Предмет в сообщении «Крафт / Ремонт завершён» нового интерфейса (0.3.0i):
+    строка как в Инвентаре и кнопки «Надеть».
+
+    Показ – по снимку в событии (переживает продажу и надевание), кнопки – по
+    живому инвентарю: индекс ищется по identity, как у находки с прогулки;
+    после перечитывания состояния – такой же предмет по полям; предмета в
+    инвентаре нет – кнопок нет. Старое событие без снимка – None (сообщение
+    остаётся текстом)."""
+    snap = ev.get('item')
+    if not isinstance(snap, dict) or not snap:
+        return None
+    row = _v2_item_row(snap)
+    from item_fields import first
+    item_type = first(snap, 'item_type', None)
+    row["img"] = _v2_item_img(item_type)
+    row["emoji"] = next((e for key, e, _ in _ITEM_TYPE_GROUP_LABELS if key == item_type), "📦")
+    # «Было» – в том же виде, что и «стало» (одна функция подписи качества).
+    row["quality_from"] = _v2_quality_label({"quality": [quality_from]}) if quality_from is not None else ""
+    ref = ev.get('item_ref')
+    index = next((i for i, it in enumerate(state.inventory) if it is ref), None) if ref is not None else None
+    worn_now = ref is not None and any(
+        getattr(state.equipment, slot, None) is ref
+        for slots_of_type in _ITEM_TYPE_TO_SLOTS.values() for slot in slots_of_type)
+    if index is None and not worn_now:
+        # Состояние перечитано из таблицы (переход между экранами, F5) – предметы
+        # в инвентаре уже другие объекты. Ищем такой же по полям: одинаковые
+        # предметы взаимозаменяемы, надеть любой из них – то же самое. Если же
+        # сам предмет уже надет – не ищем: иначе кнопка указала бы на его близнеца.
+        index = next((i for i, it in enumerate(state.inventory) if it == snap), None)
+    # Рюкзак из сообщения не надеваем: замена рюкзака меняет вместимость, вопрос
+    # об этом задаёт экран «Экипировка» – остаётся «В инвентарь».
+    slots = (_ITEM_TYPE_TO_SLOTS.get(item_type, [])
+             if index is not None and item_type != 'backpack' else [])
+    row["index"] = index
+    row["wear"] = [{"slot": slot,
+                    "label": "Надеть" if len(slots) == 1
+                    else f"На {_EQUIPMENT_SLOT_LABELS.get(slot, slot).lower()}"}
+                   for slot in slots]
+    return row
+
+
 def _build_session_events_view(state) -> list:
     """4.48.12 — Pre-compute баннеры о завершении активностей из
     `state.session_events` (runtime-only).
@@ -1581,6 +1635,7 @@ def _build_session_events_view(state) -> list:
                 'text': (f"{str(itype).title()} {ev.get('grade') or ''} · "
                          f"quality {ev.get('from_quality')} → "
                          f"{ev.get('to_quality')}"),
+                'item': _forge_note_item(state, ev, quality_from=ev.get('from_quality')),
                 'action': None,
             })
         elif kind == 'forge_crafted':
@@ -1589,6 +1644,7 @@ def _build_session_events_view(state) -> list:
                 'id': eid, 'emoji': '🔨', 'color': '#0891b2',
                 'title': 'Крафт завершён',
                 'text': f"{str(itype).title()} {ev.get('to_grade') or ''}",
+                'item': _forge_note_item(state, ev),
                 'action': None,
             })
         elif kind == 'level_up':
@@ -1778,6 +1834,13 @@ def _v2_asset(*names: str) -> Optional[str]:
     return None
 
 
+def _v2_regen_text(interval: float) -> str:
+    """Скорость регенерации словами: «+1 энергия каждые 54.6 сек · 65.9 в час»
+    (0.3.0i; один знак – при базе 60 интервал кратен 0.6 сек)."""
+    from bonus import energy_per_hour
+    return f"+1 энергия каждые {interval:.1f} сек · {energy_per_hour(interval):.1f} в час"
+
+
 def _v2_energy_eta(energy: int, energy_max: int, interval_sec: float,
                    stamp: float, now_ts: float) -> str:
     """«Через сколько энергия станет полной»: `38 мин` / `1 ч 12 мин`, пусто —
@@ -1787,6 +1850,8 @@ def _v2_energy_eta(energy: int, energy_max: int, interval_sec: float,
     if energy >= energy_max or not interval_sec or interval_sec <= 0:
         return ""
     seconds = (energy_max - energy) * interval_sec - max(0.0, now_ts - (stamp or now_ts))
+    # Дробный интервал: 100 × 40.2 = 4020.0000000001 – без округления минута лишняя.
+    seconds = round(seconds, 6)
     if seconds <= 0:
         return ""
     minutes = int(-(-seconds // 60))
@@ -1798,6 +1863,62 @@ def _v2_pct(value: float, total: float) -> float:
     if not total or total <= 0:
         return 0.0
     return round(max(0.0, min(100.0, value / total * 100)), 2)
+
+
+def _v2_forge_percent(payload: dict) -> int:
+    """Процент ремонта из сессии – целым (как у финализатора); мусор – 0."""
+    try:
+        return int(payload.get("percent") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _v2_forge_session_title(state) -> str:
+    """Что сейчас в кузнице, одной строкой и полностью: «Крафт · Ожерелье S+ ·
+    +5 Stamina», «Ремонт · Ожерелье A · +10%». Заголовок карточки на экране
+    «Кузница» и окна сессии на любом экране (готовая подпись старого
+    интерфейса английская: «Necklace s+grade»). Предмета в сессии нет – пусто
+    (окно тогда покажет прежнюю подпись)."""
+    payload = state.forge.payload or {}
+    repair = state.forge.op_type == "repair"
+    item = payload.get("item") if repair else payload.get("result")
+    if not isinstance(item, dict) or not item:
+        return ""
+    subject = _v2_item_row(item)
+    what = " ".join(part for part in (subject["name"], subject["grade"]) if part)
+    if repair:
+        return f"Ремонт · {what} · +{_v2_forge_percent(payload)}%"
+    return f"Крафт · {what} · {subject['bonus_label']}"
+
+
+def _v2_forge_session_lines(state, fallback: str) -> tuple[str, str, str, str]:
+    """Подписи карточки кузницы на главном (0.3.0i, выбор владельца):
+    (верхняя строка, бонус, название предмета, эмодзи типа предмета) –
+    «Крафт S+» и «[значок] Ожерелье · Stamina +5»; у ремонта «Ремонт +10%».
+
+    Характеристика – словом, число после неё. В узкой карточке (две и больше
+    сессий) во второй строке около 14 знаков, поэтому название предмета там
+    прячет CSS (`.sub-name`) – остаётся «[значок] Stamina +5»; грейда у ремонта
+    нет по той же причине (он виден на экране «Кузница»). Предмета в сессии
+    нет или он непонятен – прежние «Кузница» и готовая подпись, без значка."""
+    payload = state.forge.payload or {}
+    repair = state.forge.op_type == "repair"
+    item = payload.get("item") if repair else payload.get("result")
+    if not isinstance(item, dict) or not item:
+        return "Кузница", fallback, "", ""
+    row = _v2_item_row(item)
+    if repair:
+        percent = _v2_forge_percent(payload)
+        title = f"Ремонт +{percent}%" if percent else "Ремонт"
+    else:
+        title = f"Крафт {row['grade']}".strip()
+    # Подпись бонуса – «+5 Stamina»; у рюкзака «+6 слотов» остаётся как есть.
+    amount, _, what = row["bonus_label"].partition(" ")
+    bonus = row["bonus_label"] if row["char"] == "backpack_capacity" or not what else f"{what} {amount}"
+    from item_fields import first
+    item_type = first(item, 'item_type', None)
+    emoji = next((e for key, e, _ in _ITEM_TYPE_GROUP_LABELS if key == item_type), "")
+    return title, bonus, row["name"], emoji
 
 
 def _build_v2_sessions(state, context: dict) -> list:
@@ -1846,9 +1967,12 @@ def _build_v2_sessions(state, context: dict) -> list:
         })
     forge_session = context["forge_view"].get("active_session")
     if state.forge.active and forge_session:
+        forge_title, forge_sub, forge_item, forge_icon = _v2_forge_session_lines(state, forge_session["label"])
         out.append({
             "kind": "forge", "modal": "modal-forge-session",
-            "title": "Кузница", "subtitle": forge_session["label"], "emoji": "🔨",
+            "title": forge_title, "subtitle": forge_sub, "emoji": "🔨",
+            "sub_name": forge_item, "sub_icon": forge_icon,      # «[значок] Ожерелье · » перед бонусом
+            "full": _v2_forge_session_title(state),      # заголовок окна сессии
             "img": _v2_asset("session-forge"),
             "start_ts": context["forge_start_ts"], "end_ts": context["forge_end_ts"],
             "progress": context["forge_progress"], "finished": False,
@@ -1874,6 +1998,7 @@ def _build_v2_work_view(state, context: dict) -> dict:
     """Экран «Работа»: вакансии с выбором часов либо активная смена с
     добавлением часов. Все цифры — из готового контекста (`work_vacancies`,
     `work_add_hour_options`, …), которым пользуется и старый интерфейс."""
+    requirements = Work(state).work_requirements
     if state.work.active and state.work.work_type:
         return {
             "active": True,
@@ -1883,6 +2008,8 @@ def _build_v2_work_view(state, context: dict) -> dict:
             "add_choices": _v2_hour_choices(context["work_add_hour_options"],
                                             context["work_add_max_option"]),
             "add_shortfall": context["work_add_shortfall"],
+            "add_missing": (_v2_work_missing(state, requirements.get(state.work.work_type))
+                            if context["work_add_shortfall"] else []),
             "vacancies": [],
         }
     vacancies = []
@@ -1897,6 +2024,7 @@ def _build_v2_work_view(state, context: dict) -> dict:
             "max_hours": vac["max_hours"],
             "choices": _v2_hour_choices(vac["hour_options"], vac["max_option"]),
             "shortfall": vac["shortfall"],
+            "missing": _v2_work_missing(state, requirements.get(vac["key"])) if vac["shortfall"] else [],
         })
     return {"active": False, "vacancies": vacancies}
 
@@ -2220,8 +2348,22 @@ def _build_v2_gym_view(state, context: dict) -> dict:
             if skill is None:
                 continue
             startable = bool(skill["cost"] and skill["available"])
+            details = []
+            if key == "energy_regen_skill":
+                # Что навык даёт сейчас и что даст следующий уровень (0.3.0i) –
+                # той же формулой, что у самой регенерации; очки уровня учтены.
+                from bonus import energy_per_hour, energy_regen_interval_for
+                regen = state.gym.energy_regen_skill + state.char_level.skill_energy_regen
+                # Коротко – каждая строка должна входить в одну линию на 393 px.
+                def regen_line(label: str, total: int) -> str:
+                    interval = energy_regen_interval_for(total)
+                    return f"{label}: +1 за {interval:.1f} сек · {energy_per_hour(interval):.1f} в час"
+                details.append(regen_line("Сейчас", regen))
+                if skill["cost"]:
+                    details.append(regen_line("Станет", regen + 1))
             skills.append(dict(
                 skill,
+                details=details,
                 maxed=bool(skill["missing"].get("max_level")),
                 startable=startable,
                 # Можно начать прямо сейчас: ресурсов хватает и ничего не тренируется.
@@ -2921,15 +3063,7 @@ def _build_v2_forge_view(state, context: dict) -> dict:
     active = bool(fv["active"])
     # Что сейчас в кузнице — своими словами (готовая подпись старого интерфейса
     # английская: «Helmet s-grade»).
-    session_title = ""
-    if active:
-        payload = state.forge.payload or {}
-        if state.forge.op_type == "repair":
-            subject = _v2_item_row(payload.get("item") or {})
-            session_title = f"Ремонт · {subject['name']} {subject['grade']} · +{payload.get('percent', 0)}%"
-        else:
-            subject = _v2_item_row(payload.get("result") or {})
-            session_title = f"Крафт · {subject['name']} {subject['grade']} · {subject['bonus_label']}"
+    session_title = _v2_forge_session_title(state) if active else ""
     multiplier = forge_repair_multiplier(state)
     duplicates, _ = _v2_inventory_duplicates(state)
     wear = Wear_Equipped_Items(state)
@@ -3130,8 +3264,8 @@ def _build_v2_character_view(state, context: dict) -> dict:
     # экране уже включает сегодняшний — рекорд не может быть меньше текущей.
     streak_record = max(int(state.steps.daily_streak_record), streak_days)
 
-    def row(label: str, value, note: str = "") -> dict:
-        return {"label": label, "value": value, "note": note}
+    def row(label: str, value, note: str = "", total: bool = False) -> dict:
+        return {"label": label, "value": value, "note": note, "total": total}
 
     today = int(state.steps.today)
     steps_rows = [
@@ -3140,6 +3274,11 @@ def _build_v2_character_view(state, context: dict) -> dict:
         row("Экипировка", context["equipment_stamina_steps"], f"+{context['equipment_stamina_bonus']}%"),
         row("Очки уровня", context["level_steps_bonus"], f"+{cl.skill_stamina}%"),
         row("Серия дней", context["daily_steps_bonus"], f"+{streak_days}%"),
+        # Итог под чертой (0.3.0i, просьба владельца). Процент – сумма процентов
+        # строк выше (решение владельца), а не шаги / пройденное: каждое
+        # слагаемое округлено до целого шага, деление дало бы 66.02% при 66%.
+        row("Всего бонусов", int(context["total_bonus_steps"]),
+            f"+{gym.stamina + context['equipment_stamina_bonus'] + cl.skill_stamina + streak_days}%", total=True),
     ]
     energy_rows = [
         row("База", ENERGY_MAX_BASE),
@@ -3147,11 +3286,21 @@ def _build_v2_character_view(state, context: dict) -> dict:
         row("Экипировка", context["equipment_energy_max_bonus"]),
         row("Очки уровня", cl.skill_energy_max),
         row("Серия дней", streak_days),
+        row("Всего бонусов", (gym.energy_max_skill + context["equipment_energy_max_bonus"]
+                              + cl.skill_energy_max + streak_days), total=True),
     ]
     speed_total = gym.speed_skill + context["equipment_speed_skill_bonus"] + cl.skill_speed
     luck_total = current_luck(state)
     regen_total = gym.energy_regen_skill + cl.skill_energy_regen
+    # Время полной зарядки: вся энергия при нынешнем интервале (та же функция,
+    # что считает «до полной через…» на главном).
+    full_charge = _v2_energy_eta(0, int(context["energy_max_now"]), context["energy_interval_sec"], 0.0, 0.0)
     others = [
+        # Energy Regen – первым: сразу под блоком «Запас энергии» (просьба владельца).
+        {"emoji": "🔋", "title": "Energy Regen", "total": f"{regen_total}%",
+         "effect": _v2_regen_text(context["energy_interval_sec"]),
+         "note": (f"С нуля до полной – {full_charge}." if full_charge else ""),
+         "rows": [row("Спортзал", gym.energy_regen_skill), row("Очки уровня", cl.skill_energy_regen)]},
         {"emoji": "⚡", "title": "Speed", "total": f"{speed_total}%",
          "effect": "работа, тренировки и приключения короче на столько процентов",
          "rows": [row("Спортзал", gym.speed_skill), row("Экипировка", context["equipment_speed_skill_bonus"]),
@@ -3160,9 +3309,6 @@ def _build_v2_character_view(state, context: dict) -> dict:
          "effect": "выше шанс находки и её грейд в приключениях",
          "rows": [row("Спортзал", gym.luck_skill), row("Экипировка", context["equipment_luck_bonus"]),
                   row("Очки уровня", cl.skill_luck)]},
-        {"emoji": "🔋", "title": "Energy Regen", "total": f"{regen_total}%",
-         "effect": f"+1 энергия каждые {int(context['energy_interval_sec'])} сек",
-         "rows": [row("Спортзал", gym.energy_regen_skill), row("Очки уровня", cl.skill_energy_regen)]},
     ]
     return {
         "level": {
@@ -3526,6 +3672,8 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
                                      context["energy_interval_sec"],
                                      context["energy_time_stamp"], context["now_ts"]),
         "sessions": sessions,
+        # Заголовок окна сессии кузницы – своими словами (на любом экране).
+        "forge_title": next((s["full"] for s in sessions if s["kind"] == "forge"), ""),
         "tiles": tiles,
         "tabs": tabs,
         # Эмодзи → нарисованный значок (0.2.9a): макрос `ui.mini` ставит картинку

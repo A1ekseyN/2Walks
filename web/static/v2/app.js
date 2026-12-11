@@ -23,6 +23,7 @@
     function energyEtaText(energy, max, interval, stamp, now) {
         if (energy >= max || !interval || interval <= 0) return "";
         var seconds = (max - energy) * interval - Math.max(0, now - stamp);
+        seconds = Math.round(seconds * 1e6) / 1e6;      // как round(seconds, 6) на сервере
         if (seconds <= 0) return "";
         var minutes = Math.ceil(seconds / 60);
         var hours = Math.floor(minutes / 60);

@@ -37,7 +37,7 @@
         {{ ui.hours_form("/web/work/add_hours", w.add_choices, "Добавить к смене", prefix="+") }}
         {% else %}
         {% if w.add_shortfall %}
-        <p class="hint hint-warn">Не хватает на +1 ч: {{ w.add_shortfall|v2icons }}</p>
+        <p class="hint hint-warn">Не хватает на +1 ч: {% if w.add_missing %}{{ ui.missing(w.add_missing) }}{% else %}{{ w.add_shortfall|v2icons }}{% endif %}</p>
         {% else %}
         {# Вакансии нет в таблице (переименована / битый сейв) — про ресурсы врать не будем. #}
         <p class="hint hint-warn">Добавить часы к этой смене нельзя.</p>
@@ -72,7 +72,7 @@
                 {% if v.choices %}
                 {{ ui.hours_form("/web/work/start", v.choices, "Начать смену", work_type=v.key) }}
                 {% else %}
-                <p class="hint hint-warn">Не хватает на 1 ч: {{ (v.shortfall or '🏃 / 🔋')|v2icons }}</p>
+                <p class="hint hint-warn">Не хватает на 1 ч: {% if v.missing %}{{ ui.missing(v.missing) }}{% else %}{{ (v.shortfall or '🏃 / 🔋')|v2icons }}{% endif %}</p>
                 {% endif %}
             </div>
         </details>

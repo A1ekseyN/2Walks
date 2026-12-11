@@ -106,7 +106,8 @@
             </summary>
             <div class="vac-open item-open">
                 {% if fg.active %}
-                <p class="hint">Починить можно будет, когда кузница освободится.</p>
+                {# Одна строка (просьба владельца): шрифт уменьшается с шириной экрана. #}
+                <p class="hint fg-one-line">Починить можно, когда кузница освободится.</p>
                 {% elif it.max_pct >= 1 %}
                 <form hx-post="/web/forge/repair" hx-target="#status-bar" hx-swap="innerHTML"
                       hx-confirm="Починить «{{ it.title }}» на {{ it.suggested }}%? Спишется: 🏃 {{ ui.num(fg.costs[it.suggested - 1][0]) }}, 🔋 {{ fg.costs[it.suggested - 1][2] }}, 💰 {{ fg.costs[it.suggested - 1][1]|v2money }} $. Займёт {{ fg.costs[it.suggested - 1][3] }}.{% if it.worn %} На это время предмет будет снят.{% endif %}"
@@ -150,7 +151,10 @@
     </section>
     <p class="hint hint-center" data-fg-none hidden>Надетых предметов, которым нужен ремонт, нет.</p>
     {% else %}
-    <section class="card panel"><p class="hint">Чинить нечего: все предметы целые.</p></section>
+    <section class="card panel fg-empty">
+        <p class="fg-empty-h">Чинить нечего</p>
+        <p class="hint">Все предметы целые.</p>
+    </section>
     {% endif %}
 </div>
 
@@ -258,8 +262,20 @@
         {% endfor %}
     </section>
     {% else %}
-    <section class="card panel">
-        <p class="hint">Улучшать нечего. Для крафта нужны два одинаковых предмета: тот же тип, та же характеристика и тот же грейд. Из двух получается один грейдом выше.</p>
+    {# Пусто: заголовок, схема «два одинаковых → один грейдом выше», короткий текст. #}
+    <section class="card panel fg-empty">
+        <p class="fg-empty-h">Улучшать нечего</p>
+        {% set ring = v2.emoji_img.get("💍") %}
+        <div class="fg-scheme" aria-hidden="true">
+            <span class="fg-scheme-it"><span class="vac-art item-art">{{ ui.art(ring, "💍") }}</span><span class="grade grade-s">S</span></span>
+            <b>+</b>
+            <span class="fg-scheme-it"><span class="vac-art item-art">{{ ui.art(ring, "💍") }}</span><span class="grade grade-s">S</span></span>
+            <b>→</b>
+            <span class="fg-scheme-it"><span class="vac-art item-art">{{ ui.art(ring, "💍") }}</span><span class="grade grade-sp">S+</span></span>
+        </div>
+        {# Две строки (просьба владельца): перенос задан явно, размер шрифта
+           уменьшается на узком экране, чтобы каждая строка входила целиком. #}
+        <p class="hint fg-empty-two">Два одинаковых дают один грейдом выше.<br>Одинаковые – тип, характеристика и грейд.</p>
     </section>
     {% endif %}
 </div>

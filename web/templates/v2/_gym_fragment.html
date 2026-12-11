@@ -86,6 +86,7 @@
                 </summary>
                 <div class="skill-open">
                     <p class="hint">{{ sk.effect }}</p>
+                    {% for line in sk.details %}<p class="hint skill-detail">{{ line }}</p>{% endfor %}
                     {% if sk.in_training %}
                     <p class="hint hint-warn">Этот навык сейчас тренируется.</p>
                     {% elif not sk.startable %}

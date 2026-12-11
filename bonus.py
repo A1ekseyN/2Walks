@@ -300,20 +300,49 @@ def apply_trader(price: float, state: GameState) -> float:
     return round(price * (1.0 + boost), 2)
 
 
-def energy_regen_interval(base_seconds: int, state: GameState) -> int:
+def energy_regen_interval_for(total: float, base_seconds: float = 60) -> float:
+    """Интервал регенерации при суммарном Energy Regen `total` (%): минус 1% базы
+    за единицу, не меньше 1 сек. Дробный (0.3.0i): при базе 60 каждый уровень –
+    ровно 0.6 сек. Отдельно от `energy_regen_interval`, чтобы экран мог показать
+    «что даст следующий уровень» той же формулой."""
+    return max(1.0, round(base_seconds - (base_seconds / 100) * total, 2))
+
+
+def regen_points(elapsed: float, interval: float) -> int:
+    """Сколько единиц энергии набежало за `elapsed` секунд при интервале
+    `interval`. Единая точка для сервера и симулятора (0.3.0i).
+
+    С дробным интервалом `elapsed // interval` ошибается ровно на границе:
+    `546 // 54.6 == 9.0`, хотя прошло десять интервалов (54.6 не представимо
+    точно). Поэтому делим и округляем до миллионных перед отбрасыванием дроби.
+    Близнец в браузере – `tickEnergy` (`web/templates/_scripts.html`): та же
+    поправка, править оба."""
+    if interval <= 0 or elapsed <= 0:
+        return 0
+    return int(round(elapsed / interval, 6))
+
+
+def energy_per_hour(interval: float) -> float:
+    """Сколько энергии восстанавливается за час при таком интервале."""
+    return 3600 / interval if interval > 0 else 0.0
+
+
+def energy_regen_interval(base_seconds: float, state: GameState) -> float:
     """4.21 (0.2.4i) — Интервал regen энергии в секундах. Pure helper.
 
-    До 0.2.4i regen использовал `speed_skill_equipment_and_level_bonus` —
-    тот же helper что и для длительности активностей. Это связывало
-    несвязанные механики: прокачка Speed невольно ускоряла regen.
-
-    После 0.2.4i regen зависит ТОЛЬКО от energy_regen-источников:
-    - `state.gym.energy_regen_skill` (новый Gym-скилл)
-    - `state.char_level.skill_energy_regen` (новая CharLevel allocation)
+    Regen зависит ТОЛЬКО от energy_regen-источников:
+    - `state.gym.energy_regen_skill` (Gym-скилл)
+    - `state.char_level.skill_energy_regen` (CharLevel allocation)
     - Equipment **не учитывается** в V1 (V2 / задача 4.57 добавит characteristic='energy_regen').
 
     Формула: base - (base / 100) * (gym_regen + char_level_regen).
-    Возвращает целое (как и оригинальный speed_skill_equipment_and_level_bonus).
+
+    **С 0.3.0i – дробный (решение владельца 11.12.2026).** Раньше дробная часть
+    отбрасывалась (54.6 → 54): два уровня навыка из каждых пяти не давали ничего
+    (55.2 и 55.8 – оба 55), а экран не мог честно показать «54.6 сек».
+    `energy_time_charge`, счётчик энергии в браузере (`tickEnergy`) и время до
+    полной энергии считали с дробями и раньше – менять их не пришлось. CLI и
+    сервер обновлять вместе: старый код считает регенерацию по целому интервалу.
 
     Edge cases:
     - regen=0 (default) → interval = base (60 сек).
@@ -322,7 +351,7 @@ def energy_regen_interval(base_seconds: int, state: GameState) -> int:
       в минус (6.24.8).
     """
     total = state.gym.energy_regen_skill + state.char_level.skill_energy_regen
-    return max(1, int(base_seconds - (base_seconds / 100) * total))
+    return energy_regen_interval_for(total, base_seconds)
 
 
 # --- 4.60 — Forge skills (28.05.2026) ---

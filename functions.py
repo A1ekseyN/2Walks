@@ -8,7 +8,8 @@ from datetime import datetime
 
 from adventure import Adventure
 from bonus import (DAILY_BONUS_THRESHOLD, daily_steps_bonus, effective_daily_bonus,
-                   energy_regen_interval, equipment_bonus_stamina_steps, level_steps_bonus)
+                   energy_regen_interval, equipment_bonus_stamina_steps, level_steps_bonus,
+                   regen_points)
 from functions_02 import format_money, format_timedelta
 from locations import icon_loc
 from settings import debug_mode
@@ -50,8 +51,8 @@ def energy_time_charge(state: GameState) -> None:
     if elapsed < interval:
         return
 
-    points = int(elapsed // interval)
-    remainder = elapsed - points * interval
+    points = regen_points(elapsed, interval)
+    remainder = max(0.0, elapsed - points * interval)
     new_energy = min(energy + points, energy_max)
     state.energy = new_energy
 
