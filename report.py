@@ -37,6 +37,7 @@ INTERESTING_EVENT_TYPES = frozenset({
     'drop_auto_collected', # Pending-дроп подобрался после освобождения слота
     'drop_force_sold',     # Forced sale (full inventory + pending заняты)
     'drop_pending',        # Находка ждёт решения (рюкзак полон)
+    'junk_sold',           # Вещь на продажу вместо пустого захода (0.3.0k)
     'item_repaired',       # Ремонт в Кузнице завершён (таймер истёк)
     'item_crafted',        # Крафт в Кузнице завершён (таймер истёк)
     'level_up',            # Новый уровень персонажа
@@ -74,7 +75,7 @@ def _event_color(t: str) -> str:
         return str(Fore.LIGHTBLUE_EX)
     if t in ('drop', 'drop_pending', 'drop_auto_collected', 'drop_resolved_sell_existing'):
         return str(Fore.LIGHTMAGENTA_EX)
-    if t in ('drop_force_sold', 'drop_resolved_sell_new', 'item_sold', 'item_bought',
+    if t in ('drop_force_sold', 'junk_sold', 'drop_resolved_sell_new', 'item_sold', 'item_bought',
              'deposit', 'withdraw', 'take_loan', 'repay_loan', 'new_day'):
         return str(Fore.LIGHTYELLOW_EX)
     if t in ('item_repaired', 'item_crafted'):
@@ -121,6 +122,8 @@ def _event_emoji_text(event: dict) -> tuple[str, str]:
         return '🎒', f"Находка при полном рюкзаке (отложена): {p.get('grade', '?')} {_title(p.get('item_type'))}"
     if t == 'drop_force_sold':
         return '💰', f"Авто-продажа находки (нет места): {_title(p.get('item_type'))} за {format_money(p.get('price', 0))} $"
+    if t == 'junk_sold':
+        return '🪙', f"Вещь на продажу: {p.get('name', '?')} – продано за {format_money(p.get('price', 0))} $"
     if t == 'drop_auto_collected':
         return '🎁', f"Подобрана отложенная находка: {p.get('grade', '?')} {_title(p.get('item_type'))}"
     if t == 'drop_resolved_sell_existing':

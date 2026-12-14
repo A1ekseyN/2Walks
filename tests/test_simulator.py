@@ -54,7 +54,7 @@ def test_walk_prices_and_chain_match_the_game_screen():
     """Цена прогулки, её длительность и «открыта / закрыта» – как на экране «Приключение»."""
     from web.main import _build_adventure_view
     sim = _trained(_sim())
-    sim.state.adventure.counters.update({'walk_easy': 3, 'walk_normal': 2})
+    sim.state.adventure.counters.update({'walk_easy': 3})
     shown = {a['name']: a for a in _build_adventure_view(sim.state)['adventures']}
     for name in sm.WALKS:
         cost = sim.walk_cost(name)
@@ -62,7 +62,7 @@ def test_walk_prices_and_chain_match_the_game_screen():
                (shown[name]['cost_steps'], shown[name]['cost_energy'], shown[name]['cost_time_min']), name
     assert sim.next_walk() == 'walk_normal' and shown['walk_normal']['locked'] is False
     assert shown['walk_hard']['locked'] is True
-    sim.state.adventure.counters['walk_normal'] = 3
+    sim.state.adventure.counters['walk_normal'] = 1                  # с 0.3.0k – с первого прохождения
     assert sim.next_walk() == 'walk_hard'
     for name in sm.WALKS:
         sim.state.adventure.counters[name] = 3
@@ -240,7 +240,7 @@ def test_finished_walk_is_counted_and_opens_the_next():
     sim.now = sim.walk['end']
     sim._finish_sessions()
     assert sim.state.adventure.counters['walk_easy'] == 1 and sim.result.walk_day == {'walk_easy': 4}
-    assert sim.walk is None and sim.next_walk() == 'walk_easy'       # озеро нужно пройти трижды
+    assert sim.walk is None and sim.next_walk() == 'walk_normal'     # с 0.3.0k район открыт сразу
 
 
 def test_equal_groups_take_the_lowest_skill_and_skip_finished_ones():
@@ -781,3 +781,15 @@ def test_best_set_strategy_prefers_finished_then_furthest():
     assert sm._best_set(table, player).key == 'core'
     table[(player.key, 'money')].update(set_A=300, set_S=700, **{'set_S+': 1200})
     assert sm._best_set(table, player).key == 'money'
+
+
+def test_junk_is_not_counted_as_a_found_item(monkeypatch):
+    """0.3.0k: заход без экипировки на дальней прогулке приносит деньги за вещь на
+    продажу – это не находка и не продажа предмета."""
+    from drop import Drop_Item
+    sim = _trained(_sim())
+    monkeypatch.setattr(Drop_Item, 'characteristic_type', lambda self, state: None)   # предмет не состоится
+    money = sim.state.money
+    sim._drop('walk_30k')
+    assert sim.result.found == 0 and sim.result.sold == 0
+    assert sim.result.junk == 1 and sim.result.junk_money == pytest.approx(sim.state.money - money) and sim.result.junk_money > 0

@@ -1300,3 +1300,10 @@ def test_section_order_parts_first_general_last():
                                      'conqueror', 'adventurer']
     assert section('drops') == ['drops_c', 'drops_b', 'drops_a', 'drops_s', 'drops_s_plus', 'collector']
     assert section('energy') == ['workhorse', 'disciplined', 'pathfinder', 'endurance']
+
+
+def test_junk_sold_does_not_touch_triumphs():
+    """0.3.0k: вещь на продажу вместо пустого захода – не находка, достижения её не считают."""
+    state = GameState.default_new_game()
+    assert register_event(state, 'junk_sold', adventure='walk_30k', name='Старая монета', price=120.0) == []
+    assert all(t['count'] == 0 and t['tier'] == 0 for t in state.triumphs.values())

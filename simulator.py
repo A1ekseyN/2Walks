@@ -187,6 +187,8 @@ class Result:
     repaired: int = 0                              # ремонтов
     repair_points: float = 0.0                     # пунктов качества заказано в ремонт
     sold: float = 0.0                              # выручено за проданные предметы
+    junk: int = 0                                  # заходов без экипировки с вещью на продажу (0.3.0k)
+    junk_money: float = 0.0                        # выручено за такие вещи
     useful: int = 0                                # из найденного – на Stamina в незакрытый слот
     lost_space: int = 0                            # нужных предметов продано, потому что не было места
     craft_blocked: dict = field(default_factory=dict)  # причина → заходов, когда пару не дали собрать
@@ -570,13 +572,17 @@ class Sim:
     def _drop(self, walk: str) -> None:
         s = self.state
         size, pending, money = len(s.inventory), s.pending_drop, s.money
-        self._game(Drop_Item().item_collect, walk, s, [])
+        events: list = []
+        self._game(Drop_Item().item_collect, walk, s, events)
         new = s.inventory[-1] if len(s.inventory) > size else (
             s.pending_drop if s.pending_drop is not pending else None)
         if new is not None:
             self.result.found += 1
             if self._keep(new):
                 self.result.useful += 1
+        elif any(kind == 'junk_sold' for kind, _ in events):  # экипировки нет – вещь на продажу (0.3.0k)
+            self.result.junk += 1
+            self.result.junk_money += s.money - money
         elif s.money > money:                                # места нет вовсе – игра сама продала находку
             self.result.found += 1
             self.result.sold += s.money - money

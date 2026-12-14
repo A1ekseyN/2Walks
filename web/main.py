@@ -1622,6 +1622,9 @@ def _build_session_events_view(state) -> list:
                 'title': 'Приключение пройдено',
                 'text': f"{label}",
                 'drop': drop,
+                # 0.3.0k — вещь на продажу вместо пустого захода: {'name', 'price'}
+                # (цена уже с «Торговцем», деньги начислены) либо None.
+                'junk': ev.get('junk'),
                 'drop_actions': {
                     'can_act': drop_index is not None,
                     'index': drop_index,
@@ -2173,6 +2176,15 @@ def _v2_adventure_odds(state, name: str) -> Optional[dict]:
         return None
     rows.append(row("Любой предмет", 1.0 - float(plain.get("nothing", 0.0)),
                     1.0 - float(current.get("nothing", 0.0)), total=True))
+    # 0.3.0k — у прогулок с мусором заход без экипировки не пустой: строка с
+    # шансом вещи на продажу (он же шанс «ничего» – с бонусом за пустые заходы
+    # уменьшается). Ставится после итога, чтобы «Любой предмет» остался про экипировку.
+    from drop import junk_gives
+    junk_row = None
+    if junk_gives(name):
+        junk_row = row("Вещь на продажу", float(plain.get("nothing", 0.0)),
+                       float(current.get("nothing", 0.0)))
+        junk_row["junk"] = True
     # Подпись под шансами: «Бонус за 2 пустых захода: +14.43%» (0.3.0h, просьба
     # владельца: «Бонус» с большой, число жирным). Прибавка – разница ПОКАЗАННЫХ
     # чисел итоговой строки «Любой предмет» (оба уже округлены до сотых): считать
@@ -2185,6 +2197,15 @@ def _v2_adventure_odds(state, name: str) -> Optional[dict]:
         bonus = {"count": count,
                  "word": _ru_plural(count, "пустой заход", "пустых захода", "пустых заходов"),
                  "gain": f"{gain:.2f}" if rows[-1]["boosted"] and gain >= 0.005 else ""}
+    if junk_row is not None:
+        # У прогулки с одним грейдом (30к) итог «Любой предмет» повторяет строку
+        # грейда – вместо него встаёт строка мусора: высота окна прогулки не
+        # растёт, «Начать» по-прежнему видна без прокрутки на 393×705.
+        from adventure_data import adventure_data_table
+        table_row: Any = adventure_data_table.get(name) or {}
+        if len(table_row.get("drops") or []) == 1 and len(rows) == 2:
+            rows.pop()
+        rows.append(junk_row)
     return {"rows": rows, "bonus": bonus}
 
 
@@ -2269,7 +2290,7 @@ def _build_v2_adventure_view(state, context: dict) -> dict:
             "done_count": w["done_count"],
             # Отметка в углу точки (0.2.9c): зелёная галочка — прогулка закрыта
             # (пройдена столько раз, сколько нужно для следующей); жёлтая —
-            # начата, но ещё не закрыта (только у коротких, где нужно три раза).
+            # начата, но ещё не закрыта (только при своём пороге больше 1; с 0.3.0k таких нет).
             "check": _v2_walk_check(w["name"], w["done_count"], bool(w["locked"])),
         })
     view: dict = {"active": bool(base["active"]), "walks": walks, "journey": None, "current": None,
@@ -4701,6 +4722,9 @@ def _build_adventure_view(state) -> dict:
                 continue
             label_human = _GRADE_LABELS.get(grade, grade.upper())
             prob_pairs.append((label_human, f'{p * 100:.2f}%'))
+        # 0.3.0k — у прогулок с мусором заход без экипировки даёт вещь на продажу.
+        from drop import junk_gives
+        junk_pct = f"{float(probs.get('nothing', 0.0)) * 100:.2f}%" if junk_gives(name) else None
 
         items.append({
             'name': name,
@@ -4714,6 +4738,7 @@ def _build_adventure_view(state) -> dict:
             'can_afford': can_afford,
             'missing': missing,
             'probabilities': prob_pairs,
+            'junk_pct': junk_pct,
         })
 
     return {
@@ -4824,8 +4849,14 @@ def _finalize_adventure_with_drop_capture(state) -> None:
                     # last_adventure_drop уже = state.inventory[-1] (выставлено выше).
                     drop_ref = state.last_adventure_drop
                 break
+        # 0.3.0k — мусор за заход без экипировки (уже продан, деньги начислены).
+        junk_summary = None
+        for event_type, payload in deferred:
+            if event_type == 'junk_sold':
+                junk_summary = {'name': payload.get('name'), 'price': payload.get('price')}
+                break
         state.push_session_event('adventure_done', name=snap_adv[1],
-                                 drop=drop_summary, drop_ref=drop_ref)
+                                 drop=drop_summary, drop_ref=drop_ref, junk=junk_summary)
 
 
 def _validate_and_apply_adventure(state, adv_name: str) -> Optional[str]:

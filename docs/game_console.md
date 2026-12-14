@@ -185,7 +185,7 @@ def enter_location(loc, enter_fn, can_reopen=False, call_map_on_switch=True):
 
 Реализовано через `Adventure(adventure_data_table, state)`. `__init__` строит словарь `self.adventures` со семью прогулками, применяя `apply_move_optimization_adventure()` к **копиям** записей (не мутируя статическую таблицу).
 
-Прогулки открываются ступенчато — для разблокировки следующей нужно пройти предыдущую: короткие (озеро, район, лес) — 3 раза, дальние (15к, 20к, 25к) — 1 раз (с 0.2.9c; порог у каждой свой — `adventure_data.unlock_need`) (счётчики в `state.adventure.counters[walk_*]`):
+Прогулки открываются ступенчато — для разблокировки следующей нужно пройти предыдущую: один раз (с 0.3.0k — у всех прогулок; до этого короткие — 3 раза; порог — `adventure_data.unlock_need`) (счётчики в `state.adventure.counters[walk_*]`):
 
 | # | Название | Награда (grade) |
 |---|---|---|
@@ -196,6 +196,8 @@ def enter_location(loc, enter_fn, can_reopen=False, call_map_on_switch=True):
 | 5 | walk_20k — 20к шагов | A, S, S+ |
 | 6 | walk_25k — 25к шагов | S, S+ |
 | 7 | walk_30k — 30к шагов | S+ |
+
+**Вещь на продажу (с 0.3.0k).** На «Лесе» и дальних прогулках заход без экипировки не пустой: выпадает мусор, который сразу продаётся (`drop.sell_junk`; печатается «🪙 Экипировки нет, но нашлась вещь на продажу: … – продано за N $»). В меню в строке наград такой прогулки дописано «· иначе вещь на продажу [N%]». Бонус за пустые заходы при этом растёт как обычно. На «Озере» и «Районе» по-прежнему «--- Ничего не выпало ---». Цены и калибровка — `docs/drop_mechanics.md`, раздел 10.
 
 Выбор приключения проходит через `adventure_choice` → `adventure_choice_confirmation` → `check_requirements`. В случае успеха: ресурсы списываются через `try_spend`, далее `actions.start_adventure(state, name, start_ts, end_ts)` выставляет `state.adventure.active=True`, `state.adventure.name`, `state.adventure.end_ts = now + time*speed_modifier`.
 

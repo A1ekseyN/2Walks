@@ -92,6 +92,8 @@
                                 {% if v2.screen != 'inventory' %}<a href="/inventory" class="btn btn-ghost">🎒 В инвентарь</a>{% endif %}
             </div>
             {% endif %}
+            {% elif ev.junk %}
+            <small class="note-strong">🪙 Экипировки нет. Нашли: <b>{{ ev.junk.name }}</b> – продано за <b>{{ ev.junk.price|v2money }} $</b></small>
             {% else %}
             <small>🔍 Находок нет</small>
             {% endif %}

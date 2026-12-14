@@ -441,6 +441,9 @@ def test_item_collect_pity_loop_capped_by_counter(monkeypatch, capsys):
         calls['n'] += 1
         return None
     monkeypatch.setattr(Drop_Item, 'one_item_random_grade', counting_miss)
+    # 0.3.0k: мусор за пустой заход делает свои прогоны грейда – здесь считаем только pity.
+    import drop
+    monkeypatch.setattr(drop, 'sell_junk', lambda *a, **k: None)
 
     result = Drop_Item().item_collect('walk_30k', state)
     assert result is None
@@ -487,3 +490,143 @@ def test_one_item_random_grade_does_not_crash_at_luck_100():
     state.gym.luck_skill = 120
     for adv in ('walk_easy', 'walk_30k'):
         Drop_Item().one_item_random_grade(adv, state)
+
+
+# ----- 0.3.0k: мусор – вещь на продажу вместо пустого захода -----
+
+def test_junk_walks_and_ranges_are_the_agreed_ones():
+    import drop
+    assert set(drop.JUNK_PRICE_PERCENT) == {'walk_hard', 'walk_15k', 'walk_20k', 'walk_25k', 'walk_30k'}
+    assert drop.JUNK_PRICE_PERCENT == {'walk_hard': (110, 330), 'walk_15k': (100, 280), 'walk_20k': (90, 250),
+                                       'walk_25k': (90, 250), 'walk_30k': (90, 260)}
+    assert not drop.junk_gives('walk_easy') and not drop.junk_gives('walk_normal')
+    assert all(lo < hi for lo, hi in drop.JUNK_PRICE_PERCENT.values())
+    assert all('—' not in n for n in drop.JUNK_NAMES)
+
+
+def test_roll_junk_price_stays_inside_the_range_of_possible_item_prices():
+    import drop
+    state = GameState.default_new_game()
+    assert drop.roll_junk('walk_easy', state) is None
+    for _ in range(300):
+        junk = drop.roll_junk('walk_30k', state)                 # только S+: цена предмета 20…100 × 2.5
+        assert junk['name'] in drop.JUNK_NAMES
+        assert 50 * 0.90 - 0.01 <= junk['base_price'] <= 250 * 2.60 + 0.01
+    assert state.money == GameState.default_new_game().money     # бросок денег не трогает
+
+
+def _force_empty_grade(monkeypatch, real_calls):
+    """Первый прогон грейда – пусто (заход без экипировки), дальше – S+ («что выпало бы»)."""
+    import drop
+    seq = iter([None] * real_calls)
+    monkeypatch.setattr(drop.Drop_Item, 'one_item_random_grade',
+                        lambda self, hard, state: next(seq, 's+grade'))
+    monkeypatch.setattr(drop.Drop_Item, 'item_quality', lambda self, state: 80)
+    monkeypatch.setattr(drop, 'uniform', lambda a, b: 100.0)
+    monkeypatch.setattr(drop, 'choice', lambda names: names[0])
+
+
+def test_empty_run_on_far_walk_sells_junk_and_keeps_the_empty_run_bonus(monkeypatch):
+    import drop
+    state = GameState.default_new_game()
+    state.gym.trader = 10
+    money = state.money
+    _force_empty_grade(monkeypatch, 1)
+    deferred: list = []
+    got = drop.Drop_Item().item_collect('walk_30k', state, deferred_events=deferred)
+    assert got is None and state.inventory == [] and state.pending_drop is None
+    assert state.adventure.pity['walk_30k'] == 1                 # заход считается пустым
+    assert state.money == pytest.approx(money + 220.0)           # 80 × 2.5 × 100% × 1.10 «Торговец»
+    assert deferred == [('junk_sold', {'adventure': 'walk_30k', 'name': drop.JUNK_NAMES[0], 'price': 220.0})]
+
+
+def test_cli_reward_line_mentions_junk_only_on_junk_walks():
+    from adventure import Adventure
+    from adventure_data import adventure_data_table
+    adv = Adventure(adventure_data_table, GameState.default_new_game())
+    assert 'иначе вещь на продажу [' in adv._format_reward('walk_hard')
+    assert 'вещь на продажу' not in adv._format_reward('walk_normal')
+
+
+def test_empty_run_on_short_walk_gives_nothing(monkeypatch, capsys):
+    import drop
+    state = GameState.default_new_game()
+    money = state.money
+    _force_empty_grade(monkeypatch, 1)
+    deferred: list = []
+    assert drop.Drop_Item().item_collect('walk_normal', state, deferred_events=deferred) is None
+    assert state.money == money and deferred == []
+    assert 'Ничего не выпало' in capsys.readouterr().out
+
+
+def test_run_with_equipment_gives_no_junk(monkeypatch):
+    import drop
+    state = GameState.default_new_game()
+    state.adventure.pity['walk_30k'] = 3
+    money = state.money
+    monkeypatch.setattr(drop.Drop_Item, 'one_item_random_grade', lambda self, hard, state: 's+grade')
+    monkeypatch.setattr(drop.Drop_Item, 'item_type', lambda self, state: 'ring')
+    monkeypatch.setattr(drop.Drop_Item, 'characteristic_type', lambda self, state: 'stamina')
+    deferred: list = []
+    item = drop.Drop_Item().item_collect('walk_30k', state, deferred_events=deferred)
+    assert item is not None and state.money == money and [e for e, _ in deferred] == ['drop']
+    assert state.adventure.pity['walk_30k'] == 0                  # экипировка получена – бонус сброшен
+
+
+@pytest.mark.parametrize('walk, junk', [('walk_30k', True), ('walk_easy', False)])
+def test_item_lost_on_characteristic_tie_counts_as_empty_run(monkeypatch, walk, junk):
+    """Грейд выпал, но предмет потерян на ничьей характеристик: экипировки нет –
+    заход пустой, бонус растёт (до 0.3.0k обнулялся), на дальней прогулке – мусор."""
+    import drop
+    state = GameState.default_new_game()
+    state.adventure.pity[walk] = 3
+    money = state.money
+    grade = 's+grade' if junk else 'c-grade'
+    monkeypatch.setattr(drop.Drop_Item, 'one_item_random_grade', lambda self, hard, state: grade)
+    monkeypatch.setattr(drop.Drop_Item, 'item_type', lambda self, state: 'ring')
+    monkeypatch.setattr(drop.Drop_Item, 'characteristic_type', lambda self, state: None)
+    deferred: list = []
+    assert drop.Drop_Item().item_collect(walk, state, deferred_events=deferred) is None
+    assert state.adventure.pity[walk] == 4 and state.inventory == []
+    assert [e for e, _ in deferred] == (['junk_sold'] if junk else [])
+    assert (state.money > money) is junk
+
+
+def test_roll_junk_survives_extreme_luck_and_a_walk_that_never_drops(monkeypatch):
+    import drop
+    state = GameState.default_new_game()
+    state.gym.luck_skill = 120                                    # выше любых зажимов
+    assert drop.roll_junk('walk_hard', state)['base_price'] > 0
+    # Грейд не выпал ни в одном из 200 прогонов – берётся младший грейд прогулки.
+    monkeypatch.setattr(drop.Drop_Item, 'one_item_random_grade', lambda self, hard, state: None)
+    assert drop.roll_junk('walk_30k', GameState.default_new_game())['base_price'] > 0
+
+
+def test_junk_money_per_1000_steps_stays_near_three_quarters_of_work():
+    """Калибровка: прогулки с мусором дают около 7.5 $ за 1000 шагов (работа – 10)
+    при Luck 10. Упадёт, если поменять цены предметов, шансы грейдов или шаги прогулок
+    и не пересчитать `JUNK_PRICE_PERCENT`."""
+    import drop
+    from adventure_data import adventure_data_table
+    rng = random.Random(20261214)
+    state_of_random = random.getstate()
+    random.setstate(rng.getstate())
+    try:
+        for walk in drop.JUNK_PRICE_PERCENT:
+            state = GameState.default_new_game()
+            state.gym.luck_skill = 10
+            start = state.money
+            runs = 6000
+            for _ in range(runs):
+                state.inventory.clear()
+                item = drop.Drop_Item().item_collect(walk, state, deferred_events=[])
+                if item is not None:
+                    state.money += first_price(item)
+            per_1000 = (state.money - start) / runs / adventure_data_table[walk]['steps'] * 1000
+            assert 6.6 <= per_1000 <= 8.4, (walk, per_1000)
+    finally:
+        random.setstate(state_of_random)
+
+
+def first_price(item):
+    return item['price'][0]

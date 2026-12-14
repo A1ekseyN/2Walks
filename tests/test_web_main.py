@@ -3751,9 +3751,12 @@ def test_adventure_view_walk_easy_unlocked_by_default():
     assert walk_easy['unlock_hint'] is None
 
 
-def test_adventure_view_walk_normal_locked_until_3_walk_easy():
-    """walk_normal locked пока не пройдёт walk_easy 3 раза."""
+def test_adventure_view_walk_locked_until_own_need(monkeypatch):
+    """Свой порог прогулки (таблица ADVENTURE_UNLOCK_NEED) по-прежнему работает:
+    с порогом 3 район закрыт, пока озеро пройдено 2 раза. С 0.3.0k таблица пуста."""
+    import adventure_data
     from web.main import _build_adventure_view
+    monkeypatch.setitem(adventure_data.ADVENTURE_UNLOCK_NEED, 'walk_easy', 3)
     state = _state_for_adventure()
     state.adventure.counters['walk_easy'] = 2  # недостаточно
     _setup_state(state)
@@ -3768,10 +3771,10 @@ def test_adventure_view_walk_normal_locked_until_3_walk_easy():
     assert '▰▰▱' == walk_normal['unlock_bar']
 
 
-def test_adventure_view_walk_normal_unlocked_after_3_walk_easy():
+def test_adventure_view_walk_normal_unlocked_after_first_walk_easy():
     from web.main import _build_adventure_view
     state = _state_for_adventure()
-    state.adventure.counters['walk_easy'] = 3
+    state.adventure.counters['walk_easy'] = 1
     _setup_state(state)
     view = _build_adventure_view(state)
     walk_normal = next(a for a in view['adventures'] if a['name'] == 'walk_normal')
@@ -3790,8 +3793,8 @@ def test_adventure_view_progress_bar_only_on_first_locked():
     walk_hard = next(a for a in view['adventures'] if a['name'] == 'walk_hard')
     # Первая запертая — бар есть.
     assert walk_normal['locked'] is True
-    assert walk_normal['unlock_bar'] == '▱▱▱'  # 0/3
-    assert '0/3' in walk_normal['unlock_hint']
+    assert walk_normal['unlock_bar'] == '▱'  # 0/1
+    assert '0/1' in walk_normal['unlock_hint']
     # Глубже — бара нет, просто «заблокировано».
     assert walk_hard['locked'] is True
     assert walk_hard['unlock_bar'] is None
@@ -7654,7 +7657,7 @@ def test_v2_adventure_open_walk_shows_cost_odds_and_price_button():
         assert re.search(rf'<span class="odds-name">{re.escape(grade)}</span>\s*<span class="odds-val"><b>{re.escape(pct)}</b></span>', body)
     assert 'Пройдено раз: <b>0</b>' in body
     # Первая запертая — с прогрессом разблокировки, глубже — просто «заблокировано».
-    assert '0/3 (0%) прохождений' in body
+    assert '0/1 (0%) прохождений' in body
     assert body.count('<span class="walk-hint">заблокировано</span>') == 5
 
 
@@ -7664,8 +7667,9 @@ def test_v2_adventure_unlocked_walks_follow_counters():
     _setup_state(state)
     with TestClient(app) as client:
         body = client.get("/status", headers=_V2_ADV).text
-    assert body.count('<details class="card vacancy" name="vacancy" id="walk-') == 2
-    assert body.count('class="card walk-locked"') == 5
+    # С 0.3.0k следующая открывается с первого прохождения: озеро, район и лес.
+    assert body.count('<details class="card vacancy" name="vacancy" id="walk-') == 3
+    assert body.count('class="card walk-locked"') == 4
     assert 'Пройдено раз: <b>3</b>' in body and 'Пройдено раз: <b>1</b>' in body
 
 
@@ -11620,25 +11624,28 @@ def test_v2_away_report_has_close_button_and_web_tags_events():
 
 # ----- 0.2.9c: порог открытия у каждой прогулки свой + отметки на карте -----
 
-def test_unlock_need_short_three_long_one():
-    from adventure_data import ADVENTURE_PREREQ, unlock_need
-    assert [unlock_need(n) for n in ('walk_easy', 'walk_normal', 'walk_hard')] == [3, 3, 3]
-    assert [unlock_need(n) for n in ('walk_15k', 'walk_20k', 'walk_25k', 'walk_30k')] == [1, 1, 1, 1]
-    assert unlock_need('unknown_walk') == 3                          # по умолчанию
+def test_unlock_need_is_one_for_every_walk():
+    """0.3.0k (решение владельца): следующая прогулка открывается с первого прохождения."""
+    from adventure_data import ADVENTURE_PREREQ, adventure_data_table, unlock_need
+    assert {unlock_need(n) for n in adventure_data_table} == {1}
+    assert unlock_need('unknown_walk') == 1                          # по умолчанию
     assert set(ADVENTURE_PREREQ.values()) <= {'walk_easy', 'walk_normal', 'walk_hard', 'walk_15k', 'walk_20k', 'walk_25k'}
 
 
-def test_long_walk_opens_next_after_first_completion():
-    """15к пройдена один раз → 20к открыта; короткой по-прежнему нужно три."""
+def test_every_walk_opens_next_after_first_completion():
+    """Любая прогулка пройдена один раз → следующая открыта (и короткие тоже)."""
     from web.main import _build_adventure_view, _validate_and_apply_adventure
     state = GameState.default_new_game()
     state.date_last_enter = str(datetime.now().date())
-    state.adventure.counters.update({'walk_easy': 3, 'walk_normal': 3, 'walk_hard': 2})
     locked = {a['name']: a['locked'] for a in _build_adventure_view(state)['adventures']}
-    assert locked['walk_hard'] is False and locked['walk_15k'] is True     # лес пройден 2 из 3
+    assert locked['walk_easy'] is False and locked['walk_normal'] is True  # новая игра: открыто только озеро
+    state.adventure.counters.update({'walk_easy': 1, 'walk_normal': 1})
+    locked = {a['name']: a['locked'] for a in _build_adventure_view(state)['adventures']}
+    assert locked['walk_normal'] is False and locked['walk_hard'] is False
+    assert locked['walk_15k'] is True                                      # лес ещё не пройден
     err = _validate_and_apply_adventure(state, 'walk_15k')
     assert 'нужно ещё 1 прохождение «Прогулка в лес»' in err
-    state.adventure.counters.update({'walk_hard': 3, 'walk_15k': 1})
+    state.adventure.counters.update({'walk_hard': 1, 'walk_15k': 1})
     view = {a['name']: a for a in _build_adventure_view(state)['adventures']}
     assert view['walk_15k']['locked'] is False and view['walk_20k']['locked'] is False
     assert view['walk_25k']['locked'] is True
@@ -11656,16 +11663,19 @@ def test_cli_adventure_menu_uses_per_walk_need(capsys):
     assert '🔒 Прогулка 25к шагов' in out and '0/1' in out
 
 
-def test_v2_adventure_map_check_marks():
-    """Зелёная галочка — прогулка закрыта (3 раза у коротких, 1 у дальних);
-    жёлтая — короткая начата; у непройденной и закрытой замком отметки нет."""
+def test_v2_adventure_map_check_marks(monkeypatch):
+    """Зелёная галочка — прогулка пройдена хотя бы раз (с 0.3.0k порог у всех 1);
+    у непройденной и закрытой замком отметки нет."""
     from web.main import _v2_walk_check
     assert _v2_walk_check('walk_easy', 0, False) is None
-    assert _v2_walk_check('walk_easy', 2, False) == {'kind': 'part', 'text': 'пройдено 2 из 3'}
-    assert _v2_walk_check('walk_easy', 3, False)['kind'] == 'done'
+    assert _v2_walk_check('walk_easy', 1, False)['kind'] == 'done'
     assert _v2_walk_check('walk_20k', 1, False)['kind'] == 'done'
     assert _v2_walk_check('walk_30k', 1, False)['kind'] == 'done'
     assert _v2_walk_check('walk_20k', 5, True) is None
+    # Жёлтая отметка «начато» – только у прогулки со своим порогом больше 1.
+    import adventure_data
+    monkeypatch.setitem(adventure_data.ADVENTURE_UNLOCK_NEED, 'walk_normal', 3)
+    assert _v2_walk_check('walk_normal', 2, False) == {'kind': 'part', 'text': 'пройдено 2 из 3'}
     state = GameState.default_new_game()
     state.date_last_enter = str(datetime.now().date())
     state.adventure.counters.update({'walk_easy': 3, 'walk_normal': 1})
@@ -12963,3 +12973,104 @@ def test_v2_inventory_tab_shows_backpack_fill_on_every_screen():
             assert text.count('class="tab-count"') == 1, screen
             tab = text.split('href="/inventory"', 1)[1].split('</a>', 1)[0]
             assert f'class="tab-count">{expected}<' in tab, screen
+
+
+# ----- 0.3.0k: мусор – вещь на продажу вместо пустого захода -----
+
+def _finish_empty_walk(monkeypatch, name, save_status="OK"):
+    """Прогулка закончилась без экипировки: первый прогон грейда пуст, «что
+    выпало бы» – S+ качества 80, процент цены 100%, имя – первое из списка."""
+    import drop
+    from web.main import _finalize_adventure_with_drop_capture
+    state = _state_for_adventure()
+    state.adventure.active = True
+    state.adventure.name = name
+    state.adventure.end_ts = datetime.now().timestamp() - 1
+    _setup_state(state)
+    seq = iter([None])
+    monkeypatch.setattr(drop.Drop_Item, "one_item_random_grade", lambda self, hard, state: next(seq, 's+grade'))
+    monkeypatch.setattr(drop.Drop_Item, "item_quality", lambda self, state: 80)
+    monkeypatch.setattr(drop, "uniform", lambda a, b: 100.0)
+    monkeypatch.setattr(drop, "choice", lambda names: names[0])
+    monkeypatch.setattr("persistence.save_characteristic", lambda: save_status)
+    money = state.money
+    _finalize_adventure_with_drop_capture(state)
+    return state, money
+
+
+def test_finalize_empty_far_walk_sells_junk_and_shows_it(monkeypatch):
+    import drop
+    logged = []
+    monkeypatch.setattr("history.log_event", lambda t, **p: logged.append(t))
+    state, money = _finish_empty_walk(monkeypatch, 'walk_30k')
+    assert 'junk_sold' in logged                                  # после успешного сохранения событие пишется
+    assert state.money == pytest.approx(money + 200.0)             # 80 × 2.5 × 100%
+    assert state.adventure.pity['walk_30k'] == 1                   # бонус за пустой заход сохраняется
+    ev = [e for e in state.session_events if e.get('kind') == 'adventure_done'][-1]
+    assert ev['drop'] is None and ev['junk'] == {'name': drop.JUNK_NAMES[0], 'price': 200.0}
+    with TestClient(app) as client:
+        new = client.get("/status", headers={"X-2Walks-UI": "v2"}).text
+        old = client.get("/status").text
+    for body in (new, old):
+        assert 'Экипировки нет. Нашли:' in body and drop.JUNK_NAMES[0] in body
+        assert 'продано за' in body and 'Находок нет' not in body
+    assert '200.00' in new.split('Экипировки нет. Нашли:', 1)[1].split('</small>', 1)[0]
+    assert '200.00' in old.split('Экипировки нет. Нашли:', 1)[1].split('</small>', 1)[0]
+
+
+def test_classic_walk_list_shows_junk_chance_only_on_junk_walks():
+    from web.main import _build_adventure_view
+    state = _state_for_adventure()
+    state.adventure.counters.update({'walk_easy': 1, 'walk_normal': 1, 'walk_hard': 1})
+    _setup_state(state)
+    view = {a['name']: a for a in _build_adventure_view(state)['adventures']}
+    assert view['walk_normal']['junk_pct'] is None and view['walk_hard']['junk_pct'].endswith('%')
+    with TestClient(app) as client:
+        body = client.get("/status").text
+    assert body.count('иначе вещь на продажу [') == 2             # «Лес» и 15к открыты, дальше – замок
+
+
+def test_finalize_empty_short_walk_still_says_nothing_found(monkeypatch):
+    state, money = _finish_empty_walk(monkeypatch, 'walk_easy')
+    assert state.money == money
+    ev = [e for e in state.session_events if e.get('kind') == 'adventure_done'][-1]
+    assert ev['junk'] is None
+    with TestClient(app) as client:
+        assert 'Находок нет' in client.get("/status", headers={"X-2Walks-UI": "v2"}).text
+
+
+def test_finalize_junk_is_rolled_back_on_stale(monkeypatch):
+    """Сохранение не прошло – деньги за мусор не остаются, события нет."""
+    logged = []
+    monkeypatch.setattr("history.log_event", lambda t, **p: logged.append(t))
+    state, money = _finish_empty_walk(monkeypatch, 'walk_30k', save_status="STALE")
+    assert state.money == money and state.adventure.active is True
+    assert state.adventure.pity.get('walk_30k', 0) == 0
+    assert 'junk_sold' not in logged
+    assert not [e for e in state.session_events if e.get('kind') == 'adventure_done']
+
+
+def test_v2_adventure_odds_show_junk_row_only_on_junk_walks():
+    from web.main import _v2_adventure_odds
+    state = _state_for_adventure()
+    far = _v2_adventure_odds(state, 'walk_20k')['rows']
+    assert far[-1]['label'] == 'Вещь на продажу' and far[-1].get('junk') and far[-2]['total']
+    # Экипировка + вещь на продажу = 100%: пустого захода нет.
+    assert float(far[-1]['now'].rstrip('%')) + float(far[-2]['now'].rstrip('%')) == pytest.approx(100.0, abs=0.011)
+    # Один грейд (30к): итог повторял бы строку грейда – его заменяет строка мусора,
+    # окно прогулки не становится выше.
+    one = _v2_adventure_odds(state, 'walk_30k')['rows']
+    assert [bool(r.get('total')) for r in one] == [False, False] and one[-1].get('junk')
+    assert len(one) == 2
+    assert all(not r.get('junk') for r in _v2_adventure_odds(state, 'walk_normal')['rows'])
+    # С бонусом за пустые заходы шанс вещи на продажу падает («было → стало»).
+    state.adventure.pity['walk_30k'] = 2
+    boosted = _v2_adventure_odds(state, 'walk_30k')['rows'][-1]
+    assert boosted['boosted'] and float(boosted['now'].rstrip('%')) < float(boosted['base'].rstrip('%'))
+
+
+def test_junk_sold_is_in_away_report_and_history_text():
+    import report
+    assert 'junk_sold' in report.INTERESTING_EVENT_TYPES
+    emoji, text = report._event_emoji_text({'type': 'junk_sold', 'payload': {'name': 'Старая монета', 'price': 42.5}})
+    assert emoji == '🪙' and 'Старая монета' in text and '42.50 $' in text and '—' not in text

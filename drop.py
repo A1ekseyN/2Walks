@@ -5,12 +5,84 @@
 и не учитывал прокачку удачи).
 """
 
-from random import choices, randint
+from random import choice, choices, randint, uniform
 from typing import Any, Optional
 
 from bonus import inventory_full
 from equipment_bonus import equipment_luck_bonus
 from state import GameState
+
+# ----- 0.3.0k — «мусор»: находка на продажу вместо пустого захода -----
+# Решение владельца: с «Леса» и дальше заход без экипировки не бывает пустым –
+# выпадает вещь, которая сразу продаётся. Цена = цена предмета, который выпал бы
+# на этой прогулке (ещё один прогон грейда и качества), × случайный процент из
+# диапазона прогулки. Диапазоны откалиброваны так, чтобы эти прогулки давали
+# около 7.5 $ за 1000 шагов – 75% от работы (10 $ за 1000 шагов у любой
+# вакансии) при Luck 0…20; проверено симуляцией 100 000 заходов на клетку.
+# «Озеро» и «Район» мусора не дают (их нет в таблице). Мусор НЕ сбрасывает бонус
+# за пустые заходы: экипировки игрок не получил. Полная справка –
+# docs/drop_mechanics.md, раздел про мусор.
+JUNK_PRICE_PERCENT: dict[str, tuple[int, int]] = {
+    'walk_hard': (110, 330),
+    'walk_15k': (100, 280),
+    'walk_20k': (90, 250),
+    'walk_25k': (90, 250),
+    'walk_30k': (90, 260),
+}
+JUNK_NAMES: tuple[str, ...] = (
+    'Старая монета', 'Ржавый ключ', 'Потёртый компас', 'Сломанные часы',
+    'Медная пуговица', 'Пустая фляга', 'Обрывок карты', 'Серебряная ложка',
+    'Старинный значок', 'Треснувший бинокль',
+)
+
+
+def junk_gives(adventure_name: str) -> bool:
+    """Даёт ли прогулка мусор на продажу вместо пустого захода."""
+    return adventure_name in JUNK_PRICE_PERCENT
+
+
+def roll_junk(adventure_name: str, state: GameState) -> Optional[dict]:
+    """Бросает мусор для прогулки: `{'name', 'base_price'}` или None, если
+    прогулка мусора не даёт. Состояние НЕ меняет (продажу делает `sell_junk`)."""
+    limits = JUNK_PRICE_PERCENT.get(adventure_name)
+    if limits is None:
+        return None
+    roller = Drop_Item()
+    grade = None
+    for _ in range(200):                      # «предмет, который выпал бы»
+        grade = roller.one_item_random_grade(hard=adventure_name, state=state)
+        if grade is not None:
+            break
+    if grade is None:
+        # Практически недостижимо (шанс пустого прогона в степени 200) – берём
+        # младший грейд прогулки, чтобы заход всё равно не остался пустым.
+        from adventure_data import adventure_data_table
+        row: Any = adventure_data_table.get(adventure_name) or {}
+        drops = row.get('drops') or []
+        grade = drops[0][0] if drops else 'c-grade'
+    quality = roller.item_quality(state)
+    item_price = roller.item_price(grade=[grade], quality=[quality]) or 0
+    base = round(item_price * uniform(limits[0], limits[1]) / 100, 2)
+    return {'name': choice(JUNK_NAMES), 'base_price': base}
+
+
+def sell_junk(adventure_name: str, state: GameState,
+              deferred_events: Optional[list] = None) -> Optional[dict]:
+    """Мусор за заход без экипировки: бросает (`roll_junk`), сразу продаёт (с
+    навыком «Торговец») и пишет событие `junk_sold`. Возвращает
+    `{'name', 'price'}` (price – начислено) или None, если прогулка без мусора."""
+    junk = roll_junk(adventure_name, state)
+    if junk is None:
+        return None
+    from bonus import apply_trader
+    from history import emit_or_defer
+    price = apply_trader(junk['base_price'], state)
+    state.money += price
+    print(f'🪙 Экипировки нет, но нашлась вещь на продажу: {junk["name"]} – продано за {price:,.2f} $.\n')
+    emit_or_defer(deferred_events, 'junk_sold', adventure=adventure_name,
+                  name=junk['name'], price=price)
+    return {'name': junk['name'], 'price': price}
+
 
 # 4.51 — базовый вес рюкзака в распределении типов дропа (5%). Рюкзак редкий
 # относительно 5 обычных типов. НЕ влияет на grade-гейт «выпадет ли что-то».
@@ -477,5 +549,14 @@ class Drop_Item:
                               quality=item['quality'][0],
                               price=price)
             return item
-        print('--- Ничего не выпало ---\n')
+        # 0.3.0k — заход без экипировки: с «Леса» и дальше вместо пустоты –
+        # мусор, который сразу продаётся. Бонус за пустые заходы (pity выше)
+        # это не трогает. Возвращаем по-прежнему None: экипировки нет.
+        # Редкий случай «грейд выпал, но предмет потерян на ничьей характеристик»
+        # (около 1% заходов): экипировки игрок не получил – заход считается
+        # пустым, счётчик не сбрасывается, а растёт (до 0.3.0k сбрасывался).
+        if grade_val is not None:
+            state.adventure.pity[hard] = pity + 1
+        if sell_junk(hard, state, deferred_events) is None:
+            print('--- Ничего не выпало ---\n')
         return None

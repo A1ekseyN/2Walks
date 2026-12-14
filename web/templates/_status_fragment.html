@@ -80,6 +80,8 @@
                 <p style="color: var(--pico-color-pumpkin-600, #b45309); margin: 0.4rem 0 0;">❌ {{ drop_error }}</p>
                 {% endif %}
                 {% endif %}
+                {% elif ev.junk %}
+                <small style="display: block; margin-top: 0.35rem;">🪙 Экипировки нет. Нашли: <strong>{{ ev.junk.name }}</strong> – продано за <strong>{{ format_money(ev.junk.price) }} $</strong></small>
                 {% else %}
                 <small style="display: block; margin-top: 0.35rem; color: var(--pico-muted-color);">🔍 Находок нет</small>
                 {% endif %}
@@ -549,6 +551,7 @@
                         {%- for grade, pct in adv.probabilities %}
                             {{ grade }} [{{ pct }}]{% if not loop.last %},{% endif %}
                         {%- endfor %}
+                        {%- if adv.junk_pct %} · иначе вещь на продажу [{{ adv.junk_pct }}]{% endif %}
                     </small>
                     {% endif %}
                     {% if adv.can_afford %}

@@ -140,7 +140,7 @@ class Adventure:
             adv_name = adv['name']
             label = ADVENTURE_RU_LABELS[adv_name]
             prereq = ADVENTURE_PREREQ.get(adv_name)
-            # Порог свой у каждой прогулки (0.2.9c): короткие — 3, дальние — 1.
+            # Порог – `unlock_need` (с 0.3.0k один раз у всех прогулок).
             threshold = unlock_need(prereq) if prereq else 0
             unlocked = prereq is None or counters.get(prereq, 0) >= threshold
             if unlocked:
@@ -172,7 +172,12 @@ class Adventure:
             for grade, pct in probs.items()
             if grade != 'nothing' and pct > 0
         ]
-        return ', '.join(parts) if parts else '–'
+        text = ', '.join(parts) if parts else '–'
+        # 0.3.0k — у прогулок с мусором заход без экипировки не пустой.
+        from drop import junk_gives
+        if junk_gives(adventure_name):
+            text += f' · иначе вещь на продажу [{probs.get("nothing", 0.0) * 100:.2f}%]'
+        return text
 
     def adventure_menu(self) -> None:
         # adventure_menu теперь только entry-point — вся retry-логика в

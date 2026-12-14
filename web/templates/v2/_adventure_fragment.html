@@ -23,7 +23,7 @@
     {% for r in w.odds.rows %}
     <li class="odds-row{% if r.total %} odds-total{% endif %}">
         <span class="odds-name">{{ r.label }}</span>
-        <span class="odds-val">{% if r.boosted %}<span class="odds-base">{{ r.base }}</span> <span aria-hidden="true">→</span><span class="sr-only"> с бонусом </span> <b class="cmp-up">{{ r.now }}</b>{% else %}<b>{{ r.now }}</b>{% endif %}</span>
+        <span class="odds-val">{% if r.boosted %}<span class="odds-base">{{ r.base }}</span> <span aria-hidden="true">→</span><span class="sr-only"> с бонусом </span> <b{% if not r.junk %} class="cmp-up"{% endif %}>{{ r.now }}</b>{% else %}<b>{{ r.now }}</b>{% endif %}</span>
     </li>
     {% endfor %}
 </ul>
