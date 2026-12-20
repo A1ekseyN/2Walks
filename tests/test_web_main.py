@@ -8581,7 +8581,7 @@ def test_v2_inventory_broken_item_marked_and_counts_as_zero():
     _setup_state(state)
     with TestClient(app) as client:
         body = client.get("/status", headers=_V2_INV).text
-    assert 'item-broken' in body and '🔨 сломан' in body and '<a href="/forge">Починить в Кузнице</a>' in body
+    assert 'item-broken' in body and '<span aria-hidden="true">🛠</span> сломан' in body and '<a href="/forge">Починить в Кузнице</a>' in body
     # Надетый сломанный предмет тоже считается за ноль.
     state.inventory = [_inv_item('shoes', 'c-grade', 'stamina', 1)]
     state.equipment.foots = _inv_item('shoes', 's-grade', 'stamina', 4, quality=0)
@@ -9152,7 +9152,7 @@ def test_v2_equipment_worn_item_row_and_broken_mark():
         body = client.get("/status", headers=_V2_EQ).text
     assert '<span class="item-bonus">+4 Stamina</span>' in body
     assert 'качество <b class="q q-high">83.80</b>' in body
-    assert '🔨 сломан' in body and '<a href="/forge">Починить в Кузнице</a>' in body
+    assert '<span aria-hidden="true">🛠</span> сломан' in body and '<a href="/forge">Починить в Кузнице</a>' in body
 
 
 def test_v2_equipment_candidates_sorted_with_verdicts():
@@ -10386,7 +10386,7 @@ def test_v2_links_to_character_screen():
     with TestClient(app) as client:
         home = client.get("/status", headers=_V2_HEADERS).text
     assert '<a class="chip" href="/character">' in home
-    assert '<a href="/character" class="btn">🎯 Распределить очки</a>' in home
+    assert '<a href="/character" class="btn"><span aria-hidden="true">🎯</span> Распределить очки</a>' in home
     with TestClient(app) as client:
         character = client.get("/status", headers=_V2_CH).text
     assert 'Распределить очки' not in character           # на самом экране кнопка не нужна
@@ -10770,8 +10770,10 @@ def test_root_is_new_interface_and_classic_is_old():
     assert new.status_code == 200 and old.status_code == 200
     assert 'class="tiles"' in new.text and '"X-2Walks-UI": "v2"' in new.text
     assert '<section id="stats">' in old.text and 'class="tiles"' not in old.text
-    # Ссылки между интерфейсами в подвалах.
-    assert '<a href="/classic">старый интерфейс</a>' in new.text
+    # 0.3.0l (решение владельца): из нового интерфейса ссылки на старый нет –
+    # он остаётся по прямому адресу; обратная ссылка в подвале старого на месте.
+    assert 'href="/classic"' not in new.text and '>старый интерфейс<' not in new.text
+    assert 'class="footnote"' in new.text
     assert '<a href="/">новый интерфейс</a>' in old.text
 
 
@@ -12185,9 +12187,9 @@ def test_v2_settings_screen_is_the_fifth_tab():
             page.index(f'href="{href}"', page.index('class="tabbar"')) for href in
             ('/', '/character', '/inventory', '/triumphs', '/settings'))
     # Вход в тестах выключен: блок приложения есть, блока игрока нет.
-    assert 'id="st-app"' in fragment and 'href="/classic"' in fragment and 'id="st-auth-off"' in fragment
+    assert 'id="st-app"' in fragment and '/classic' not in fragment and 'id="st-auth-off"' in fragment
     assert 'id="st-account"' not in fragment
-    # Версия и ссылка на старый интерфейс – в карточке; подвал страницы их не повторяет.
+    # Версия – в карточке; подвал страницы её не повторяет.
     assert 'class="footnote"' not in body and 'class="footnote"' in home
     with TestClient(app) as client:
         old = client.get("/v2/settings", follow_redirects=False)
@@ -13016,6 +13018,80 @@ def test_finalize_empty_far_walk_sells_junk_and_shows_it(monkeypatch):
         assert 'продано за' in body and 'Находок нет' not in body
     assert '200.00' in new.split('Экипировки нет. Нашли:', 1)[1].split('</small>', 1)[0]
     assert '200.00' in old.split('Экипировки нет. Нашли:', 1)[1].split('</small>', 1)[0]
+
+
+def test_every_icon_in_emoji_table_has_a_picture_on_disk():
+    """Каждому эмодзи из таблицы значков соответствует файл (0.3.0l): запись
+    без картинки молча оставляла бы эмодзи среди рисованных значков."""
+    from pathlib import Path
+
+    import web.main as wm
+    folder = Path(wm.__file__).parent / "static" / "v2" / "img"
+    missing = [name for name in set(wm._V2_EMOJI_ICONS.values())
+               if not any((folder / f"{name}.{ext}").exists() for ext in wm._V2_IMG_EXTENSIONS)]
+    assert missing == []
+
+
+def test_service_icons_replace_emojis_when_pictures_exist(monkeypatch, tmp_path):
+    """Замок, пометка «сломан» и значок в заголовке сообщения – картинками;
+    «⚠️» с вариантным селектором заменяется целиком."""
+    import web.main as wm
+    for name in ("ui-lock", "ui-broken", "ui-warn", "ui-hammer"):
+        (tmp_path / f"{name}.webp").write_bytes(b"x")
+    monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+    out = str(wm._v2_icons(None, "⚠️ Нет связи · 🔒 закрыт · 🔨"))
+    assert out.count('class="mini-ico"') == 3 and "\ufe0f" not in out
+    assert "⚠" not in out and "🔒" not in out and "🔨" not in out
+    assert str(wm._v2_icons(None, "🔒\ufe0f закрыт")).endswith('class="mini-ico"> закрыт')   # селектор не остаётся
+    assert "ui-lock.webp" in wm._v2_emoji_img()["🔒"] and "ui-broken.webp" in wm._v2_emoji_img()["🛠"]
+
+
+def test_locked_tile_badge_is_a_small_icon_when_picture_exists(monkeypatch, tmp_path):
+    """Замок на плитке закрытой Кузницы – значок-картинка внутри плашки; в стилях
+    есть правило, которое не даёт ему растянуться на всю плитку (ревью 0.3.0l:
+    `.tile-art img` сильнее `.mini-ico`)."""
+    from pathlib import Path
+
+    import web.main as wm
+    (tmp_path / "ui-lock.webp").write_bytes(b"x")
+    monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+    _setup_state()                                                  # навыков кузницы нет → закрыта
+    with TestClient(app) as client:
+        home = client.get("/status", headers=_V2_HEADERS).text
+    badge = home.split('class="tile-badge">', 1)[1].split('</span>', 1)[0]
+    assert 'ui-lock.webp' in badge and 'class="mini-ico"' in badge and '🔒' not in badge
+    css = (Path(wm.__file__).parent / "static" / "v2" / "app.css").read_text(encoding="utf-8")
+    rule = css.split('.tile-art .mini-ico, .adv-cover .mini-ico, .vac-art .mini-ico, .map-dot .mini-ico, .journey-end .mini-ico {', 1)[1].split('}', 1)[0]
+    assert 'position: static !important' in rule and 'filter: none !important' in rule
+
+
+def test_every_junk_name_has_a_picture_on_disk():
+    """У каждой вещи на продажу своя картинка (0.3.0l): новое название без
+    картинки показывалось бы эмодзи среди нарисованных."""
+    from pathlib import Path
+
+    import drop
+    import web.main as wm
+    folder = Path(wm.__file__).parent / "static" / "v2" / "img"
+    assert set(wm._V2_JUNK_IMAGES) == set(drop.JUNK_NAMES)
+    assert [f for f in wm._V2_JUNK_IMAGES.values() if not (folder / f"{f}.webp").exists()] == []
+
+
+def test_junk_notice_shows_picture_when_it_exists(monkeypatch, tmp_path):
+    import drop
+    import web.main as wm
+    state, _ = _finish_empty_walk(monkeypatch, 'walk_30k')
+    (tmp_path / "junk-coin.webp").write_bytes(b"x")
+    monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+    assert drop.JUNK_NAMES[0] == 'Старая монета'
+    with TestClient(app) as client:
+        new = client.get("/status", headers={"X-2Walks-UI": "v2"}).text
+    block = new.split('class="note-junk"', 1)[1].split('</div>', 1)[0]
+    assert '/static/v2/img/junk-coin.webp' in block and 'Старая монета' in block and '200.00' in block
+    assert '🪙' not in new                                         # картинка вместо эмодзи
+    ev = [e for e in state.session_events if e.get('kind') == 'adventure_done'][-1]
+    assert 'img' not in ev['junk']                                 # событие в памяти не трогаем
+    assert wm._v2_junk_img('Чего нет в таблице') is None
 
 
 def test_classic_walk_list_shows_junk_chance_only_on_junk_walks():

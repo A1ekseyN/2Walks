@@ -27,8 +27,8 @@
 {% if fg.locked %}
 <section class="card panel bank-card bank-locked">
     <div class="bank-head">
-        <h2 class="panel-title"><span aria-hidden="true">🔨</span> Кузница</h2>
-        <span class="bank-rate bank-rate-off"><span aria-hidden="true">🔒</span> закрыта</span>
+        <h2 class="panel-title">{{ ui.mini('🔨') }} Кузница</h2>
+        <span class="bank-rate bank-rate-off">{{ ui.mini('🔒') }} закрыта</span>
     </div>
     <p class="hint">Кузница чинит предметы и объединяет два одинаковых в один грейдом выше. Откроется, когда прокачаешь любой из навыков: <b>Forge Steps Saving</b>, <b>Forge Money Saving</b>, <b>Forge Repair Quality</b> или <b>Forge Speed</b>.</p>
     <a href="/gym" class="btn btn-ghost btn-wide bank-gym" data-remember-set="gym-group" data-remember-value="forge">В Спортзал</a>
@@ -98,7 +98,7 @@
                     </span>
                     <span class="vac-rates item-facts">
                         <span class="item-bonus">{{ it.bonus_label }}</span>
-                        {% if it.broken %}<span class="item-broken-mark">🔨 сломан</span>
+                        {% if it.broken %}<span class="item-broken-mark">{{ ui.mini('🛠') }} сломан</span>
                         {% else %}<span>качество <b class="q {{ it.quality_class }}">{{ it.quality }}</b></span>{% endif %}
                     </span>
                 </span>

@@ -4,7 +4,7 @@
    или отказ действия были видны на том экране, где игрок сейчас. #}
 {% if last_reload and not last_reload.ok %}
 <div class="note note-warn">
-    <strong>⚠️ Нет связи с облаком</strong>
+    <strong>{{ ui.mini('⚠') }} Нет связи с облаком</strong>
     <small>Показаны данные из памяти сервера ({{ last_reload.at.strftime('%H:%M:%S') }}).{% if last_reload.error %} {{ last_reload.error }}{% endif %}</small>
 </div>
 {% endif %}
@@ -14,7 +14,7 @@
    место для всех, чтобы отказ не прошёл молча, даже если баннер, из которого
    нажали кнопку, после ответа уже не рендерится. steps_error — в форме шагов. #}
 {% for err in [drop_error, triumphs_error, work_error, gym_error, adventure_error, skill_error, bank_error, forge_error, loadout_error] if err %}
-<div class="note note-error" role="alert"><strong>❌ {{ err }}</strong></div>
+<div class="note note-error" role="alert"><strong>{{ ui.mini('❌') }} {{ err }}</strong></div>
 {% endfor %}
 
 {# Уведомления о завершении активностей — висят до явного закрытия. #}
@@ -26,7 +26,7 @@
             <input type="hidden" name="id" value="{{ ev.id }}">
             <button type="submit" title="Закрыть" aria-label="Закрыть">×</button>
         </form>
-        <strong>{{ ev.emoji }} {{ ev.title }}</strong>
+        <strong>{{ ev.emoji|v2icons }} {{ ev.title }}</strong>
         {% if ev.item %}
         {# Кузница (0.3.0i): предмет строкой, как в Инвентаре, и «Надеть». #}
         {% set it = ev.item %}
@@ -93,14 +93,21 @@
             </div>
             {% endif %}
             {% elif ev.junk %}
-            <small class="note-strong">🪙 Экипировки нет. Нашли: <b>{{ ev.junk.name }}</b> – продано за <b>{{ ev.junk.price|v2money }} $</b></small>
+            {% if ev.junk.img %}
+            <div class="note-junk">
+                <img src="{{ ev.junk.img }}" alt="">
+                <small class="note-strong">Экипировки нет. Нашли: <b>{{ ev.junk.name }}</b> – продано за <b>{{ ev.junk.price|v2money }} $</b></small>
+            </div>
             {% else %}
-            <small>🔍 Находок нет</small>
+            <small class="note-strong">🪙 Экипировки нет. Нашли: <b>{{ ev.junk.name }}</b> – продано за <b>{{ ev.junk.price|v2money }} $</b></small>
+            {% endif %}
+            {% else %}
+            <small>{{ ui.mini('🔍') }} Находок нет</small>
             {% endif %}
         {% endif %}
         {% if ev.action and ev.action.type == 'allocate' %}
         {# На самом экране «Персонаж» блок очков уже перед глазами. #}
-        {% if v2.screen != 'character' %}<div class="btn-row"><a href="/character" class="btn">🎯 Распределить очки</a></div>{% endif %}
+        {% if v2.screen != 'character' %}<div class="btn-row"><a href="/character" class="btn">{{ ui.mini('🎯') }} Распределить очки</a></div>{% endif %}
         {% endif %}
     </div>
     {% endfor %}

@@ -80,7 +80,7 @@
     <div class="bank-head">
         <h2 class="panel-title">{{ ui.mini("💰") }} Депозит</h2>
         {% if d.open %}<span class="bank-rate">{{ '%.1f' % d.rate_pct }}% годовых</span>
-        {% else %}<span class="bank-rate bank-rate-off"><span aria-hidden="true">🔒</span> закрыт</span>{% endif %}
+        {% else %}<span class="bank-rate bank-rate-off">{{ ui.mini('🔒') }} закрыт</span>{% endif %}
     </div>
     {% if d.open or d.amount > 0 %}
     <div class="bank-sum">{{ d.amount|v2money }} $</div>
@@ -106,9 +106,9 @@
 {# ---------- Кредит ---------- #}
 <section class="card panel bank-card{% if not l.open %} bank-locked{% endif %}" id="bank-loan">
     <div class="bank-head">
-        <h2 class="panel-title"><span aria-hidden="true">💸</span> Кредит</h2>
+        <h2 class="panel-title">{{ ui.mini('💸') }} Кредит</h2>
         {% if l.open or l.amount > 0 %}<span class="bank-rate bank-rate-loan">{{ '%.1f' % l.rate_pct }}% годовых</span>
-        {% else %}<span class="bank-rate bank-rate-off"><span aria-hidden="true">🔒</span> закрыт</span>{% endif %}
+        {% else %}<span class="bank-rate bank-rate-off">{{ ui.mini('🔒') }} закрыт</span>{% endif %}
     </div>
     {% if l.open or l.amount > 0 %}
     <div class="bank-sum{% if l.amount > 0 %} bank-debt{% endif %}">{{ l.amount|v2money }} $</div>

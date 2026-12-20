@@ -12,7 +12,7 @@
     </a>
     <span class="topbar-side">
         {% if triumphs_view.title %}
-        <span class="title-badge"><span aria-hidden="true">👑</span> {{ triumphs_view.title }}</span>
+        <span class="title-badge">{{ ui.mini('👑') }} {{ triumphs_view.title }}</span>
         {% endif %}
         {# Переключатель сейвов владельца (4.53.4): основной ↔ игра с нуля. Обычная
            форма (не htmx) — полная загрузка страницы уже для другого сейва. #}
@@ -90,7 +90,7 @@
 
             <div id="steps-section" class="{% if steps_form_open %}form-visible{% endif %}">
                 <div class="steps-form-container">
-                    {% if steps_error %}<small class="err">❌ {{ steps_error }}</small>{% endif %}
+                    {% if steps_error %}<small class="err">{{ ui.mini('❌') }} {{ steps_error }}</small>{% endif %}
                     {# Поле, «Применить» и «✕» (отмена) — одной строкой на любом телефоне. #}
                     <form hx-post="/web/steps" hx-target="#status-bar" hx-swap="innerHTML" class="steps-form">
                         <input name="steps" type="number" inputmode="numeric"
@@ -166,8 +166,8 @@
 
             {% if low_quality_warning.broken or low_quality_warning.low %}
             <a class="stats-warn" href="/forge">
-                {% if low_quality_warning.broken %}<span class="err">🔨 Сломано: {{ low_quality_warning.broken|length }}</span>{% endif %}
-                {% if low_quality_warning.low %}<span>⚠ Требует ремонта: {{ low_quality_warning.low|length }}</span>{% endif %}
+                {% if low_quality_warning.broken %}<span class="err">{{ ui.mini('🛠') }} Сломано: {{ low_quality_warning.broken|length }}</span>{% endif %}
+                {% if low_quality_warning.low %}<span>{{ ui.mini('⚠') }} Требует ремонта: {{ low_quality_warning.low|length }}</span>{% endif %}
             </a>
             {% endif %}
         </section>
@@ -190,7 +190,7 @@
                 {% if t.img %}<img src="{{ t.img }}" alt=""{% if t.img_pos %} style="object-position: {{ t.img_pos }}"{% endif %}>{% else %}<span aria-hidden="true">{{ t.emoji }}</span>{% endif %}
                 {# Идущая сессия — процент; цифру двигает общий JS (data-progress-*-ts). #}
                 {% if t.progress %}<span class="tile-badge tile-badge-pct" data-progress-fill style="--pct: {{ '%.2f' % t.progress.pct }}%"><span data-progress-start-ts="{{ t.progress.start_ts }}" data-progress-end-ts="{{ t.progress.end_ts }}">{{ '%.2f' % t.progress.pct }}</span>%</span>
-                {% elif t.badge %}<span class="tile-badge">{{ t.badge }}</span>{% endif %}
+                {% elif t.badge %}<span class="tile-badge">{{ t.badge|v2icons }}</span>{% endif %}
                 {% if t.debt %}<span class="tile-badge tile-badge-debt">{{ t.debt }}</span>{% endif %}
             </span>
             <span class="tile-label">{{ t.label }}</span>

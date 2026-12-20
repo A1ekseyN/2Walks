@@ -68,7 +68,7 @@
                 </span>
                 <span class="vac-rates item-facts">
                     <span class="item-bonus">{{ it.bonus_label }}</span>
-                    {% if it.broken %}<span class="item-broken-mark">🔨 сломан</span>
+                    {% if it.broken %}<span class="item-broken-mark">{{ ui.mini('🛠') }} сломан</span>
                     {% elif it.quality %}<span>качество <b class="q {{ it.quality_class }}">{{ it.quality }}</b></span>{% endif %}
                 </span>
             </span>

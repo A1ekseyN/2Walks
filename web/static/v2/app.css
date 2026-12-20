@@ -192,6 +192,20 @@ img { display: block; max-width: 100%; }
 /* display: inline-block обязателен: общее правило `img { display: block }` иначе
    ставит значок отдельной строкой, а подпись уходит под него. */
 .mini-ico { display: inline-block; width: 1.35em; height: 1.35em; vertical-align: -0.32em; object-fit: contain; }
+.mini-ico[src*="icon-time"] { width: 1.15em; height: 1.15em; vertical-align: -0.2em; }
+/* Значок-картинка внутри блока, где действует правило «картинка во весь блок»
+   (`.tile-art img`, `.adv-cover img`, `.vac-art img`, `.map-dot img`,
+   `.journey-end img` – они сильнее `.mini-ico`): возвращаем значку его размер,
+   иначе замок на плитке / в заголовке окна прогулки растягивается на весь блок
+   (найдено ревью 0.3.0l). `!important` – чтобы не зависеть от порядка и силы
+   тех правил; новый блок с правилом «<блок> img» добавлять и сюда. */
+.tile-art .mini-ico, .adv-cover .mini-ico, .vac-art .mini-ico, .map-dot .mini-ico, .journey-end .mini-ico {
+    position: static !important; display: inline-block !important;
+    width: 1.35em !important; height: 1.35em !important; aspect-ratio: auto !important;
+    object-fit: contain !important; filter: none !important; border-radius: 0 !important;
+}
+.tile-badge .mini-ico { width: 1.2em !important; height: 1.2em !important; vertical-align: -0.2em; }
+.journey-end .mini-ico { width: 34px !important; height: 34px !important; }
 .stat-body { flex: 1; min-width: 0; }
 .stat-line {
     display: flex;
@@ -336,6 +350,11 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
 .note small { display: block; margin-top: 2px; color: var(--muted); font-size: 14px; }
 .note small.note-strong { color: var(--ink); margin-top: 6px; }
 .note ul { margin: 8px 0 0; padding-left: 18px; font-size: 14px; }
+/* Вещь на продажу (0.3.0l): картинка 44 px слева от текста. В строке текста
+   (размером со значок) карта и бинокль не читаются. */
+.note-junk { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.note-junk img { flex: 0 0 44px; width: 44px; height: 44px; object-fit: contain; }
+.note-junk small.note-strong { margin-top: 0; }
 /* Предмет в сообщении кузницы: строка как в Инвентаре – белая на «подставке»,
    как остальные мелкие блоки на кремовом (.fg-cand, .eq-cand). */
 .note-item {
@@ -423,6 +442,12 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
     line-height: 1.2;
 }
 .session-timer .clock { font-size: 20px; }
+/* Часы-картинка (0.3.0l) меньше остальных значков: в обычном размере (27 px)
+   оранжевые часы спорили с цифрами таймера – выбор владельца: 21 px в карточке
+   сессии, в строках текста – 1.15em вместо 1.35em. */
+/* +2 px вниз: середина часов – на середине цифр таймера (у секундомера сверху
+   кнопка, без сдвига он стоял выше строки). */
+.session-timer .clock .mini-ico { width: 21px; height: 21px; vertical-align: 0; position: relative; top: 2px; }
 .session-pct { margin-left: auto; font-size: 14px; font-weight: 800; color: var(--muted); }
 .session .bar { background: #a9c3e6; }
 .session progress.bar::-webkit-progress-bar { background: #a9c3e6; }
@@ -1283,6 +1308,7 @@ button.map-node { margin: 0; padding: 0; border: 0; background: none; font: inhe
     width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
     background: #fff; font-size: 12px; line-height: 1; box-shadow: 0 1px 3px rgba(20, 36, 74, 0.45);
 }
+.map-lock .mini-ico, .walk-lock .mini-ico { width: 16px !important; height: 16px !important; vertical-align: 0; }
 /* Цена в подписи точки: значок шагов перед числом; зелёная — шагов хватает,
    красная — нет. Батарея после цены — не хватает энергии. */
 .map-price { white-space: nowrap; }

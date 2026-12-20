@@ -68,10 +68,10 @@
 <section class="card adv-map" aria-label="Карта приключений">
     <div class="adv-map-view"{% if a.map.img %} style="background-image: url('{{ a.map.img }}')"{% endif %}>
         {# Дом в начале тропы — ссылка на главный экран. #}
-        <a class="map-home{% if a.map.home.drawn %} map-home-area{% endif %}" href="/" style="left: {{ a.map.home.x }}%; top: {{ a.map.home.y }}%" aria-label="На главный экран">{% if not a.map.home.drawn %}<span aria-hidden="true">🏠</span>{% endif %}</a>
+        <a class="map-home{% if a.map.home.drawn %} map-home-area{% endif %}" href="/" style="left: {{ a.map.home.x }}%; top: {{ a.map.home.y }}%" aria-label="На главный экран">{% if not a.map.home.drawn %}{{ ui.mini('🏠') }}{% endif %}</a>
         {% if a.map.home_button %}
         <a class="map-node map-node-home" href="/" style="left: {{ a.map.home_button.x }}%; top: {{ a.map.home_button.y }}%" aria-label="На главный экран">
-            <span class="map-dot{% if not a.map.home_button.img %} map-dot-icon{% endif %}">{% if a.map.home_button.img %}<img src="{{ a.map.home_button.img }}" alt="">{% elif a.map.home_button.icon %}<img src="{{ a.map.home_button.icon }}" alt="">{% else %}<span aria-hidden="true">🏠</span>{% endif %}</span>
+            <span class="map-dot{% if not a.map.home_button.img %} map-dot-icon{% endif %}">{% if a.map.home_button.img %}<img src="{{ a.map.home_button.img }}" alt="">{% elif a.map.home_button.icon %}<img src="{{ a.map.home_button.icon }}" alt="">{% else %}{{ ui.mini('🏠') }}{% endif %}</span>
             <span class="map-label">Дом</span>
         </a>
         {% endif %}
@@ -80,14 +80,14 @@
         {% if a.active %}
         <span class="map-node {{ cls }}" style="left: {{ n.x }}%; top: {{ n.y }}%"
               title="{{ n.title }}{% if n.locked %} – закрыто{% endif %}">
-            <span class="map-dot">{% if n.img %}<img src="{{ n.img }}" alt="">{% elif n.locked %}<span aria-hidden="true">🔒</span>{% else %}<span aria-hidden="true">{{ n.emoji }}</span>{% endif %}</span>{% if n.locked and n.img %}<span class="map-lock" aria-hidden="true">🔒</span>{% endif %}
+            <span class="map-dot">{% if n.img %}<img src="{{ n.img }}" alt="">{% elif n.locked %}{{ ui.mini('🔒') }}{% else %}<span aria-hidden="true">{{ n.emoji }}</span>{% endif %}</span>{% if n.locked and n.img %}<span class="map-lock" aria-hidden="true">{{ ui.mini('🔒') }}</span>{% endif %}
             {% if n.check %}<span class="map-check map-check-{{ n.check.kind }}" aria-hidden="true">✓</span>{% endif %}
             {{ map_label(n) }}
         </span>
         {% else %}
         <button type="button" class="map-node {{ cls }}" data-map-pick="{{ n.name }}" aria-pressed="false"
                 style="left: {{ n.x }}%; top: {{ n.y }}%" aria-label="{{ n.title }}{% if n.locked %} – закрыто{% elif n.check %} – {{ n.check.text }}{% endif %}{% if n.steps_ok is sameas false %}, не хватает шагов{% endif %}{% if n.short_energy %}, не хватает энергии{% endif %}">
-            <span class="map-dot">{% if n.img %}<img src="{{ n.img }}" alt="">{% elif n.locked %}<span aria-hidden="true">🔒</span>{% else %}<span aria-hidden="true">{{ n.emoji }}</span>{% endif %}</span>{% if n.locked and n.img %}<span class="map-lock" aria-hidden="true">🔒</span>{% endif %}
+            <span class="map-dot">{% if n.img %}<img src="{{ n.img }}" alt="">{% elif n.locked %}{{ ui.mini('🔒') }}{% else %}<span aria-hidden="true">{{ n.emoji }}</span>{% endif %}</span>{% if n.locked and n.img %}<span class="map-lock" aria-hidden="true">{{ ui.mini('🔒') }}</span>{% endif %}
             {% if n.check %}<span class="map-check map-check-{{ n.check.kind }}" aria-hidden="true">✓</span>{% endif %}
             {{ map_label(n) }}
         </button>
@@ -114,13 +114,13 @@
                 {% if w.img_wide %}
                 <div class="adv-cover">
                     <img src="{{ w.img_wide }}" alt="" loading="lazy">
-                    <h2 class="panel-title">{% if w.locked %}<span aria-hidden="true">🔒</span> {% endif %}{{ w.label }}</h2>
+                    <h2 class="panel-title">{% if w.locked %}{{ ui.mini('🔒') }} {% endif %}{{ w.label }}</h2>
                     {# Счётчик прохождений – плашкой на обложке, а не отдельной строкой
                        (0.3.0h): место под строку «Какой предмет выпадет». #}
                     {% if not w.locked %}<span class="adv-done">Пройдено раз: <b>{{ w.done_count }}</b></span>{% endif %}
                 </div>
                 {% else %}
-                <h2 class="panel-title">{% if w.locked %}<span aria-hidden="true">🔒</span> {% endif %}{{ w.label }}</h2>
+                <h2 class="panel-title">{% if w.locked %}{{ ui.mini('🔒') }} {% endif %}{{ w.label }}</h2>
                 {% endif %}
                 {% if w.locked %}
                 <p class="hint">{% if w.unlock_bar %}<span class="walk-bar">{{ w.unlock_bar }}</span> {% endif %}{{ w.unlock_hint }}</p>
@@ -172,7 +172,7 @@
              data-phase-back="{{ j.phases.back }}" data-phase-done="{{ j.phases.done }}"
              style="--journey-x: {{ j.pos }};">
         <div class="journey-track" aria-hidden="true">
-            <span class="journey-end">🏠</span>
+            <span class="journey-end">{{ ui.mini('🏠') }}</span>
             <span class="journey-road">
                 <span class="journey-walker">
                     {% if j.walker_img %}<img src="{{ j.walker_img }}" alt="">{% else %}🏃{% endif %}
@@ -210,7 +210,7 @@
         {% if w.locked %}
         <div class="card walk-locked">
             {# Закрытая прогулка: серая картинка места и замок в углу – как точка на карте (0.3.0h). #}
-            <span class="vac-art">{% if w.img %}<img src="{{ w.img }}" alt=""><span class="walk-lock" aria-hidden="true">🔒</span>{% else %}<span aria-hidden="true">🔒</span>{% endif %}</span>
+            <span class="vac-art">{% if w.img %}<img src="{{ w.img }}" alt=""><span class="walk-lock" aria-hidden="true">{{ ui.mini('🔒') }}</span>{% else %}{{ ui.mini('🔒') }}{% endif %}</span>
             <span class="vac-body">
                 <span class="vac-title">{{ w.label }}</span>
                 <span class="vac-rates">

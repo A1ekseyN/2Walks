@@ -62,11 +62,11 @@
         <form hx-post="/web/triumphs/pin" hx-target="#status-bar" hx-swap="innerHTML">
             <input type="hidden" name="triumph_id" value="{{ t.id }}">
             {% if t.pinned %}
-            <button type="submit" class="chip-btn tr-pin is-on" aria-label="Открепить {{ t.name }}">📌 Закреплено</button>
+            <button type="submit" class="chip-btn tr-pin is-on" aria-label="Открепить {{ t.name }}">{{ ui.mini('📌') }} Закреплено</button>
             {% elif cap_reached %}
-            <button type="button" class="chip-btn tr-pin" disabled title="Закреплено максимум – сначала открепи одно">📌 Закрепить</button>
+            <button type="button" class="chip-btn tr-pin" disabled title="Закреплено максимум – сначала открепи одно">{{ ui.mini('📌') }} Закрепить</button>
             {% else %}
-            <button type="submit" class="chip-btn tr-pin" aria-label="Закрепить {{ t.name }}">📌 Закрепить</button>
+            <button type="submit" class="chip-btn tr-pin" aria-label="Закрепить {{ t.name }}">{{ ui.mini('📌') }} Закрепить</button>
             {% endif %}
         </form>
         {% if t.unclaimed %}
@@ -89,8 +89,8 @@
 {# ---------- Сводка ---------- #}
 <section class="card panel ch-card" id="tr-summary">
     <div class="bank-head">
-        <h2 class="panel-title"><span aria-hidden="true">🏆</span> Очки: {{ ui.num(tr.score) }}</h2>
-        {% if tr.title %}<span class="title-badge ch-title"><span aria-hidden="true">👑</span> <span class="ch-title-text">{{ tr.title }}</span></span>{% endif %}
+        <h2 class="panel-title">{{ ui.mini('🏆') }} Очки: {{ ui.num(tr.score) }}</h2>
+        {% if tr.title %}<span class="title-badge ch-title">{{ ui.mini('👑') }} <span class="ch-title-text">{{ tr.title }}</span></span>{% endif %}
     </div>
     <div class="bar-with-pct">
         <progress class="bar bar-yellow" value="{{ '%.2f' % tr.pct }}" max="100" aria-label="Собрано ступеней"></progress>
@@ -110,7 +110,7 @@
 {% if tr.pinned %}
 <section class="card panel ch-card" id="tr-pinned">
     <div class="bank-head">
-        <h2 class="panel-title"><span aria-hidden="true">📌</span> Закреплённые</h2>
+        <h2 class="panel-title">{{ ui.mini('📌') }} Закреплённые</h2>
         <span class="bank-rate bank-rate-off">{{ tr.pinned|length }} из {{ tr.pin_cap }}</span>
     </div>
     <ul class="tr-list">
@@ -191,7 +191,7 @@
 <div data-tr-pane="seals">
 <section class="card panel ch-card" id="tr-seals">
     <div class="bank-head">
-        <h2 class="panel-title"><span aria-hidden="true">🏅</span> Печати и титулы</h2>
+        <h2 class="panel-title">{{ ui.mini('🏅') }} Печати и титулы</h2>
         <span class="bank-rate bank-rate-off">{{ tr.seals_unlocked }} из {{ tr.seals_total }}</span>
     </div>
     <p class="hint">Печать даётся, когда все достижения категории пройдены до последней ступени. С печатью можно носить её титул – он виден в шапке. Титул один.</p>

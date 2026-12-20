@@ -35,7 +35,7 @@
 <section class="card panel ch-card" id="ch-level">
     <div class="bank-head">
         <h2 class="panel-title">{{ ui.mini("⭐") }} Уровень {{ lv.level }}</h2>
-        {% if lv.title %}<span class="title-badge ch-title"><span aria-hidden="true">👑</span> <span class="ch-title-text">{{ lv.title }}</span></span>{% endif %}
+        {% if lv.title %}<span class="title-badge ch-title">{{ ui.mini('👑') }} <span class="ch-title-text">{{ lv.title }}</span></span>{% endif %}
     </div>
     <div class="bar-with-pct">
         <progress class="bar bar-yellow" value="{{ '%.2f' % lv.progress }}" max="100" aria-label="Прогресс уровня"></progress>
@@ -55,7 +55,7 @@
 {# ---------- Очки навыков ---------- #}
 <section class="card panel ch-card{% if ch.points %} ch-points-ready{% endif %}" id="ch-skills">
     <div class="bank-head">
-        <h2 class="panel-title"><span aria-hidden="true">🎯</span> Очки навыков</h2>
+        <h2 class="panel-title">{{ ui.mini('🎯') }} Очки навыков</h2>
         <span class="bank-rate{% if not ch.points %} bank-rate-off{% endif %}">доступно: {{ ch.points }}</span>
     </div>
     {% if ch.points %}
@@ -136,7 +136,7 @@
 {# ---------- Статистика ---------- #}
 <section class="card panel ch-card" id="ch-stats">
     <div class="bank-head">
-        <h2 class="panel-title"><span aria-hidden="true">📊</span> Статистика</h2>
+        <h2 class="panel-title">{{ ui.mini('📊') }} Статистика</h2>
     </div>
     {{ breakdown(ch.stats, sign=False) }}
 </section>

@@ -1624,7 +1624,8 @@ def _build_session_events_view(state) -> list:
                 'drop': drop,
                 # 0.3.0k — вещь на продажу вместо пустого захода: {'name', 'price'}
                 # (цена уже с «Торговцем», деньги начислены) либо None.
-                'junk': ev.get('junk'),
+                'junk': (dict(ev['junk'], img=_v2_junk_img(ev['junk'].get('name')))
+                         if isinstance(ev.get('junk'), dict) else ev.get('junk')),
                 'drop_actions': {
                     'can_act': drop_index is not None,
                     'index': drop_index,
@@ -1774,13 +1775,38 @@ templates.env.filters["v2money"] = _v2_money
 # (готовая строка с сервера, например «Не хватает: 🏃 нужно …»). Новый значок
 # ресурса — строка здесь и файл в `web/static/v2/img/`; в шаблонах нового
 # интерфейса эмодзи ресурса голым текстом не писать. Нет файла — остаётся
-# эмодзи (`icon-time` пока не нарисован).
+# эмодзи.
 _V2_EMOJI_ICONS: dict[str, str] = {
     "🏃": "icon-steps", "🔋": "icon-energy", "💰": "icon-money",
     "⚡": "icon-speed", "🍀": "icon-luck", "🎒": "item-backpack",
     "🕑": "icon-time",
     "⭐": "icon-level", "🔥": "icon-streak",      # как в карточке статистики на главном
+    # Служебные значки (0.3.0l, лист из ChatGPT). «⚠️» (с вариантным селектором)
+    # стоит раньше «⚠»: фильтр `v2icons` заменяет по порядку, иначе селектор
+    # остался бы в тексте. 🛠 – пометка «сломан» (щит с трещиной): молот 🔨
+    # занят Кузницей. Кубок и домик – те же картинки, что на нижних вкладках.
+    "🔒": "ui-lock", "🔨": "ui-hammer", "🛠": "ui-broken", "👑": "ui-crown",
+    "📌": "ui-pin", "🏅": "ui-seal", "🎯": "ui-target", "📊": "ui-chart",
+    "💸": "ui-loan", "⚠️": "ui-warn", "⚠": "ui-warn", "❌": "ui-error",
+    "🔍": "ui-search", "🏆": "tab-triumphs", "🏠": "tab-home",
 }
+
+
+# Картинка вещи на продажу (0.3.0l): название из `drop.JUNK_NAMES` → файл
+# `junk-<ключ>`. Новому названию нужна своя картинка – за этим следит тест.
+_V2_JUNK_IMAGES: dict[str, str] = {
+    'Старая монета': 'junk-coin', 'Ржавый ключ': 'junk-key',
+    'Потёртый компас': 'junk-compass', 'Сломанные часы': 'junk-watch',
+    'Медная пуговица': 'junk-button', 'Пустая фляга': 'junk-flask',
+    'Обрывок карты': 'junk-map', 'Серебряная ложка': 'junk-spoon',
+    'Старинный значок': 'junk-badge', 'Треснувший бинокль': 'junk-binoculars',
+}
+
+
+def _v2_junk_img(name: Any) -> Optional[str]:
+    """Адрес картинки вещи на продажу или None (тогда в сообщении – эмодзи)."""
+    key = _V2_JUNK_IMAGES.get(str(name or ''))
+    return _v2_asset(key) if key else None
 
 
 def _v2_emoji_img() -> dict[str, str]:
@@ -1805,7 +1831,10 @@ def _v2_icons(context: Any, text: Any) -> Markup:
     v2 = context.get("v2") if context is not None else None
     table = v2.get("emoji_img") if isinstance(v2, dict) and "emoji_img" in v2 else _v2_emoji_img()
     for emoji, url in table.items():
-        out = out.replace(emoji, f'<img src="{escape(url)}" alt="" class="mini-ico">')
+        img = f'<img src="{escape(url)}" alt="" class="mini-ico">'
+        # Эмодзи может прийти с вариантным селектором (U+FE0F) – убираем его
+        # вместе с эмодзи, иначе невидимый знак остаётся в тексте.
+        out = out.replace(emoji + '\ufe0f', img).replace(emoji, img)
     return Markup(out)
 
 
