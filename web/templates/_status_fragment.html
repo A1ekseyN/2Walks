@@ -1150,6 +1150,18 @@
         {% if forge_view.locked %}
             <small class="equipment-empty">🔒 Заблокирована. Прокачай любой навык
             Кузницы (экономия шагов / золота / качество ремонта / скорость) в Спортзале до 1 уровня.</small>
+        {% elif forge_view.active and forge_ready %}
+            {# 0.3.0m — готовый предмет ждёт в кузнице (инвентарь полон). #}
+            <p style="margin: 0.3rem 0;">
+                🔨 Готово: <strong>{{ forge_ready.text }}</strong> – ждёт в кузнице.
+            </p>
+            <small class="equipment-empty">Инвентарь полон. Освободи место – предмет попадёт в него сам. Пока он ждёт, кузница занята.</small>
+            {% for w in forge_ready.wear %}
+            <form hx-post="/web/forge/wear_ready" hx-target="#status-bar" hx-swap="innerHTML" style="margin-top: 0.4rem;">
+                <input type="hidden" name="slot_attr" value="{{ w.slot }}">
+                <button type="submit">🧥 {{ w.label }}</button>
+            </form>
+            {% endfor %}
         {% elif forge_view.active %}
             {# 4.59.4.2 — одна операция за раз: формы скрыты, показываем таймер. #}
             <p style="margin: 0.3rem 0;">

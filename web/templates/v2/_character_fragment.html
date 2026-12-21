@@ -73,6 +73,11 @@
             {% if ch.points %}
             <form hx-post="/web/level/allocate" hx-target="#status-bar" hx-swap="innerHTML"
                   hx-confirm="Прокачать {{ sk.title }} ({{ sk.current }} → {{ sk.current + 1 }})? Отменить нельзя.">
+                {% call ui.confirm("Потратить очко навыка?", "Прокачать") %}
+                <p class="cf-line"><span>{{ sk.icon|v2icons }} {{ sk.title }}</span><span class="skill-lvl">{{ sk.current }} → {{ sk.current + 1 }}</span></p>
+                <p class="hint">{{ sk.effect }}</p>
+                <p class="hint hint-warn">Отменить нельзя.</p>
+                {% endcall %}
                 <input type="hidden" name="skill" value="{{ sk.key }}">
                 <button type="submit" class="btn btn-small ch-plus" aria-label="Прокачать {{ sk.title }}">+1</button>
             </form>

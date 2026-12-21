@@ -190,7 +190,7 @@
                 {% if t.img %}<img src="{{ t.img }}" alt=""{% if t.img_pos %} style="object-position: {{ t.img_pos }}"{% endif %}>{% else %}<span aria-hidden="true">{{ t.emoji }}</span>{% endif %}
                 {# Идущая сессия — процент; цифру двигает общий JS (data-progress-*-ts). #}
                 {% if t.progress %}<span class="tile-badge tile-badge-pct" data-progress-fill style="--pct: {{ '%.2f' % t.progress.pct }}%"><span data-progress-start-ts="{{ t.progress.start_ts }}" data-progress-end-ts="{{ t.progress.end_ts }}">{{ '%.2f' % t.progress.pct }}</span>%</span>
-                {% elif t.badge %}<span class="tile-badge">{{ t.badge|v2icons }}</span>{% endif %}
+                {% elif t.badge %}<span class="tile-badge{% if t.badge_off %} tile-badge-off{% endif %}">{{ t.badge|v2icons }}</span>{% endif %}
                 {% if t.debt %}<span class="tile-badge tile-badge-debt">{{ t.debt }}</span>{% endif %}
             </span>
             <span class="tile-label">{{ t.label }}</span>

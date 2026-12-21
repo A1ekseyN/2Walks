@@ -763,3 +763,122 @@
         copy(btn, url);
     });
 })();
+
+/* Окно подтверждения в стиле игры (0.3.0m) вместо окна браузера.
+   htmx перед отправкой шлёт событие htmx:confirm; если у элемента (или его
+   предка) есть hx-confirm – отправку придерживаем и открываем <dialog>.
+   «Подтвердить» → issueRequest(true): запрос уходит без повторного вопроса.
+   Содержимое – из <template data-confirm> внутри элемента с hx-confirm (макрос
+   ui.confirm); шаблона нет – текст самого hx-confirm. Окно модальное: пока оно
+   открыто, остальная страница не нажимается, поэтому второй запрос той же
+   формы уйти не может; защита от двойного нажатия (_scripts.html) работает как
+   раньше – она включается, когда запрос ушёл. */
+(function () {
+    var dlg = document.getElementById("confirm-dialog");
+    if (!dlg || !dlg.showModal) return;        /* старый браузер – остаётся окно браузера */
+    var titleEl = dlg.querySelector("[data-confirm-title]");
+    var bodyEl = dlg.querySelector("[data-confirm-body]");
+    var okBtn = dlg.querySelector("[data-confirm-ok]");
+
+    function liveText(holder, selector) {
+        var el = null;
+        try { el = holder.querySelector(selector); } catch (err) { el = null; }
+        if (!el) return "";
+        var raw = "value" in el && el.tagName !== "BUTTON" ? el.value : el.textContent;
+        raw = String(raw == null ? "" : raw).trim();
+        /* Число из поля ввода – с пробелами между разрядами, как на экранах. */
+        return /^\d+$/.test(raw) ? raw.replace(/\B(?=(\d{3})+(?!\d))/g, " ") : raw;
+    }
+
+    /* Окно открывается синхронно по нажатию, и второе касание двойного нажатия
+       (на iPhone – через 100–300 мс в ту же точку) попало бы уже по
+       «Подтвердить» или по затемнению. Первые 400 мс окно нажатий не принимает.
+       Фокус ставим на само окно, а не на кнопку: удержанный Enter в поле суммы
+       не должен подтвердить кредит. */
+    var OPEN_GUARD_MS = 400;
+    var openedAt = 0;
+    var onConfirm = null;
+
+    function findTemplate(holder) {
+        for (var i = 0; i < holder.children.length; i++) {
+            var child = holder.children[i];
+            if (child.tagName === "TEMPLATE" && child.hasAttribute("data-confirm")) return child;
+        }
+        return null;
+    }
+
+    function openConfirm(holder, question, run) {
+        var tpl = findTemplate(holder);
+        bodyEl.textContent = "";
+        if (tpl) {
+            bodyEl.appendChild(tpl.content.cloneNode(true));
+            bodyEl.querySelectorAll("[data-confirm-from]").forEach(function (node) {
+                node.textContent = liveText(holder, node.getAttribute("data-confirm-from"));
+            });
+        } else {
+            var p = document.createElement("p");
+            p.className = "confirm-text";
+            p.textContent = question;
+            bodyEl.appendChild(p);
+        }
+        titleEl.textContent = (tpl && tpl.getAttribute("data-title")) || "Подтвердить?";
+        var okFrom = tpl && tpl.getAttribute("data-ok-from");
+        okBtn.textContent = (okFrom && liveText(holder, okFrom)) || (tpl && tpl.getAttribute("data-ok")) || "Подтвердить";
+        okBtn.classList.toggle("btn-danger", !!(tpl && tpl.hasAttribute("data-danger")));
+        onConfirm = run;
+        holderNow = holder;
+        openedAt = Date.now();
+        dlg.showModal();
+        dlg.focus();
+    }
+
+    document.body.addEventListener("htmx:confirm", function (e) {
+        var elt = e.detail && e.detail.elt;
+        var holder = elt && elt.closest ? elt.closest("[hx-confirm]") : null;
+        if (!holder) return;                   /* подтверждения нет – запрос идёт как обычно */
+        var question = holder.getAttribute("hx-confirm");
+        if (!question) return;
+        e.preventDefault();
+        var detail = e.detail;
+        openConfirm(holder, question, function () {
+            if (detail && detail.issueRequest) detail.issueRequest(true);
+        });
+    });
+
+    /* Обычная форма (не htmx) с data-confirm-form: то же окно, по «Подтвердить»
+       форма отправляется как есть (выход на «Настройках» – после него
+       открывается страница входа). */
+    document.addEventListener("submit", function (e) {
+        var form = e.target;
+        if (!form || !form.hasAttribute || !form.hasAttribute("data-confirm-form")) return;
+        e.preventDefault();
+        openConfirm(form, form.getAttribute("data-confirm-form") || "", function () { form.submit(); });
+    });
+
+    /* Раньше общего обработчика (_scripts.html закрывает окно по затемнению):
+       нажатия в первые мгновения после открытия гасим целиком. */
+    dlg.addEventListener("click", function (e) {
+        if (Date.now() - openedAt < OPEN_GUARD_MS) {
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+        }
+        if (e.target.closest("[data-confirm-ok]")) {
+            var run = onConfirm;
+            onConfirm = null;
+            dlg.close();
+            if (run) run();
+        } else if (e.target.closest("[data-confirm-cancel]")) {
+            dlg.close();
+        }
+        /* Нажатие на затемнение закрывает окно общим обработчиком (_scripts.html). */
+    }, true);
+    var holderNow = null;
+    /* Пока окно открыто, страница могла обновиться (ответ синхронизации заменил
+       #status-bar): формы, о которой спрашивали, уже нет, и htmx молча не
+       отправил бы запрос. Окно закрываем – на экране свежие данные. */
+    document.body.addEventListener("htmx:afterSwap", function () {
+        if (dlg.open && holderNow && !document.body.contains(holderNow)) dlg.close();
+    });
+    dlg.addEventListener("close", function () { onConfirm = null; holderNow = null; bodyEl.textContent = ""; });
+})();

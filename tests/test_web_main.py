@@ -9843,8 +9843,10 @@ def test_v2_forge_craft_preview_then_confirmed_craft():
                            headers=_V2_FORGE).text
         assert 'data-fg-force="craft"' in body and 'id="fg-preview"' in body
         preview = body.split('id="fg-preview"', 1)[1].split('</section>', 1)[0]
-        assert 'Кольцо · 45.50' in preview and 'Кольцо · 12.00' in preview and 'Кольцо · +3 Luck' in preview
-        assert 'Качество <b class="q q-mid">28.75</b> – среднее из двух.' in preview
+        # Качество исходных предметов – цветное, по тем же трём зонам (0.3.0m).
+        assert 'Кольцо · <b class="q q-mid">45.50</b>' in preview
+        assert 'Кольцо · <b class="q q-low">12.00</b>' in preview and 'Кольцо · +3 Luck' in preview
+        assert 'Качество <b class="q q-mid">28.75</b> – среднее из двух<br>Цена продажи <b>' in preview
         assert 'hx-post="/web/forge/craft"' in preview
         assert 'name="item_a" value="inv:1"' in preview and 'name="item_b" value="inv:3"' in preview
         # Крафт подтверждается и предпросмотром, и окном (решение владельца).
@@ -10016,9 +10018,10 @@ def test_old_forge_section_renders_active_session_without_forms():
     assert 'hx-post="/web/forge/repair"' not in section and 'hx-post="/web/forge/craft/preview"' not in section
 
 
-def test_v2_forge_preview_blocked_when_result_has_no_room():
-    """Оба исходных предмета надеты, инвентарь полон — новый некуда положить
-    (то же правило, что в `forge.craft_item`)."""
+def test_v2_forge_full_inventory_item_waits_in_forge_and_can_be_worn():
+    """0.3.0m (решение владельца): оба исходных предмета надеты, инвентарь полон –
+    крафт начать можно; готовый предмет ждёт в кузнице (плашка на экране), кузница
+    занята, «Надеть» кладёт его прямо в свободный слот."""
     state = _forge_unlocked_state()
     state.equipment.finger_01 = _forge_item('ring', 'a-grade', quality=50.0, characteristic='luck', bonus=3)
     state.equipment.finger_02 = _forge_item('ring', 'a-grade', quality=60.0, characteristic='luck', bonus=3)
@@ -10027,17 +10030,183 @@ def test_v2_forge_preview_blocked_when_result_has_no_room():
     with TestClient(app) as client:
         body = client.post("/web/forge/craft/preview",
                            data={"item_a": "slot:finger_01", "item_b": "slot:finger_02"}, headers=_V2_FORGE).text
-    preview = body.split('id="fg-preview"', 1)[1].split('</section>', 1)[0]
-    assert 'Новый предмет некуда положить: инвентарь полон.' in preview
-    assert '<a href="/inventory">Освободить место</a>' in preview
-    assert 'hx-post="/web/forge/craft"' not in preview and 'они будут сняты' in preview
-    # Один из двух лежит в инвентаре — место освобождается, крафт доступен.
-    state.inventory[0] = state.equipment.finger_02
-    state.equipment.finger_02 = None
-    with TestClient(app) as client:
+        preview = body.split('id="fg-preview"', 1)[1].split('</section>', 1)[0]
+        assert 'готовый предмет подождёт в кузнице' in preview and 'они будут сняты' in preview
+        assert 'hx-post="/web/forge/craft"' in preview
+        # Один из двух лежит в инвентаре – место освободится, подсказки нет.
+        state.inventory[0], kept = state.equipment.finger_02, state.inventory[0]
+        state.equipment.finger_02 = None
         body = client.post("/web/forge/craft/preview",
                            data={"item_a": "slot:finger_01", "item_b": "inv:0"}, headers=_V2_FORGE).text
-    assert 'hx-post="/web/forge/craft"' in body.split('id="fg-preview"', 1)[1].split('</section>', 1)[0]
+        assert 'подождёт в кузнице' not in body.split('id="fg-preview"', 1)[1].split('</section>', 1)[0]
+        state.equipment.finger_02, state.inventory[0] = state.inventory[0], kept
+        client.post("/web/forge/craft", data={"item_a": "slot:finger_01", "item_b": "slot:finger_02"},
+                    headers=_V2_FORGE)
+        assert state.forge.active and state.equipment.finger_01 is None and state.equipment.finger_02 is None
+        # Пока таймер идёт – плашки нет.
+        assert 'id="forge-ready"' not in client.get("/status", headers=_V2_FORGE).text
+        state.forge.end_ts = datetime.now().timestamp() - 5
+        body = client.get("/status", headers=_V2_FORGE).text
+        # Готово, но положить некуда: сессия не закрыта, инвентарь не превышен.
+        assert state.forge.active and len(state.inventory) == 10
+        note = body.split('id="forge-ready"', 1)[1].split('</section>', 1)[0]
+        assert 'Крафт завершён – предмет ждёт в кузнице' in note and 'Кольцо' in note
+        assert 'value="finger_01"' in note and 'value="finger_02"' in note
+        assert 'Забрать из кузницы' not in body
+        # Новую операцию начать нельзя – кузница занята готовым предметом.
+        err = client.post("/web/forge/repair", data={"item_key": "inv:0", "percent": "1"}, headers=_V2_FORGE).text
+        assert 'в ней ждёт готовый предмет' in err and state.forge.op_type == 'craft'
+        err = client.post("/web/forge/craft", data={"item_a": "inv:0", "item_b": "inv:1"}, headers=_V2_FORGE).text
+        assert 'в ней ждёт готовый предмет' in err and state.forge.op_type == 'craft'
+        # Карточка сессии – «Завершено», подсказка под ней – про ждущий предмет.
+        assert 'timer-finished' in body and 'готовый предмет ждёт, пока' in body
+        # Плашка видна и на главном.
+        assert 'id="forge-ready"' in client.get("/status", headers={"X-2Walks-UI": "v2"}).text
+        body = client.post("/web/forge/wear_ready", data={"slot_attr": "finger_02"}, headers=_V2_FORGE).text
+    worn = state.equipment.finger_02
+    assert worn is not None and worn['grade'] == ['s-grade'] and worn['quality'] == [55.0]
+    assert not state.forge.active and state.equipment.finger_01 is None and len(state.inventory) == 10
+    assert 'id="forge-ready"' not in body
+
+
+def _waiting_ring_state():
+    """Кольцо скрафчено, таймер дошёл, инвентарь полон, оба пальца свободны."""
+    from forge import start_craft_session
+    state = _forge_unlocked_state()
+    a = _forge_item('ring', 'a-grade', quality=50.0, characteristic='luck', bonus=3)
+    b = _forge_item('ring', 'a-grade', quality=60.0, characteristic='luck', bonus=3)
+    state.equipment.finger_01, state.equipment.finger_02 = a, b
+    state.inventory += [_forge_item('helmet', 'c-grade', quality=100.0) for _ in range(10)]
+    _setup_state(state)
+    assert start_craft_session(state, a, b) is not None
+    state.forge.end_ts = datetime.now().timestamp() - 5
+    return state
+
+
+def test_forge_wear_ready_stale_answers_once_and_clears_the_flag(monkeypatch):
+    """Ревью 0.3.0m: конфликт сохранений на «Надеть» из кузницы – stale-ответ,
+    откат (предмет в кузнице, слот пуст) и снятый флаг: следующая страница не
+    показывает второе сообщение о перезагрузке. То же для API (409)."""
+    from google_sheets_db import GameStateRepo
+    state = _waiting_ring_state()
+    monkeypatch.setattr(GameStateRepo, "save_safe", lambda self, sd, expected_last_modified: "STALE")
+    with TestClient(app) as client:
+        response = client.post("/web/forge/wear_ready", data={"slot_attr": "finger_01"}, headers=_V2_FORGE)
+        assert 'stale-toast' in response.text
+        assert state.forge.active and state.equipment.finger_01 is None and state.finalize_stale is False
+        assert 'stale-toast' not in client.get("/status", headers=_V2_FORGE).text
+        response = client.post("/api/forge/wear_ready", json={"slot_attr": "finger_01"})
+        assert response.status_code == 409
+        assert state.forge.active and state.finalize_stale is False
+        # Флаг, оставшийся от другого финализатора, не превращает обычный отказ в конфликт.
+        state.finalize_stale = True
+        response = client.post("/api/forge/wear_ready", json={"slot_attr": "head"})
+        assert response.status_code == 422 and state.finalize_stale is False
+
+
+def test_api_forge_wear_ready():
+    state = _waiting_ring_state()
+    with TestClient(app) as client:
+        r = client.post("/api/forge/wear_ready", json={"slot_attr": "bogus"})
+        assert r.status_code == 422 and r.json()["error"] == 'Неизвестный слот.'
+        r = client.post("/api/forge/wear_ready", json={"slot_attr": "head"})        # слот не для кольца
+        assert r.status_code == 422 and state.forge.active
+        r = client.post("/api/forge/wear_ready", json={})                           # без слота – первый свободный
+        assert r.status_code == 200 and r.json() == {"ok": True}
+        assert state.equipment.finger_01 is not None and not state.forge.active
+        r = client.post("/api/forge/wear_ready", json={})                           # ждать уже нечего
+        assert r.status_code == 422 and r.json()["error"] == 'В кузнице нет готового предмета.'
+
+
+def test_old_interface_shows_waiting_forge_item_and_wears_it():
+    state = _waiting_ring_state()
+    with TestClient(app) as client:
+        body = client.get("/status").text
+        assert 'ждёт в кузнице' in body and 'hx-post="/web/forge/wear_ready"' in body
+        assert 'value="finger_01"' in body and 'value="finger_02"' in body
+        client.post("/web/forge/wear_ready", data={"slot_attr": "finger_02"})
+    assert state.equipment.finger_02 is not None and not state.forge.active
+
+
+def test_v2_repaired_backpack_waits_and_is_worn_back():
+    """Рюкзак в ремонте уменьшает вместимость – инвентарь становится полным, и
+    рюкзак ждёт в кузнице; «Надеть» возвращает его на спину уже починенным."""
+    import forge
+    from forge import start_repair_session
+    state = _forge_unlocked_state()
+    pack = _forge_item('backpack', 'c-grade', quality=30.0, characteristic='backpack_capacity', bonus=2)
+    state.equipment.back = pack
+    state.inventory += [_forge_item('helmet', 'c-grade', quality=100.0) for _ in range(11)]    # 11 из 12
+    _setup_state(state)
+    assert start_repair_session(state, pack, 5)
+    state.forge.end_ts = datetime.now().timestamp() - 5
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_FORGE).text
+        note = body.split('id="forge-ready"', 1)[1].split('</section>', 1)[0]
+        assert 'Ремонт завершён – предмет ждёт в кузнице' in note and 'Рюкзак' in note
+        assert '30.00 →' in note and 'value="back"' in note and '>Надеть<' in note
+        client.post("/web/forge/wear_ready", data={"slot_attr": ""}, headers=_V2_FORGE)
+    assert state.equipment.back is pack and pack['quality'][0] == pytest.approx(35.0)
+    assert not state.forge.active and len(state.inventory) == 11
+    assert [e['kind'] for e in state.session_events][-1] == 'forge_repaired'
+    # Таблица «тип → слоты» у кузницы совпадает с веб-таблицей (подпись кнопки
+    # берётся из одной, слоты – из другой).
+    from web.main import _ITEM_TYPE_TO_SLOTS
+    assert {k: list(v) for k, v in forge.FORGE_ITEM_SLOTS.items()} == _ITEM_TYPE_TO_SLOTS
+
+
+def test_v2_home_forge_tile_shows_craft_count():
+    """0.3.0m: на плитке «Кузница» – сколько групп можно скрафтить (надетые
+    считаются наравне с инвентарём). Жёлтый – хватает ресурсов, серый – нет;
+    пар нет – значка нет; идёт операция – процент."""
+    def forge_tile(body):
+        return body.split('class="tile tile-forge"', 1)[1].split('</a>', 1)[0]
+    home = {"X-2Walks-UI": "v2"}
+    state = _forge_unlocked_state()
+    _setup_state(state)
+    with TestClient(app) as client:
+        assert 'tile-badge' not in forge_tile(client.get("/status", headers=home).text)       # пар нет
+        state.equipment.finger_01 = _forge_item('ring', 'a-grade', characteristic='luck')
+        state.equipment.finger_02 = _forge_item('ring', 'a-grade', characteristic='luck')    # пара из надетых
+        state.inventory += [_forge_item('helmet', 'c-grade'), _forge_item('helmet', 'c-grade'),
+                            _forge_item('shoes', 's+grade'), _forge_item('shoes', 's+grade')]  # S+ не в счёт
+        tile = forge_tile(client.get("/status", headers=home).text)
+        assert '<span class="tile-badge">🔨 2</span>' in tile
+        state.money = 0.0                                                    # ни на одну не хватает
+        tile = forge_tile(client.get("/status", headers=home).text)
+        assert '<span class="tile-badge tile-badge-off">🔨 2</span>' in tile
+        state.money = 1_000_000.0
+        client.post("/web/forge/craft", data={"item_a": "slot:finger_01", "item_b": "slot:finger_02"},
+                    headers=_V2_FORGE)
+        tile = forge_tile(client.get("/status", headers=home).text)
+        assert 'tile-badge-pct' in tile and 'tile-badge-off' not in tile and '🔨 2' not in tile
+
+
+def test_v2_forge_waiting_item_goes_to_inventory_when_space_appears():
+    """Место в инвентаре появилось – готовый предмет уходит в него сам на следующем
+    рендере; занятый слот «Надеть» не предлагает."""
+    state = _forge_unlocked_state()
+    state.inventory += [_forge_item('helmet', 'c-grade', quality=40.0) for _ in range(10)]
+    _setup_state(state)
+    from forge import start_repair_session
+    target = _forge_item('shoes', 'a-grade', quality=30.0)
+    state.equipment.foots = target
+    assert start_repair_session(state, target, 5)              # надетый предмет – в ремонт
+    state.equipment.foots = _forge_item('shoes', 'c-grade', quality=90.0)    # слот заняли другим
+    state.forge.end_ts = datetime.now().timestamp() - 5
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_FORGE).text
+        note = body.split('id="forge-ready"', 1)[1].split('</section>', 1)[0]
+        assert 'Ремонт завершён – предмет ждёт в кузнице' in note
+        assert '/web/forge/wear_ready' not in note and 'Освободить место' in note
+        # Надеть некуда – отказ текстом, предмет остаётся в кузнице.
+        client.post("/web/forge/wear_ready", data={"slot_attr": "foots"}, headers=_V2_FORGE)
+        assert state.forge.active
+        state.inventory.pop()
+        body = client.get("/status", headers=_V2_FORGE).text
+    assert not state.forge.active and len(state.inventory) == 10
+    assert state.inventory[-1] is target and target['quality'][0] > 30.0
+    assert 'id="forge-ready"' not in body
 
 
 def test_v2_forge_suggested_percent_has_no_float_overshoot():
@@ -13014,9 +13183,12 @@ def test_finalize_empty_far_walk_sells_junk_and_shows_it(monkeypatch):
         new = client.get("/status", headers={"X-2Walks-UI": "v2"}).text
         old = client.get("/status").text
     for body in (new, old):
-        assert 'Экипировки нет. Нашли:' in body and drop.JUNK_NAMES[0] in body
+        assert 'Экипировки нет' in body and drop.JUNK_NAMES[0] in body
         assert 'продано за' in body and 'Находок нет' not in body
-    assert '200.00' in new.split('Экипировки нет. Нашли:', 1)[1].split('</small>', 1)[0]
+    # Новый интерфейс (0.3.0m): три строки – «Экипировки нет» / название / «продано за…».
+    note = new.split('Экипировки нет</span>', 1)[1].split('</small>', 1)[0]
+    assert note.startswith(f'<b>{drop.JUNK_NAMES[0]}</b><span class="junk-sold">продано за')
+    assert '200.00' in note
     assert '200.00' in old.split('Экипировки нет. Нашли:', 1)[1].split('</small>', 1)[0]
 
 
@@ -13150,3 +13322,56 @@ def test_junk_sold_is_in_away_report_and_history_text():
     assert 'junk_sold' in report.INTERESTING_EVENT_TYPES
     emoji, text = report._event_emoji_text({'type': 'junk_sold', 'payload': {'name': 'Старая монета', 'price': 42.5}})
     assert emoji == '🪙' and 'Старая монета' in text and '42.50 $' in text and '—' not in text
+
+
+def test_v2_every_confirmation_has_a_game_styled_window():
+    """0.3.0m: у каждого подтверждения нового интерфейса – своё содержимое для
+    окна в стиле игры (макрос ui.confirm рядом с hx-confirm), а само окно и его
+    скрипт есть в каркасе страницы. Новое hx-confirm без шаблона покажет в окне
+    простой текст – тест напомнит оформить его как остальные."""
+    import re
+    from pathlib import Path
+    folder = Path(__file__).resolve().parent.parent / "web" / "templates" / "v2"
+    total = 0
+    for path in sorted(folder.glob("*.html")):
+        text = re.sub(r"\{#.*?#\}", "", path.read_text(encoding="utf-8"), flags=re.S)
+        asks = len(re.findall(r'hx-confirm="', text)) + len(re.findall(r'data-confirm-form="', text))
+        # Окно браузера в новом интерфейсе не вызываем нигде (ревью 0.3.0m: выход
+        # на «Настройках» шёл через confirm() и остался бы серым окном).
+        assert not re.search(r'(?<!ui\.)\bconfirm\(\s*[\'"]', text), f"{path.name}: окно браузера confirm()"
+        windows = len(re.findall(r"\{% call ui\.confirm\(", text))
+        assert asks == windows, f"{path.name}: hx-confirm – {asks}, окон ui.confirm – {windows}"
+        total += asks
+    assert total >= 16
+    settings = (folder / "_settings_fragment.html").read_text(encoding="utf-8")
+    assert 'action="/logout" data-confirm-form="' in settings
+    shell = (folder / "shell.html").read_text(encoding="utf-8")
+    assert 'id="confirm-dialog"' in shell and "data-confirm-ok" in shell and "data-confirm-cancel" in shell
+    script = (folder.parent.parent / "static" / "v2" / "app.js").read_text(encoding="utf-8")
+    assert "htmx:confirm" in script and "issueRequest(true)" in script
+    # Пауза после открытия (второе касание двойного нажатия не должно подтвердить)
+    # и обычные формы.
+    assert "OPEN_GUARD_MS" in script and "data-confirm-form" in script
+
+
+def test_v2_confirmation_window_content_is_rendered_inside_the_form():
+    """Шаблон окна – прямой потомок формы с hx-confirm (скрипт ищет его там);
+    в окне крафта – грейды, предупреждение и цена."""
+    state = _forge_unlocked_state()
+    state.inventory += [_forge_item('ring', 'a-grade', quality=45.5, characteristic='luck', bonus=3),
+                        _forge_item('ring', 'a-grade', quality=12.0, characteristic='luck', bonus=3)]
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.post("/web/forge/craft/preview", data={"item_a": "inv:0", "item_b": "inv:1"},
+                           headers=_V2_FORGE).text
+        page = client.get("/forge").text
+    form = body.split('hx-post="/web/forge/craft"', 1)[1].split('</form>', 1)[0]
+    assert 'hx-confirm="Объединить два предмета' in form
+    window = form.split('<template data-confirm', 1)[1].split('</template>', 1)[0]
+    assert 'data-title="Скрафтить?"' in window and 'data-ok="Скрафтить"' in window
+    assert 'Оба исходных предмета исчезнут.' in window and 'cf-cost' in window and '+4 Luck' in window
+    assert 'id="confirm-dialog"' in page
+    # Ремонт: цена и качество в окне – живые, из формы.
+    repair = body.split('hx-post="/web/forge/repair"', 1)[1].split('</template>', 1)[0]
+    assert 'data-ok-from="[data-fg-submit]"' in repair
+    assert 'data-confirm-from=\'[data-fg-out="steps"]\'' in repair

@@ -19,6 +19,12 @@
 <form hx-post="{{ op.action }}" hx-target="#status-bar" hx-swap="innerHTML"
       {% if op.confirm %}hx-confirm="{{ op.confirm }}"{% endif %}
       class="amount-form" data-amount-form data-amount-verb="{{ op.verb }}">
+    {% if op.confirm %}
+    {% call ui.confirm("Взять кредит?", "Взять кредит") %}
+    <p class="cf-line"><span>Сумма</span><span class="cf-big">{{ ui.mini("💰") }} <span data-confirm-from="[data-amount-input]"></span> $</span></p>
+    <p class="hint hint-warn">{{ op.confirm_note or op.confirm }}</p>
+    {% endcall %}
+    {% endif %}
     <div class="amount-row">
         <input type="number" name="amount" inputmode="numeric" min="1" max="{{ op.max }}" step="1"
                placeholder="Сумма, до {{ ui.num(op.max) }} $" required autocomplete="off"

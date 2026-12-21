@@ -1248,3 +1248,142 @@ def test_forge_finalizer_events_render_in_report_without_placeholders(monkeypatc
     emoji, text = _event_emoji_text({'type': 'item_crafted', 'payload': done['item_crafted']})
     assert (emoji, text) == ('🔨', 'Крафт: Ring b-grade → a-grade · качество 70')
 
+
+
+# ----- 0.3.0m — готовый предмет ждёт в кузнице при полном инвентаре -----
+
+def _full_inventory_two_rings_worn():
+    state = _forge_state()
+    for _ in range(10):                                   # вместимость по умолчанию – 10
+        state.inventory.append(_make_item('helmet', 'c-grade', 50, 'stamina', 1))
+    a = _make_item('ring', 'b-grade', 60.0, 'luck', 2)
+    b = _make_item('ring', 'b-grade', 80.0, 'luck', 2)
+    state.equipment.finger_01, state.equipment.finger_02 = a, b
+    return state, a, b
+
+
+def test_craft_starts_with_full_inventory_and_item_waits(monkeypatch):
+    """Оба предмета надеты, инвентарь полон: крафт стартует; по таймеру предмет
+    остаётся в кузнице (сессия активна, сохранения нет), вместимость не превышена."""
+    import forge
+    saves = []
+    monkeypatch.setattr('persistence.save_characteristic', lambda: saves.append(1) or "OK")
+    state, a, b = _full_inventory_two_rings_worn()
+    result = start_craft_session(state, a, b)
+    assert result is not None and state.equipment.finger_01 is None
+    assert not forge.forge_waiting(state)                 # таймер ещё идёт
+    state.forge.end_ts = _time.time() - 1
+    forge_check_done(state)
+    assert state.forge.active and len(state.inventory) == 10 and saves == []
+    assert forge.forge_waiting(state)
+    assert forge.forge_ready_item(state) == result and forge.forge_ready_item(state) is not result
+    assert forge.forge_wear_slots(state) == ['finger_01', 'finger_02']
+    # Кузница занята готовым предметом.
+    assert start_repair_session(state, state.inventory[0], 1) is False
+    # Место появилось – предмет уходит в инвентарь сам.
+    state.inventory.pop()
+    forge_check_done(state)
+    assert not state.forge.active and state.inventory[-1] is result and len(state.inventory) == 10
+
+
+def test_forge_wear_ready_puts_item_into_free_slot(monkeypatch):
+    import forge
+    monkeypatch.setattr('persistence.save_characteristic', lambda: "OK")
+    state, a, b = _full_inventory_two_rings_worn()
+    result = start_craft_session(state, a, b)
+    assert forge.forge_wear_ready(state) == 'В кузнице нет готового предмета.'      # ещё идёт
+    state.forge.end_ts = _time.time() - 1
+    assert forge.forge_wear_ready(state, 'head') is not None                         # не тот слот
+    assert state.forge.active
+    assert forge.forge_wear_ready(state, 'finger_02') is None
+    assert state.equipment.finger_02 is result and state.equipment.finger_01 is None
+    assert not state.forge.active and len(state.inventory) == 10
+    assert [e['kind'] for e in state.session_events] == ['forge_crafted']
+
+
+def test_forge_wear_ready_refuses_occupied_slot_and_rolls_back_on_stale(monkeypatch):
+    import forge
+    state = _forge_state()
+    for _ in range(10):
+        state.inventory.append(_make_item('helmet', 'c-grade', 50, 'stamina', 1))
+    shoes = _make_item('shoes', 'a-grade', 40.0)
+    state.equipment.foots = shoes
+    assert start_repair_session(state, shoes, 10)
+    state.forge.end_ts = _time.time() - 1
+    # Предмет, как он выйдет: качество уже с ремонтом, сам предмет в кузнице не тронут.
+    assert forge.forge_ready_item(state)['quality'][0] == pytest.approx(50.0)
+    assert shoes['quality'][0] == pytest.approx(40.0)
+    # Конфликт сохранений – откат: слот пуст, предмет в кузнице, качество прежнее.
+    monkeypatch.setattr('persistence.save_characteristic', lambda: "STALE")
+    assert forge.forge_wear_ready(state) is not None
+    assert state.forge.active and state.equipment.foots is None
+    assert shoes['quality'][0] == pytest.approx(40.0)
+    # Слот заняли другим предметом – надеть некуда.
+    monkeypatch.setattr('persistence.save_characteristic', lambda: "OK")
+    state.equipment.foots = _make_item('shoes', 'c-grade', 90.0)
+    assert forge.forge_wear_slots(state) == []
+    assert 'Надеть некуда' in forge.forge_wear_ready(state)
+    assert state.forge.active
+
+
+def test_forge_menu_offers_to_wear_waiting_item(monkeypatch, capsys):
+    import forge
+    monkeypatch.setattr('persistence.save_characteristic', lambda: "OK")
+    state, a, b = _full_inventory_two_rings_worn()
+    result = start_craft_session(state, a, b)
+    state.forge.end_ts = _time.time() - 1
+    monkeypatch.setattr('builtins.input', lambda *_: '1')
+    forge.forge_menu(state)
+    out = capsys.readouterr().out
+    assert 'ждёт в кузнице' in out and 'Палец 1' in out and 'Предмет надет' in out
+    assert state.equipment.finger_01 is result and not state.forge.active
+
+
+def test_forge_unknown_operation_is_closed_even_with_full_inventory(monkeypatch):
+    """Ревью 0.3.0m: сессия неизвестного вида при полном инвентаре не «ждёт» вечно."""
+    import forge
+    from state import ForgeSession
+    monkeypatch.setattr('persistence.save_characteristic', lambda: "OK")
+    state = _forge_state()
+    for _ in range(10):
+        state.inventory.append(_make_item('helmet', 'c-grade', 50, 'stamina', 1))
+    state.forge = ForgeSession(active=True, op_type='mystery', timestamp=_time.time() - 10,
+                               end_ts=_time.time() - 1, payload={})
+    assert forge.forge_ready_item(state) is None
+    forge_check_done(state)
+    assert not state.forge.active
+    # Повреждённая запись о ремонте не роняет показ (функция зовётся на каждом рендере).
+    state.forge = ForgeSession(active=True, op_type='repair', timestamp=_time.time() - 10,
+                               end_ts=_time.time() - 1, payload={'item': {'item_type': ['ring'], 'quality': []}})
+    assert forge.forge_ready_item(state) is None and forge.forge_wear_slots(state) == []
+
+
+def test_pending_drop_gets_the_freed_slot_before_the_forge_item(monkeypatch):
+    """Решение владельца 21.12.2026: освободившееся место достаётся находке с
+    прогулки, предмет из кузницы ждёт следующего."""
+    import forge
+    from bonus import auto_collect_pending_drop
+    monkeypatch.setattr('persistence.save_characteristic', lambda: "OK")
+    state, a, b = _full_inventory_two_rings_worn()
+    result = start_craft_session(state, a, b)
+    state.forge.end_ts = _time.time() - 1
+    find = _make_item('shoes', 'a-grade', 70.0)
+    state.pending_drop = find
+    state.inventory.pop()                                  # одно свободное место
+    forge_check_done(state)                                # порядок вызовов – как в игре
+    assert state.forge.active and forge.forge_waiting(state)
+    assert auto_collect_pending_drop(state) is find and state.inventory[-1] is find
+    forge_check_done(state)
+    assert state.forge.active                              # мест снова нет
+    state.inventory.pop()
+    forge_check_done(state)
+    assert not state.forge.active and state.inventory[-1] is result
+    # Два свободных места – хватает обоим сразу.
+    state2, a2, b2 = _full_inventory_two_rings_worn()
+    result2 = start_craft_session(state2, a2, b2)
+    state2.forge.end_ts = _time.time() - 1
+    state2.pending_drop = _make_item('shoes', 'a-grade', 70.0)
+    del state2.inventory[-2:]
+    forge_check_done(state2)
+    assert not state2.forge.active and state2.inventory[-1] is result2
+    assert auto_collect_pending_drop(state2) is not None and len(state2.inventory) == 10

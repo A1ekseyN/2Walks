@@ -69,6 +69,21 @@
     </div>
 </div>
 
+{# Окно подтверждения в стиле игры (0.3.0m) – вместо окна браузера у hx-confirm.
+   Одно на страницу, вне #status-bar: ответ сервера его не затирает. Содержимое
+   вставляет app.js из <template data-confirm> внутри формы (макрос ui.confirm);
+   формы без шаблона показывают текст своего hx-confirm. #}
+<dialog id="confirm-dialog" class="confirm" aria-labelledby="confirm-title" tabindex="-1">
+    <article>
+        <h2 id="confirm-title" class="panel-title" data-confirm-title></h2>
+        <div class="confirm-body" data-confirm-body></div>
+        <div class="confirm-actions">
+            <button type="button" class="btn btn-wide" data-confirm-ok>Подтвердить</button>
+            <button type="button" class="btn btn-ghost btn-wide" data-confirm-cancel>Отмена</button>
+        </div>
+    </article>
+</dialog>
+
 {% include "_scripts.html" %}
 <script src="{{ v2.js }}"></script>
 </body>

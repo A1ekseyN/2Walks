@@ -48,7 +48,13 @@
     <a class="btn btn-ghost btn-wide" href="/players" style="margin-top: 10px;">Игроки</a>
     {% endif %}
     {# Обычная форма, не htmx: после выхода открывается страница входа. #}
-    <form method="post" action="/logout" onsubmit="return confirm('Выйти на этом устройстве? Чтобы войти снова, понадобится код.');">
+    {# Подтверждение – окно игры (app.js, data-confirm-form); без скрипта форма
+       отправится сразу. #}
+    <form method="post" action="/logout" data-confirm-form="Выйти на этом устройстве? Чтобы войти снова, понадобится код.">
+        {% call ui.confirm("Выйти?", "Выйти") %}
+        <p class="hint">Выход только на этом устройстве.</p>
+        <p class="hint hint-warn">Чтобы войти снова, понадобится код.</p>
+        {% endcall %}
         <button type="submit" class="btn btn-ghost btn-wide">Выйти на этом устройстве</button>
     </form>
 </section>

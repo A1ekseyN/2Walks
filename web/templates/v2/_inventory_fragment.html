@@ -102,6 +102,11 @@
                 {% endfor %}
                 <form hx-post="/web/inventory/sell" hx-target="#status-bar" hx-swap="innerHTML" class="item-sell"
                       hx-confirm="Продать «{{ it.title }}» за {{ it.sell_price|v2money }} $?">
+                    {% call ui.confirm("Продать предмет?", "Продать") %}
+                    {{ ui.confirm_item(it.name, it.grade, it.grade_class, it.bonus_label) }}
+                    {% if it.quality %}<p class="hint">Качество <b class="q {{ it.quality_class }}">{{ it.quality }}</b></p>{% endif %}
+                    <p class="cf-line"><span>Получишь</span><span class="cf-big">{{ ui.mini("💰") }} {{ it.sell_price|v2money }} $</span></p>
+                    {% endcall %}
                     <input type="hidden" name="index" value="{{ it.index }}">
                     <button type="submit" class="btn btn-ghost btn-wide">Продать · {{ it.sell_price|v2money }} $</button>
                 </form>

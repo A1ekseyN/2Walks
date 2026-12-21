@@ -155,6 +155,11 @@
                     </span>
                     <form hx-post="/web/equipment/wear" hx-target="#status-bar" hx-swap="innerHTML"
                           {% if c.warn %}hx-confirm="{{ c.warn }}"{% endif %}>
+                        {% if c.warn %}
+                        {% call ui.confirm("Заменить рюкзак?" if sl.item else "Надеть рюкзак?", "Заменить" if sl.item else "Надеть") %}
+                        <p class="hint hint-warn">{{ c.warn|replace(" Продолжить?", "") }}</p>
+                        {% endcall %}
+                        {% endif %}
                         <input type="hidden" name="inventory_index" value="{{ c.index }}">
                         <input type="hidden" name="slot_attr" value="{{ sl.key }}">
                         <button type="submit" class="btn btn-small">{% if sl.item %}Заменить{% else %}Надеть{% endif %}</button>
@@ -169,6 +174,11 @@
             {% if sl.can_unequip %}
             <form hx-post="/web/equipment/unwear" hx-target="#status-bar" hx-swap="innerHTML"
                   {% if sl.unwear_warn %}hx-confirm="{{ sl.unwear_warn }}"{% endif %}>
+                {% if sl.unwear_warn %}
+                {% call ui.confirm("Снять рюкзак?", "Снять") %}
+                <p class="hint hint-warn">{{ sl.unwear_warn|replace(" Продолжить?", "") }}</p>
+                {% endcall %}
+                {% endif %}
                 <input type="hidden" name="slot_attr" value="{{ sl.key }}">
                 <button type="submit" class="btn btn-ghost btn-wide">Снять</button>
             </form>
@@ -239,6 +249,10 @@
                     </form>
                     <form hx-post="/web/preset/delete" hx-target="#status-bar" hx-swap="innerHTML"
                           hx-confirm="Удалить набор «{{ pr.name }}»? Предметы останутся.">
+                        {% call ui.confirm("Удалить набор?", "Удалить", danger=True) %}
+                        <p class="cf-line"><span>Набор</span><span class="cf-big">{{ pr.name }}</span></p>
+                        <p class="hint">Предметы останутся – удаляется только запись о наборе.</p>
+                        {% endcall %}
                         <input type="hidden" name="name" value="{{ pr.name }}">
                         <button type="submit" class="btn btn-ghost btn-small eq-del" aria-label="Удалить набор {{ pr.name }}" title="Удалить набор">✕</button>
                     </form>

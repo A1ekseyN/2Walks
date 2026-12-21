@@ -66,6 +66,10 @@
                 {% if not p.disabled %}
                 <form hx-post="/web/players/pin_link" hx-target="#status-bar" hx-swap="innerHTML"
                       hx-confirm="Выдать {{ p.name }} ссылку для нового кода? Когда он задаст новый код, прежние устройства выйдут.">
+                    {% call ui.confirm("Выдать новый код?", "Выдать ссылку") %}
+                    <p class="cf-line"><span>Игрок</span><span class="cf-big">{{ p.name }}</span></p>
+                    <p class="hint">Игрок получит ссылку и сам задаст новый код. После этого прежние устройства выйдут.</p>
+                    {% endcall %}
                     <input type="hidden" name="player_id" value="{{ p.id }}">
                     <button type="submit" class="btn btn-ghost btn-small">Новый код</button>
                 </form>
@@ -78,6 +82,11 @@
                 {% else %}
                 <form hx-post="/web/players/disable" hx-target="#status-bar" hx-swap="innerHTML"
                       hx-confirm="Закрыть доступ игроку {{ p.name }}? Он сразу выйдет на всех устройствах. Сейв останется, доступ можно вернуть.">
+                    {% call ui.confirm("Закрыть доступ?", "Закрыть доступ", danger=True) %}
+                    <p class="cf-line"><span>Игрок</span><span class="cf-big">{{ p.name }}</span></p>
+                    <p class="hint hint-warn">Он сразу выйдет на всех устройствах.</p>
+                    <p class="hint">Сейв останется, доступ можно вернуть.</p>
+                    {% endcall %}
                     <input type="hidden" name="player_id" value="{{ p.id }}">
                     <button type="submit" class="btn btn-ghost btn-small">Закрыть доступ</button>
                 </form>

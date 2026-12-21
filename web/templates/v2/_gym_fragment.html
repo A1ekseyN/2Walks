@@ -96,6 +96,10 @@
                     {% elif sk.can_afford %}
                     <form hx-post="/web/gym/start" hx-target="#status-bar" hx-swap="innerHTML" class="walk-form"
                           hx-confirm="Прокачать {{ sk.title }} ({{ sk.current_level }} → {{ sk.next_level }})? Спишется: 🏃 {{ ui.num(sk.cost.steps) }} 🔋 {{ sk.cost.energy }} 💰 {{ sk.cost.money|v2money }} $, займёт {{ sk.cost.real_time }}.">
+                        {% call ui.confirm("Начать тренировку?", "Тренировать") %}
+                        <p class="cf-line"><span>{{ sk.icon|v2icons }} {{ sk.title }}</span><span class="skill-lvl">{{ sk.current_level }} → {{ sk.next_level }}</span></p>
+                        {{ ui.confirm_cost(ui.num(sk.cost.steps), sk.cost.energy, sk.cost.money|v2money, sk.cost.real_time) }}
+                        {% endcall %}
                         <input type="hidden" name="skill_name" value="{{ sk.key }}">
                         {# Цена из четырёх чисел на кнопку не помещается — она в строке
                            навыка прямо над кнопкой и в окне подтверждения. #}

@@ -16,7 +16,7 @@ from typing import Optional
 from colorama import Fore, Style
 
 from actions import try_spend
-from bonus import apply_trader, backpack_capacity
+from bonus import apply_trader, backpack_capacity, inventory_full
 from functions_02 import format_money, format_timedelta
 from state import ForgeSession, GameState
 from item_fields import first
@@ -646,10 +646,8 @@ def start_craft_session(state: GameState, item_a: dict, item_b: dict) -> Optiona
         return None
     n_inv_sources = sum(1 for s in sources_meta if s is None)
     n_equipped = len(sources_meta) - n_inv_sources
-    # capacity на финише: текущий - inventory-sources + 1 (результат).
-    projected = len(state.inventory) - n_inv_sources + 1
-    if projected > backpack_capacity(state):
-        return None
+    # Места в инвентаре на старте не проверяем (0.3.0m): готовый предмет ждёт в
+    # кузнице, пока место не появится или его не наденут (`forge_waiting`).
     steps, money, energy = crafting_cost_effective(grade, state)
     if not try_spend(state, steps=steps, energy=energy, money=float(money)):
         return None
@@ -680,8 +678,111 @@ def start_craft_session(state: GameState, item_a: dict, item_b: dict) -> Optiona
     return result
 
 
+# ----- 0.3.0m — готовый предмет ждёт в кузнице -----
+# Кузница держит предмет, пока его некуда положить: таймер дошёл, инвентарь
+# полон → сессия остаётся активной (отдельного поля в сейве нет – состояние
+# «ждёт» выводится из «таймер дошёл + нет места»). Место появилось –
+# `forge_check_done` на следующем тике / рендере кладёт предмет в инвентарь сам;
+# либо игрок надевает его прямо из кузницы в свободный слот (`forge_wear_ready`).
+# Пока предмет ждёт, кузница занята – новую операцию начать нельзя.
+
+FORGE_ITEM_SLOTS: dict[str, tuple[str, ...]] = {
+    'helmet': ('head',), 'necklace': ('neck',), 't-shirt': ('torso',),
+    'ring': ('finger_01', 'finger_02'), 'shoes': ('foots',), 'backpack': ('back',),
+}
+
+
+def forge_is_ready(state: GameState) -> bool:
+    """Операция закончилась по времени (предмет ещё в кузнице)."""
+    return bool(state.forge.active and state.forge.end_ts is not None
+                and state.forge.end_ts <= datetime.now().timestamp())
+
+
+def _forge_no_room(state: GameState) -> bool:
+    """Положить готовый предмет в инвентарь некуда.
+
+    Находка с прогулки, которая ждёт места (`pending_drop`), идёт первой
+    (решение владельца 21.12.2026): её из плашки надеть нельзя, а предмет из
+    кузницы можно. Поэтому единственное свободное место оставляем ей – его
+    заберёт `bonus.auto_collect_pending_drop` на том же тике / рендере."""
+    if inventory_full(state):
+        return True
+    if state.pending_drop is None:
+        return False
+    return backpack_capacity(state) - len(state.inventory) < 2
+
+
+def forge_waiting(state: GameState) -> bool:
+    """Готовый предмет ждёт в кузнице: таймер дошёл, а положить его некуда."""
+    return forge_is_ready(state) and _forge_no_room(state)
+
+
+def forge_ready_item(state: GameState) -> Optional[dict]:
+    """Предмет таким, каким он выйдет из кузницы (копия – для показа).
+
+    Ремонт применяется только при выдаче, поэтому качество и цена здесь
+    посчитаны заранее той же формулой, что в `forge_check_done`."""
+    if not state.forge.active:
+        return None
+    payload = state.forge.payload or {}
+    if state.forge.op_type == 'craft':
+        result = payload.get('result')
+        return copy.deepcopy(result) if isinstance(result, dict) else None
+    if state.forge.op_type == 'repair':
+        item = payload.get('item')
+        if not isinstance(item, dict):
+            return None
+        from bonus import forge_repair_multiplier
+        # Функция зовётся на каждом рендере страницы: повреждённая запись о
+        # ремонте (нет качества) не должна ронять весь экран.
+        try:
+            before = float(first(item, 'quality', None))
+            percent = int(payload.get('percent') or 0)
+        except (TypeError, ValueError):
+            return None
+        out = copy.deepcopy(item)
+        out['quality'] = [min(100.0, before + percent * forge_repair_multiplier(state))]
+        _recalc_item_price(out)
+        return out
+    return None
+
+
+def forge_wear_slots(state: GameState) -> list[str]:
+    """Свободные слоты, в которые готовый предмет можно надеть из кузницы.
+
+    Занятый слот не предлагаем: снятый предмет ушёл бы в инвентарь, а он полон."""
+    if not forge_is_ready(state):
+        return []
+    item = forge_ready_item(state)
+    if item is None:
+        return []
+    slots = FORGE_ITEM_SLOTS.get(str(first(item, 'item_type', '')), ())
+    return [slot for slot in slots if getattr(state.equipment, slot, None) is None]
+
+
+def forge_wear_ready(state: GameState, slot_attr: Optional[str] = None) -> Optional[str]:
+    """Надеть готовый предмет прямо из кузницы. None при успехе, иначе текст отказа.
+
+    `slot_attr` нужен кольцу (какой палец); без него – первый свободный слот."""
+    if not forge_is_ready(state):
+        return 'В кузнице нет готового предмета.'
+    free = forge_wear_slots(state)
+    if not free:
+        return 'Надеть некуда: подходящий слот занят. Освободи место в инвентаре.'
+    slot = slot_attr or free[0]
+    if slot not in free:
+        return 'Этот слот занят или не подходит предмету.'
+    _forge_finalize(state, wear_slot=slot)
+    if state.forge.active:      # сохранение не прошло (STALE) – откат уже сделан
+        return 'Состояние изменилось в другом месте – обнови данные и повтори.'
+    return None
+
+
 def forge_check_done(state: GameState) -> GameState:
     """4.59.4 — финализатор forge-сессии по таймеру (save-first atomic).
+
+    0.3.0m: при полном инвентаре предмет остаётся в кузнице (сессия активна) –
+    см. `forge_waiting`; выдача произойдёт, когда появится место.
 
     Когда `end_ts <= now`: применяет результат (repair → quality boost через
     `forge_repair_multiplier`; craft → новый item в инвентарь), `log_event`
@@ -695,7 +796,15 @@ def forge_check_done(state: GameState) -> GameState:
     now_ts = datetime.now().timestamp()
     if state.forge.end_ts > now_ts:
         return state  # ещё идёт
+    # Ждёт только настоящая операция: сессию неизвестного вида ниже просто
+    # закрывают – с полным инвентарём она иначе осталась бы «занятой» навсегда.
+    if state.forge.op_type in ('repair', 'craft') and _forge_no_room(state):
+        return state  # готово, но положить некуда – предмет ждёт в кузнице
+    return _forge_finalize(state)
 
+
+def _forge_finalize(state: GameState, wear_slot: Optional[str] = None) -> GameState:
+    """Выдать готовый предмет: в инвентарь или (wear_slot) сразу в слот."""
     op = state.forge.op_type
     payload = state.forge.payload
 
@@ -720,7 +829,7 @@ def forge_check_done(state: GameState) -> GameState:
         restored = percent * forge_repair_multiplier(state)
         item['quality'][0] = min(100.0, repair_from_quality + restored)
         _recalc_item_price(item)
-        state.inventory.append(item)
+        _forge_hand_over(state, item, wear_slot)
         log_type = 'item_repaired'
         log_payload = dict(
             item_type=first(item, 'item_type', None),
@@ -733,7 +842,7 @@ def forge_check_done(state: GameState) -> GameState:
         )
     elif op == 'craft':
         result = payload.get('result')
-        state.inventory.append(result)
+        _forge_hand_over(state, result, wear_slot)
         log_type = 'item_crafted'
         log_payload = dict(
             item_type=first(result, 'item_type', None),
@@ -764,6 +873,8 @@ def forge_check_done(state: GameState) -> GameState:
         # Rollback — результат не подтверждён. Fresh reload подтянет state
         # (если другой процесс успел финализировать — там уже применено).
         state.inventory = snap_inventory
+        if wear_slot is not None:
+            setattr(state.equipment, wear_slot, None)
         if op == 'repair' and repair_item_ref is not None:
             repair_item_ref['quality'][0] = repair_from_quality
             _recalc_item_price(repair_item_ref)
@@ -775,6 +886,14 @@ def forge_check_done(state: GameState) -> GameState:
     # Commit подтверждён — log_event + уведомление.
     from history import log_event
     log_event(log_type, **log_payload)
+    if wear_slot is not None:
+        # Надет прямо из кузницы – та же запись, что у обычного надевания
+        # (`equipment._equip_from_inventory`).
+        worn = repair_item_ref if op == 'repair' else payload.get('result')
+        log_event('item_equipped', slot=wear_slot,
+                  item_type=first(worn, 'item_type', None), grade=first(worn, 'grade', None),
+                  characteristic=first(worn, 'characteristic', None),
+                  bonus=first(worn, 'bonus', None), replaced=False)
     if op == 'repair':
         print(f'\n🔨 Кузница: ремонт завершён – quality '
               f'{log_payload["from_quality"]} → {log_payload["to_quality"]}.')
@@ -798,6 +917,13 @@ def forge_check_done(state: GameState) -> GameState:
             to_grade=log_payload['to_grade'],
             item=copy.deepcopy(result), item_ref=result)
     return state
+
+
+def _forge_hand_over(state: GameState, item: dict, wear_slot: Optional[str]) -> None:
+    if wear_slot is not None:
+        setattr(state.equipment, wear_slot, item)
+    else:
+        state.inventory.append(item)
 
 
 def _locate_sources(state: GameState, items: list[dict]) -> Optional[list[Optional[str]]]:
@@ -974,7 +1100,7 @@ def _craft_preview_and_confirm(
     # новый предмет появится в инвентаре по таймеру (forge_check_done).
     result = start_craft_session(state, item_a, item_b)
     if result is None:
-        print('\nНе удалось начать крафт (ресурсы / overflow инвентаря / уже идёт операция).')
+        print('\nНе удалось начать крафт (ресурсы / уже идёт операция).')
         return
 
     dur = format_timedelta(timedelta(seconds=craft_duration(group["grade"], state)))
@@ -1018,6 +1144,31 @@ def _print_active_forge_session(state: GameState) -> None:
     print("\nОдна операция за раз – дождись завершения.")
 
 
+def _forge_waiting_prompt(state: GameState) -> None:
+    """0.3.0m — готовый предмет ждёт в кузнице (инвентарь полон): показать и
+    предложить надеть в свободный слот."""
+    item = forge_ready_item(state) or {}
+    label = (f"{str(first(item, 'item_type', '?')).title()} {first(item, 'grade', '?')} "
+             f"{first(item, 'characteristic', '')} +{first(item, 'bonus', 0)} "
+             f"(qual {round(float(first(item, 'quality', 0) or 0), 2)})")
+    print(f"\n🔨 Готово: {label} – ждёт в кузнице.")
+    print("🎒 Инвентарь полон. Освободи место – предмет попадёт в инвентарь сам.")
+    print("Пока предмет ждёт, кузница занята.")
+    slots = forge_wear_slots(state)
+    if not slots:
+        return
+    names = dict(_EQUIPMENT_SLOTS)
+    print("\nМожно надеть сразу:")
+    for n, slot in enumerate(slots, 1):
+        print(f"\t{n}. Надеть – {names.get(slot, slot)}")
+    print("\t0. Назад")
+    choice = input('>>> ').strip()
+    if not choice.isdigit() or not 1 <= int(choice) <= len(slots):
+        return
+    err = forge_wear_ready(state, slots[int(choice) - 1])
+    print(f"\n{err}" if err else "\n🧥 Предмет надет.")
+
+
 def forge_menu(state: GameState) -> None:
     """Главное меню Кузницы. Цикл retry — выходит только по '0'.
 
@@ -1029,7 +1180,10 @@ def forge_menu(state: GameState) -> None:
         # таймер и выходим (новую операцию начать нельзя, пока идёт текущая).
         if state.forge.active:
             _print_forge_header(state)
-            _print_active_forge_session(state)
+            if forge_waiting(state):
+                _forge_waiting_prompt(state)
+            else:
+                _print_active_forge_session(state)
             return
 
         _print_forge_header(state)

@@ -86,6 +86,10 @@
                 {% endif %}
                 <form hx-post="/web/inventory/sell" hx-target="#status-bar" hx-swap="innerHTML"
                       hx-confirm="Продать за {{ ev.drop.sell_price|v2money }} $?">
+                    {% call ui.confirm("Продать находку?", "Продать") %}
+                    {{ ui.confirm_item(ev.drop.item_type|title if ev.drop.item_type else '?', grade_short(ev.drop.grade), '', '+' ~ (ev.drop.bonus if ev.drop.bonus else 0) ~ ' ' ~ (ev.drop.characteristic|title if ev.drop.characteristic else '?')) }}
+                    <p class="cf-line"><span>Получишь</span><span class="cf-big">{{ ui.mini("💰") }} {{ ev.drop.sell_price|v2money }} $</span></p>
+                    {% endcall %}
                     <input type="hidden" name="index" value="{{ ev.drop_actions.index }}">
                     <button type="submit" class="btn btn-ghost">💰 Продать</button>
                 </form>
@@ -96,10 +100,10 @@
             {% if ev.junk.img %}
             <div class="note-junk">
                 <img src="{{ ev.junk.img }}" alt="">
-                <small class="note-strong">Экипировки нет. Нашли: <b>{{ ev.junk.name }}</b> – продано за <b>{{ ev.junk.price|v2money }} $</b></small>
+                <small class="note-strong"><span class="junk-none">Экипировки нет</span><b>{{ ev.junk.name }}</b><span class="junk-sold">продано за <b>{{ ev.junk.price|v2money }} $</b></span></small>
             </div>
             {% else %}
-            <small class="note-strong">🪙 Экипировки нет. Нашли: <b>{{ ev.junk.name }}</b> – продано за <b>{{ ev.junk.price|v2money }} $</b></small>
+            <small class="note-strong"><span class="junk-none">🪙 Экипировки нет</span><b>{{ ev.junk.name }}</b><span class="junk-sold">продано за <b>{{ ev.junk.price|v2money }} $</b></span></small>
             {% endif %}
             {% else %}
             <small>{{ ui.mini('🔍') }} Находок нет</small>
@@ -119,6 +123,39 @@
 </section>
 {% endif %}
 
+{# Готовый предмет ждёт в кузнице (0.3.0m): инвентарь полон. Не закрывается –
+   висит, пока предмет не надет или не попал в инвентарь (сам, когда появится
+   место). «Надеть» – только в свободный слот. #}
+{% if forge_ready %}
+{% set it = forge_ready.item %}
+<section id="forge-ready" class="notes">
+    <div class="note" style="--note: #f97316;">
+        <strong>{{ ui.mini('🔨') }} {% if forge_ready.op == 'repair' %}Ремонт завершён{% else %}Крафт завершён{% endif %} – предмет ждёт в кузнице</strong>
+        <small>{% if forge_ready.backpack %}Без рюкзака в инвентаре меньше мест, и положить его некуда.{% else %}Инвентарь полон.{% endif %} {% if forge_ready.backpack and forge_ready.wear %}Надень его – или освободи место, и он попадёт в инвентарь сам.{% else %}Освободи место – предмет попадёт в него сам{% if forge_ready.wear %}, или надень его сразу{% endif %}.{% endif %} Пока он ждёт, кузница занята.</small>
+        <div class="note-item">
+            <span class="vac-art item-art">{{ ui.art(it.img, it.emoji) }}</span>
+            <span class="vac-body">
+                <span class="item-top"><span class="vac-title">{{ it.name }}</span></span>
+                <span class="vac-rates item-facts">
+                    <span class="item-bonus">{{ it.bonus_label }}</span>
+                    {% if it.quality %}<span>качество {% if it.quality_from %}{{ it.quality_from }} → {% endif %}<b class="q {{ it.quality_class }}">{{ it.quality }}</b></span>{% endif %}
+                </span>
+            </span>
+            {% if it.grade %}<span class="grade {{ it.grade_class }}">{{ it.grade }}</span>{% endif %}
+        </div>
+        <div class="btn-row">
+            {% for w in forge_ready.wear %}
+            <form hx-post="/web/forge/wear_ready" hx-target="#status-bar" hx-swap="innerHTML">
+                <input type="hidden" name="slot_attr" value="{{ w.slot }}">
+                <button type="submit" class="btn btn-small">{{ w.label }}</button>
+            </form>
+            {% endfor %}
+            {% if v2.screen != 'inventory' %}<a href="/inventory" class="btn btn-ghost btn-small">Освободить место</a>{% endif %}
+        </div>
+    </div>
+</section>
+{% endif %}
+
 {# Находка при полном инвентаре — не закрывается, пока не разрешена. #}
 {% if pending_drop_view.banner %}
 <section id="pending-drop" class="notes">
@@ -133,6 +170,11 @@
         <div class="btn-row">
             <form hx-post="/web/drop/sell_new" hx-target="#status-bar" hx-swap="innerHTML"
                   hx-confirm="Продать находку за {{ pending_drop_view.item.sell_price|v2money }} $?">
+                {% call ui.confirm("Продать находку?", "Продать") %}
+                {{ ui.confirm_item(pending_drop_view.item.type|title, '', '', '+' ~ pending_drop_view.item.bonus ~ ' ' ~ pending_drop_view.item.characteristic|title) }}
+                <p class="hint">Грейд <b>{{ pending_drop_view.item.grade }}</b></p>
+                <p class="cf-line"><span>Получишь</span><span class="cf-big">{{ ui.mini("💰") }} {{ pending_drop_view.item.sell_price|v2money }} $</span></p>
+                {% endcall %}
                 <button type="submit" class="btn">💰 Продать находку ({{ pending_drop_view.item.sell_price|v2money }} $)</button>
             </form>
             {# На самом экране инвентаря ссылка на него не нужна. #}

@@ -131,3 +131,34 @@
     </span>
 </button>
 {%- endmacro %}
+
+
+{# ---------- Окно подтверждения (0.3.0m) ----------
+   Ставится ВНУТРЬ элемента с hx-confirm (прямым потомком):
+       <form hx-post=… hx-confirm="текст на случай без скрипта">
+           {% call ui.confirm("Скрафтить?", "Скрафтить") %}…содержимое окна…{% endcall %}
+   Окно одно на страницу (shell.html), его открывает app.js по событию
+   htmx:confirm. hx-confirm остаётся: без него htmx подтверждение не спросит,
+   а его текст показывается, если шаблона нет.
+   `ok_from` – селектор внутри формы: подпись кнопки берётся из живого элемента
+   (ремонт: «Починить на 5%»). Элемент с data-confirm-from="селектор" получает
+   текст (у поля ввода – значение) из живой формы в момент открытия окна.
+   `danger` – красная кнопка (удалить, закрыть доступ). #}
+{% macro confirm(title, ok="Подтвердить", danger=False, ok_from="") -%}
+<template data-confirm data-title="{{ title }}" data-ok="{{ ok }}"{% if danger %} data-danger{% endif %}{% if ok_from %} data-ok-from="{{ ok_from }}"{% endif %}>{{ caller() }}</template>
+{%- endmacro %}
+
+{# Строка цены в окне – как плашка цены на экранах. Пустое значение пропускается. #}
+{% macro confirm_cost(steps="", energy="", money="", time="") -%}
+<p class="vac-rates fg-cost cf-cost">
+    {% if steps != "" %}<span>{{ mini("🏃") }} <b>{{ steps }}</b></span>{% endif %}
+    {% if energy != "" %}<span>{{ mini("🔋") }} <b>{{ energy }}</b></span>{% endif %}
+    {% if money != "" %}<span>{{ mini("💰") }} <b>{{ money }}</b> $</span>{% endif %}
+    {% if time != "" %}<span>{{ mini("🕑") }} <b>{{ time }}</b></span>{% endif %}
+</p>
+{%- endmacro %}
+
+{# Предмет в окне: плашка грейда и название; `extra` – бонус или качество. #}
+{% macro confirm_item(name, grade="", grade_class="", extra="") -%}
+<p class="fg-recipe fg-recipe-out cf-item"><span class="eq-unit">{% if grade %}<span class="grade {{ grade_class }}">{{ grade }}</span>{% endif %}<span class="eq-short">{{ name }}{% if extra %} · {{ extra }}{% endif %}</span></span></p>
+{%- endmacro %}

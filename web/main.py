@@ -1471,6 +1471,9 @@ def _dashboard_context(request: Request, steps_error: Optional[str] = None,
         # (two-step preview pattern, как loadout_preview).
         "forge_view": _build_forge_view(state),
         "forge_error": forge_error,
+        # 0.3.0m — готовый предмет ждёт в кузнице (инвентарь полон): плашка на
+        # всех экранах с «Надеть»; None, когда ждать нечего.
+        "forge_ready": _build_forge_ready_view(state),
         "forge_craft_preview": None,
         # 4.61 — Low quality warning для Stats area. Pre-computed dict с
         # broken (quality=0) и low (0 < quality < 20) listами equipped items.
@@ -1504,6 +1507,44 @@ def _build_away_report_view(state) -> dict:
     # session. Следующий F5 не покажет (state.startup_report пустой).
     state.startup_report = []
     return view
+
+
+def _build_forge_ready_view(state) -> Optional[dict]:
+    """Готовый предмет, который ждёт в кузнице (0.3.0m): таймер дошёл, инвентарь
+    полон. Строка предмета как в Инвентаре + свободные слоты для «Надеть».
+
+    Занятый слот не предлагается (снятый предмет некуда положить), рюкзак – тоже
+    по общему правилу сообщений: замена рюкзака меняет вместимость, но здесь слот
+    «Спина» свободен, так что рюкзак надеть можно."""
+    from forge import forge_ready_item, forge_waiting, forge_wear_slots
+    from item_fields import first
+    if not forge_waiting(state):
+        return None
+    item = forge_ready_item(state)
+    if not item:
+        return None
+    row = _v2_item_row(item)
+    item_type = first(item, 'item_type', None)
+    row["img"] = _v2_item_img(item_type)
+    row["emoji"] = next((e for key, e, _ in _ITEM_TYPE_GROUP_LABELS if key == item_type), "📦")
+    repair = state.forge.op_type == 'repair'
+    source = (state.forge.payload or {}).get('item') if repair else None
+    row["quality_from"] = _v2_quality_label(source) if isinstance(source, dict) else ""
+    slots = forge_wear_slots(state)
+    all_slots = _ITEM_TYPE_TO_SLOTS.get(item_type, [])
+    return {
+        "item": row,
+        "op": "repair" if repair else "craft",
+        # Рюкзак в кузнице сам уменьшает вместимость: «инвентарь полон» тут
+        # значит «без рюкзака предметы не помещаются» – текст плашки другой.
+        "backpack": item_type == "backpack",
+        "wear": [{"slot": slot,
+                  "label": "Надеть" if len(all_slots) == 1
+                  else f"На {_EQUIPMENT_SLOT_LABELS.get(slot, slot).lower()}"}
+                 for slot in slots],
+        # Для старого интерфейса и API – одной строкой.
+        "text": row["title"] + (f" · качество {row['quality']}" if row.get("quality") else ""),
+    }
 
 
 def _forge_note_item(state, ev: dict, quality_from: Any = None) -> Optional[dict]:
@@ -2009,7 +2050,8 @@ def _build_v2_sessions(state, context: dict) -> list:
             "full": _v2_forge_session_title(state),      # заголовок окна сессии
             "img": _v2_asset("session-forge"),
             "start_ts": context["forge_start_ts"], "end_ts": context["forge_end_ts"],
-            "progress": context["forge_progress"], "finished": False,
+            "progress": context["forge_progress"],
+            "finished": bool(context.get("forge_ready")),     # предмет готов и ждёт
         })
     return out
 
@@ -2441,7 +2483,7 @@ _V2_BANK_SHARES: tuple[tuple[str, float], ...] = (("25%", 0.25), ("50%", 0.5))
 
 def _v2_bank_op(key: str, tab: str, verb: str, action: str, maximum: float, *,
                 empty: str, all_action: str = "", all_amount: float = 0.0,
-                confirm: str = "") -> dict:
+                confirm: str = "", confirm_note: str = "") -> dict:
     """Одна операция Банка для формы: поле суммы, быстрые суммы, кнопка.
 
     `maximum` — сколько можно указать в поле (целые $, как принимает сервер).
@@ -2470,6 +2512,8 @@ def _v2_bank_op(key: str, tab: str, verb: str, action: str, maximum: float, *,
         "all_action": all_action if has_all else "",
         "all_amount": all_amount if has_all else 0.0,
         "empty": empty, "confirm": confirm,
+        # Пояснение в окне подтверждения нового интерфейса (без вопроса – он в заголовке).
+        "confirm_note": confirm_note,
     }
 
 
@@ -2514,7 +2558,9 @@ def _build_v2_bank_view(state, context: dict) -> dict:
             loan_room if bv["can_take_loan"] else 0,
             empty="Кредитный лимит исчерпан.",
             confirm=(f"Взять кредит под {rate_loan:.1f}% годовых? "
-                     "Проценты начисляются каждую секунду.")))
+                     "Проценты начисляются каждую секунду."),
+            confirm_note=(f"Ставка {rate_loan:.1f}% годовых. "
+                          "Проценты начисляются каждую секунду.")))
     if limit > 0 or loan > 0:
         can_close = bv["can_repay_loan"] and money >= loan
         loan_ops.append(_v2_bank_op(
@@ -3298,9 +3344,10 @@ def _build_v2_forge_view(state, context: dict) -> dict:
             result_label = f"+{preview['new_bonus']} {char}"
         from bonus import backpack_capacity
         from forge import craft_duration
-        # То же правило, что в `forge.craft_item`: два исходных предмета уходят
-        # (из инвентаря — те, что лежат в нём), один новый приходит в инвентарь.
-        # Оба надеты, а инвентарь полон — результат некуда положить.
+        # Два исходных предмета уходят (из инвентаря — те, что лежат в нём), один
+        # новый приходит в инвентарь. Оба надеты, а инвентарь полон — начать всё
+        # равно можно (0.3.0m): готовый предмет подождёт в кузнице. `no_room` —
+        # только подсказка об этом.
         sources_in_inventory = sum(1 for key in (preview["key_a"], preview["key_b"])
                                    if str(key).startswith("inv:"))
         no_room = len(state.inventory) - sources_in_inventory + 1 > backpack_capacity(state)
@@ -3312,13 +3359,16 @@ def _build_v2_forge_view(state, context: dict) -> dict:
             "to_class": _V2_GRADE_CLASSES.get(preview["to_grade"], ""),
             "qual_a": f"{float(preview['qual_a']):.2f}",
             "qual_b": f"{float(preview['qual_b']):.2f}",
+            # Цвет качества исходных предметов – те же три зоны, что везде (0.3.0m).
+            "qual_a_class": _v2_quality_class({"quality": [preview["qual_a"]]}),
+            "qual_b_class": _v2_quality_class({"quality": [preview["qual_b"]]}),
             "new_quality": f"{float(preview['new_quality']):.2f}",
             "new_quality_class": _v2_quality_class({"quality": [preview["new_quality"]]}),
             "result_label": result_label,
             "new_price": preview["new_price"],
             "steps": preview["cost_steps"], "money": preview["cost_money"], "energy": preview["cost_energy"],
             "time": format_minutes(max(1, craft_duration(preview["from_grade"], state) // 60)),
-            "can_afford": bool(preview["can_afford"]) and not active and not no_room,
+            "can_afford": bool(preview["can_afford"]) and not active,
             "short": not bool(preview["can_afford"]),
             "no_room": no_room,
             "was_equipped": int(preview["was_equipped"]),
@@ -3694,7 +3744,7 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
     by_kind = {s["kind"]: s for s in sessions}
 
     def tile(key: str, label: str, emoji: str, badge: str = "", debt: str = "",
-             session: Optional[dict] = None) -> dict:
+             session: Optional[dict] = None, badge_off: bool = False) -> dict:
         # `debt` — второй значок, красный, в нижнем углу (долг по кредиту).
         progress = None
         img = _v2_asset(f"tile-{key}")
@@ -3713,11 +3763,25 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
                     img = portrait
                     img_pos = _V2_WORK_TILE_FOCUS.get(state.work.work_type, "center")
         return {"key": key, "label": label, "emoji": emoji, "badge": badge, "debt": debt,
+                # Серый значок: показать есть что, но начать сейчас нельзя.
+                "badge_off": bool(badge_off) and progress is None,
                 "progress": progress, "img_pos": img_pos,
                 "href": link(key), "img": img}
 
     forge_view = context["forge_view"]
     forge_badge = "🔒" if forge_view.get("locked") else ""
+    # Сколько групп можно скрафтить (0.3.0m, решение владельца): то же число, что
+    # на вкладке «Крафт» экрана кузницы – надетые предметы считаются наравне с
+    # лежащими в инвентаре. Жёлтый значок – хотя бы на одну хватает ресурсов,
+    # серый – пары есть, но начать не на что. При идущей операции списки пусты,
+    # и на плитке стоит её процент.
+    forge_badge_off = False
+    if not forge_badge:
+        craftable = [g for g in forge_view.get("craft_groups") or []
+                     if not g.get("is_capped") and len(g.get("candidates") or []) >= 2]
+        if craftable:
+            forge_badge = f"🔨 {len(craftable)}"
+            forge_badge_off = not any(g.get("can_afford") for g in craftable)
     # Банк: сверху — сколько на депозите, снизу красным — долг; суммы меньше
     # цента не показываем («0.00 $» ничего не сообщает).
     bank_view = context["bank_view"]
@@ -3734,7 +3798,8 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
         tile("adventure", "Приключение", "🏞", session=by_kind.get("adventure")),
         tile("gym", "Спортзал", "🏋", session=by_kind.get("training")),
         tile("bank", "Банк", "🏦", bank_badge, bank_debt),
-        tile("forge", "Кузница", "🔨", forge_badge, session=by_kind.get("forge")),
+        tile("forge", "Кузница", "🔨", forge_badge, session=by_kind.get("forge"),
+             badge_off=forge_badge_off),
         tile("equipment", "Экипировка", "🧥", worn),
     ]
     # Экраны локаций открываются «из» главного — подсвечена вкладка «Главная»;
@@ -6374,6 +6439,13 @@ def _forge_item_key(state, item: dict, slot_attr: Optional[str]) -> Optional[str
     return None
 
 
+def _forge_busy_text(state) -> str:
+    from forge import forge_waiting
+    if forge_waiting(state):
+        return 'Кузница занята – в ней ждёт готовый предмет. Надень его или освободи место в инвентаре.'
+    return 'Кузница занята – дождись завершения текущей операции.'
+
+
 def _build_forge_view(state, include_lists_when_active: bool = False) -> dict:
     """Pre-compute UI данные для секции Кузницы.
 
@@ -6577,7 +6649,7 @@ def _validate_and_apply_repair(state, item_key: str, percent) -> Optional[str]:
     from forge import max_repair_percent, start_repair_session
 
     if state.forge.active:
-        return 'Кузница занята – дождись завершения текущей операции.'
+        return _forge_busy_text(state)
     item = _resolve_forge_item(state, item_key)
     if item is None:
         return 'Предмет не найден (список обновился) – обнови страницу.'
@@ -6602,6 +6674,31 @@ def _validate_and_apply_repair(state, item_key: str, percent) -> Optional[str]:
     return None
 
 
+def _validate_and_apply_forge_wear(state, slot_attr: Optional[str]) -> Optional[str]:
+    """Надеть готовый предмет прямо из кузницы (0.3.0m). Сохранение делает сам
+    `forge.forge_wear_ready` (save-first, как финализатор); при конфликте он
+    откатывается и ставит `finalize_stale` – ответ уйдёт stale-тостом."""
+    from forge import forge_wear_ready
+    slot = (slot_attr or '').strip() or None
+    if slot is not None and slot not in _VALID_SLOT_ATTRS:
+        return 'Неизвестный слот.'
+    # Флаг мог остаться от прошлого финализатора – иначе обычный отказ («слот
+    # занят») ушёл бы stale-тостом.
+    state.finalize_stale = False
+    err = forge_wear_ready(state, slot)
+    if state.finalize_stale:
+        # Ответ уходит stale-тостом мимо `_render_dashboard_or_stale` (он один
+        # снимает флаг) – снимаем сами, иначе следующая страница показала бы
+        # второе сообщение о перезагрузке. Запись о конфликте – как у остальных
+        # действий (`_persist_and_handle_stale`).
+        state.finalize_stale = False
+        from history import log_event
+        log_event('sync_conflict', source='web', diff='состояние обновилось',
+                  endpoint='forge_wear_ready', choice='reload')
+        return STALE_MARKER
+    return err
+
+
 def _validate_and_apply_craft(state, key_a: str, key_b: str) -> Optional[str]:
     """Resolve 2 ключа → СТАРТ таймерного крафта (heavy-валидация в
     start_craft_session). Источники уходят в кузницу, результат появится по
@@ -6609,7 +6706,7 @@ def _validate_and_apply_craft(state, key_a: str, key_b: str) -> Optional[str]:
     from forge import start_craft_session
 
     if state.forge.active:
-        return 'Кузница занята – дождись завершения текущей операции.'
+        return _forge_busy_text(state)
     item_a = _resolve_forge_item(state, key_a)
     item_b = _resolve_forge_item(state, key_b)
     if item_a is None or item_b is None:
@@ -6617,7 +6714,7 @@ def _validate_and_apply_craft(state, key_a: str, key_b: str) -> Optional[str]:
     if item_a is item_b:
         return 'Нужно выбрать два РАЗНЫХ предмета.'
     if start_craft_session(state, item_a, item_b) is None:
-        return 'Крафт не удался – проверь грейд / ресурсы / место в рюкзаке.'
+        return 'Крафт не удался – проверь грейд и ресурсы.'
     stale = _persist_and_handle_stale(endpoint='forge_craft')
     if stale:
         return STALE_MARKER
@@ -6681,6 +6778,36 @@ async def web_forge_craft(request: Request, item_a: str = Form(...),
 
 
 # ----- JSON API endpoints -----
+
+class ForgeWearReadyRequest(BaseModel):
+    """Body для POST /api/forge/wear_ready — слот нужен только кольцу."""
+    slot_attr: Optional[str] = None
+
+
+@app.post("/web/forge/wear_ready", response_class=HTMLResponse)
+async def web_forge_wear_ready(request: Request, slot_attr: str = Form("")):
+    state = game.state
+    if state is None:
+        raise HTTPException(status_code=503, detail="state not initialized")
+    err = _validate_and_apply_forge_wear(state, slot_attr)
+    if err == STALE_MARKER:
+        return _stale_response()
+    context = _dashboard_context(request, forge_error=err)
+    return _render_dashboard_or_stale(request, "_status_fragment.html", context)
+
+
+@app.post("/api/forge/wear_ready")
+async def api_forge_wear_ready(payload: ForgeWearReadyRequest):
+    state = game.state
+    if state is None:
+        return JSONResponse({"ok": False, "error": "state not initialized"}, status_code=503)
+    err = _validate_and_apply_forge_wear(state, payload.slot_attr)
+    if err == STALE_MARKER:
+        return _stale_json_response()
+    if err is not None:
+        return JSONResponse({"ok": False, "error": err}, status_code=422)
+    return JSONResponse({"ok": True})
+
 
 @app.post("/api/forge/repair")
 async def api_forge_repair(payload: ForgeRepairRequest):

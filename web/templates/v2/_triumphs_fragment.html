@@ -101,6 +101,10 @@
     <p class="hint">Взятая ступень идёт в счёт очков после того, как её соберёшь. Не собрано: <b>{{ tr.unclaimed }}</b></p>
     <form hx-post="/web/triumphs/claim_all" hx-target="#status-bar" hx-swap="innerHTML"
           hx-confirm="Собрать все награды сразу – {{ tr.unclaimed }}? Отменить нельзя.">
+        {% call ui.confirm("Собрать все награды?", "Собрать все") %}
+        <p class="cf-line"><span>{{ ui.mini("🏆") }} Наград к сбору</span><span class="cf-big">{{ tr.unclaimed }}</span></p>
+        <p class="hint hint-warn">Отменить нельзя.</p>
+        {% endcall %}
         <button type="submit" class="btn btn-wide tr-claim">Собрать все · {{ tr.unclaimed }}</button>
     </form>
     {% endif %}
@@ -206,6 +210,10 @@
 {# Служебное: пересчитать счётчики по журналу событий (нужно редко). #}
 <form hx-post="/web/triumphs/backfill_sheets" hx-target="#status-bar" hx-swap="innerHTML" class="tr-backfill"
       hx-confirm="Пересчитать счётчики достижений по истории событий из облака? Займёт несколько секунд.">
+    {% call ui.confirm("Пересчитать достижения?", "Пересчитать") %}
+    <p class="hint">Счётчики достижений будут пересчитаны по истории событий из облака. Пересчёт только добавляет – взятые ступени не пропадут.</p>
+    <p class="hint">{{ ui.mini("🕑") }} Займёт несколько секунд.</p>
+    {% endcall %}
     <button type="submit" class="btn btn-ghost btn-small">Пересчитать по истории</button>
 </form>
 

@@ -355,6 +355,10 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
 .note-junk { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
 .note-junk img { flex: 0 0 44px; width: 44px; height: 44px; object-fit: contain; }
 .note-junk small.note-strong { margin-top: 0; }
+/* Три строки (0.3.0m, выбор владельца): «Экипировки нет» / название / «продано
+   за…» – одной фразой название рвалось посередине. */
+.note .junk-none { display: block; color: var(--muted); }
+.note .junk-sold { display: block; }
 /* Предмет в сообщении кузницы: строка как в Инвентаре – белая на «подставке»,
    как остальные мелкие блоки на кремовом (.fg-cand, .eq-cand). */
 .note-item {
@@ -563,6 +567,9 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
     font-variant-numeric: tabular-nums;
     background: linear-gradient(to right, var(--gold) var(--pct, 0%), var(--track) var(--pct, 0%));
 }
+/* Серый значок (0.3.0m): на плитке «Кузница» пары для крафта есть, но на крафт
+   не хватает ресурсов. */
+.tile-badge-off { background: #e3e6ee; color: #5b6477; }
 /* Долг по кредиту — второй значок, красный, в нижнем углу. */
 .tile-badge-debt { top: auto; bottom: 6px; background: var(--danger); color: #fff; }
 /* Суммы на плитке Банка длиннее прочих значков: шрифт чуть мельче на узких
@@ -802,6 +809,9 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12);   /* как у остальных плашек */
+    min-width: 72px;            /* одна ширина у всех – под ней колонка времени (.skill-rates) */
+    box-sizing: border-box;
+    text-align: center;
 }
 .skill-lvl-max { background: var(--gold); color: var(--navy); box-shadow: 0 2px 0 #c99a12, 0 4px 10px rgba(92, 74, 30, 0.12); }
 .skill[open] > summary { background: #fffaf0; }
@@ -1137,6 +1147,8 @@ progress.bar.gym-group-bar { flex: 0 0 100%; height: 8px; margin: 2px 0 0; }
 .fg-scheme-it .item-art { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 14px; }
 .fg-scheme-it .grade { position: absolute; right: -8px; bottom: -6px; min-width: 24px; padding: 1px 6px; font-size: 12px; }
 .fg-cost { gap: 4px 12px; padding: 9px 10px; border-radius: 12px; background: #efe7d3; box-shadow: 0 2px 0 #d3c8ab, 0 4px 10px rgba(92, 74, 30, 0.12); font-size: clamp(12px, 3.5vw, 14px); color: var(--ink); }
+/* «Что получится»: цена продажи тёмным; качество (.q) остаётся цветным. */
+.fg-outcome b:not(.q) { color: var(--ink); font-weight: 900; font-variant-numeric: tabular-nums; }
 .fg-cost b { font-weight: 900; }
 .fg-cost .rate-short, .fg-cost .rate-short b { color: var(--danger); }
 /* Рецепт: «[A] +3 ×2 → [S] +4». */
@@ -1634,6 +1646,23 @@ dialog {
     box-shadow: 0 20px 60px rgba(4, 12, 34, 0.55);
 }
 dialog::backdrop { background: rgba(10, 20, 45, 0.6); }
+/* Окно подтверждения (0.3.0m) – вместо окна браузера. Содержимое – те же блоки,
+   что на экранах: плашки грейдов, строка цены, подсказки. */
+dialog.confirm { width: min(88vw, 380px); outline: none; }
+dialog.confirm article { display: grid; gap: 12px; padding: 18px; }
+dialog.confirm .panel-title { margin: 0; }
+.confirm-body { display: grid; gap: 10px; min-width: 0; }
+.confirm-body > * { margin: 0; }
+.confirm-text { font-size: 15px; font-weight: 700; line-height: 1.45; }
+.confirm-body .hint b { color: var(--ink); font-weight: 900; font-variant-numeric: tabular-nums; }
+.confirm-body .hint b.q-high { color: #1c7a1c; }
+.confirm-body .hint b.q-mid { color: #a86400; }
+.confirm-body .hint b.q-low { color: var(--danger); }
+.cf-big { font-size: 20px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.cf-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-weight: 800; }
+.confirm-actions { display: grid; gap: 8px; }
+.btn.btn-danger { background: var(--danger); box-shadow: 0 3px 0 #8e2a20; }
+.btn.btn-danger:active { box-shadow: 0 1px 0 #8e2a20; }
 dialog article { padding: 18px 20px; }
 dialog article > header { margin-bottom: 10px; font-size: 19px; font-weight: 800; }
 dialog hr { border: 0; border-top: 2px solid var(--card-line); margin: 10px 0; }
@@ -1848,7 +1877,12 @@ body.reloading #save-overlay { opacity: 1; transition: none; }
 
 /* «Спортзал», цена навыка: шаги, энергия, деньги, время (время — к правому краю). */
 .skill-rates { display: grid; grid-template-columns: 6em 3.8em 7.8em minmax(0, 1fr); gap: 0; }
-.skill-rates > span:last-child { justify-self: end; }
+/* Время тренировки – под плашкой уровня (0.3.0m, выбор владельца): блок прижат
+   вправо и не уже плашки (.skill-lvl, та же min-width – менять вместе), текст
+   внутри – влево. Часики встают под левым краем плашки во всех строках; время
+   длиннее плашки («121h 47m») выступает влево только в своей строке. Раньше
+   «55h 2m» и «44h 43m» шли лесенкой. */
+.skill-rates > span:last-child { justify-self: end; min-width: 72px; text-align: left; }
 
 /* Узкий телефон: «Экспедитор» и плашка «нет ресурсов» в одной строке не
    помещаются — плашка становится мельче. */
