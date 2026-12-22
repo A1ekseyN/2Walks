@@ -533,6 +533,12 @@
                 <small>Приключение идёт. Прогресс и таймер – в блоке «⏱ Активные сессии» выше.</small>
             </p>
         {% else %}
+            {# 0.3.0o – находка ждёт: старт закрыт; инвентарь полон: предупреждение. #}
+            {% if adventure_view.blocked %}
+            <p style="margin-top: 0.5rem;"><small style="color: var(--pico-color-pumpkin-600, #b45309);">🎁 {{ adventure_view.blocked_text }}</small></p>
+            {% elif adventure_view.full_warning %}
+            <p style="margin-top: 0.5rem;"><small style="color: var(--pico-color-pumpkin-600, #b45309);">🎒 {{ adventure_view.full_warning }}</small></p>
+            {% endif %}
             {% for adv in adventure_view.adventures %}
             <article style="padding: 0.5rem 0.75rem; margin: 0.5rem 0; {% if adv.locked %}opacity: 0.55;{% endif %}">
                 <div>
@@ -554,7 +560,8 @@
                         {%- if adv.junk_pct %} · иначе вещь на продажу [{{ adv.junk_pct }}]{% endif %}
                     </small>
                     {% endif %}
-                    {% if adv.can_afford %}
+                    {% if adventure_view.blocked %}
+                    {% elif adv.can_afford %}
                     <form hx-post="/web/adventure/start" hx-target="#status-bar" hx-swap="innerHTML"
                           hx-confirm="Отправить персонажа в «{{ adv.label }}»? Спишется 🏃 {{ adv.cost_steps }} + 🔋 {{ adv.cost_energy }}, продлится ~{{ format_minutes(adv.cost_time_min) }}."
                           style="margin: 0.25rem 0 0 0;">

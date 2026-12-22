@@ -465,6 +465,32 @@ def test_finished_walk_gives_a_drop_by_the_game_and_the_item_is_worn(monkeypatch
     assert calls == [('walk_easy', [])] and bare.state.equipment.head is None
 
 
+def test_waiting_find_is_resolved_before_the_next_walk(monkeypatch):
+    """0.3.0o: с ждущей находкой игра новую прогулку не начнёт. Игрок-симулятор
+    разбирает снаряжение после каждой находки: обычно освобождает слот, и игра
+    подбирает находку сама; если подобрать не вышло – продаёт её."""
+    from adventure_data import adventure_blocked_by_find
+    from bonus import backpack_capacity
+    sim = _isim()
+    s = sim.state
+    s.inventory = [_item('ring', 's+grade', quality=90.0) for _ in range(backpack_capacity(s))]
+    s.pending_drop = _item('helmet', 'c-grade', char='luck')
+    sim._gear()
+    assert not adventure_blocked_by_find(s)
+    assert len(s.inventory) <= backpack_capacity(s)
+    # Страховка: игра находку не подобрала (как будто правило подбора другое) –
+    # игрок её продаёт, деньги записаны в «продано».
+    sim = _isim()
+    s = sim.state
+    find = _item('helmet', 'c-grade', char='luck', price=40)
+    s.pending_drop = find
+    monkeypatch.setattr(sm, 'auto_collect_pending_drop', lambda state: None)
+    money, sold = s.money, sim.result.sold
+    sim._gear()
+    assert s.pending_drop is None and find not in s.inventory
+    assert s.money > money and sim.result.sold - sold == pytest.approx(s.money - money)
+
+
 def test_real_drops_fill_the_inventory_without_printing(capsys):
     sim = _isim()
     for _ in range(40):

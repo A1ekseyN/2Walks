@@ -127,6 +127,15 @@ class Adventure:
               '\nВ приключении, персонаж может получить полезные предметы.'
               '\n🎁 Могут выпасть: ring · necklace · helmet · shoes · t-shirt (по ~20% каждый).')
 
+        # 0.3.0o – находка ждёт: прогулки закрыты; инвентарь полон: предупреждение.
+        from adventure_data import (ADVENTURE_BLOCKED_BY_FIND_TEXT, ADVENTURE_FULL_INVENTORY_TEXT,
+                                    adventure_blocked_by_find)
+        from bonus import inventory_full
+        if adventure_blocked_by_find(state):
+            print(f'\n🎁 {ADVENTURE_BLOCKED_BY_FIND_TEXT}')
+        elif inventory_full(state):
+            print(f'\n🎒 {ADVENTURE_FULL_INVENTORY_TEXT}')
+
         print('\nДоступные приключения: ')
         # 4.34 — data-driven рендер цепочки разблокировки. Прогресс-бар (как в
         # Triumphs, глифы ▰▱) показывается только у ПЕРВОЙ запертой прогулки
@@ -192,6 +201,11 @@ class Adventure:
             self._render_adventure_menu()
             ask = input('\nВыберите локацию, в которую хотите отправиться:\n>>> ')
             if ask in self.adventures:
+                # 0.3.0o – находка ждёт: не ведём игрока через экран требований
+                # ради отказа в конце, причина уже напечатана в меню выше.
+                from adventure_data import adventure_blocked_by_find
+                if adventure_blocked_by_find(self._state):
+                    return
                 adv = self.adventures[ask]
                 adv_name = adv['name']
                 adv_data = adv['data']
@@ -227,6 +241,11 @@ class Adventure:
     def check_requirements(self, adv_name: str, adv_steps: int,
                            adv_energy: int, adv_time: int) -> bool:
         state = self._state
+        # 0.3.0o – пока находка ждёт решения, новую прогулку не начать.
+        from adventure_data import ADVENTURE_BLOCKED_BY_FIND_TEXT, adventure_blocked_by_find
+        if adventure_blocked_by_find(state):
+            print(f'\n- 🎁 {ADVENTURE_BLOCKED_BY_FIND_TEXT} (Инвентарь – в главном меню.)')
+            return False
         if not try_spend(state, steps=adv_steps, energy=adv_energy):
             if state.steps.can_use < adv_steps:
                 print('\n- Не достаточно: 🏃 шагов.')
@@ -265,8 +284,12 @@ class Adventure:
         return state
 
     # Сохраняем legacy-имя для совместимости с возможными внешними вызовами.
+    # 0.3.0o – и этот вход соблюдает правило «находка ждёт – прогулку не начать».
     def start_adventure(self, adv_name: str, adv_steps: int,
                         adv_energy: int, adv_time: int) -> GameState:
+        from adventure_data import adventure_blocked_by_find
+        if adventure_blocked_by_find(self._state):
+            return self._state
         return self._enter_adventure(adv_name, adv_steps, adv_energy, adv_time)
 
     def get_adventure_requirement(self, adventure_key: str) -> str:

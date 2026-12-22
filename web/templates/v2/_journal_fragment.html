@@ -1,0 +1,47 @@
+{# Экран «Журнал» нового интерфейса (/journal, 0.3.0o). Открывается с
+   «Настроек»; рендерится в #status-bar при загрузке страницы (заголовок
+   X-2Walks-UI: v2:journal). Данные – `v2.journal` (_build_v2_journal_view):
+   последние события игрока по дням, новые сверху, языком экранов игры.
+
+   Действий нет – только просмотр. Всё остальное делает app.js по data-атрибутам,
+   без запросов: фильтр (data-jr-filter / data-jr-kind), «Показать ещё» по 50
+   строк (data-jr-more) и подсветка новых (data-jr-ts + data-jr-notable против
+   отметки «просмотрено до», которая хранится на устройстве). #}
+{% import "v2/_macros.html" as ui with context %}
+{{ ui.screen_header(v2.title) }}
+{% include "v2/_notices.html" %}
+
+{% set j = v2.journal %}
+<div class="jr-filters" role="group" aria-label="Что показывать">
+    {% for f in j.filters %}
+    <button type="button" class="chip-btn{% if loop.first %} is-on{% endif %}" data-jr-filter="{{ f.key }}"
+            aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ f.label }}</button>
+    {% endfor %}
+</div>
+
+<div data-journal>
+    {% for day in j.days %}
+    <section class="jr-day" data-jr-day>
+        <h2 class="jr-day-title">{{ day.label }}</h2>
+        <ul class="card jr-list">
+            {% for r in day.rows %}
+            <li class="jr-row" data-jr-row data-jr-kind="{{ r.kind }}" data-jr-ts="{{ r.ts }}"{% if r.notable %} data-jr-notable{% endif %}>
+                <span class="jr-art">{% if r.img %}<img src="{{ r.img }}" alt="">{% else %}<span aria-hidden="true">{{ r.emoji|v2icons }}</span>{% endif %}</span>
+                <span class="jr-body">
+                    <span class="jr-title">{{ r.title }}<span class="jr-dot" data-jr-dot hidden><span class="sr-only"> – новое</span></span></span>
+                    <span class="jr-detail">{{ r.detail }}{% if r.amount %}{% if r.detail %} · {% endif %}<b>{{ r.amount }}</b>{% endif %}</span>
+                </span>
+                <span class="jr-side">
+                    <span class="jr-time">{{ r.time }}</span>
+                    {% if r.grade %}<span class="grade {{ r.grade_class }}">{{ r.grade }}</span>{% endif %}
+                </span>
+            </li>
+            {% endfor %}
+        </ul>
+    </section>
+    {% endfor %}
+    <p class="card panel hint jr-empty" data-jr-empty{% if j.count %} hidden{% endif %}>Здесь пока пусто. Заверши смену, тренировку или прогулку – запись появится в журнале.</p>
+    <button type="button" class="btn btn-wide jr-more" data-jr-more hidden>Показать ещё</button>
+</div>
+
+{% include "v2/_tabbar.html" %}

@@ -145,3 +145,29 @@ def _auth_off_and_isolated(monkeypatch, request, tmp_path_factory):
         monkeypatch.setattr(PlayersRepo, 'set_disabled', lambda self, *a, **k: None)
     yield
     auth._reset_for_tests()
+
+
+@pytest.fixture(autouse=True)
+def _journal_reads_no_real_history(monkeypatch, request):
+    """Журнал событий нового интерфейса (0.3.0o) при первом обращении читает
+    файл истории игрока. В тестах это был бы настоящий `history.jsonl` из папки
+    проекта: число «новых» на экранах зависело бы от того, во что играл
+    разработчик. По умолчанию – пусто и без запомненного с прошлого теста;
+    тест журнала подменяет источник сам."""
+    import history
+    import web.main as wm
+
+    # Фрагмент экрана «Журнал» читает лист истории: без подмены любой тест,
+    # который перебирает экраны, скачивал бы настоящую таблицу (сеть, квота).
+    # Ноль прочитанных строк = «таблица недоступна».
+    if request.node.name != "test_v2_journal_reads_the_sheet_through_storage":
+        monkeypatch.setattr(wm, "_journal_sheet_events", lambda: ([], 0))
+    # Тест самого чтения файла подменяет не функцию, а путь к файлу.
+    if request.node.name != "test_v2_journal_reads_the_players_own_history_file":
+        monkeypatch.setattr(wm, "_journal_local_events", lambda: [])
+    wm._journal_cache.clear()
+    history._recent.clear()
+    yield
+    wm._journal_cache.clear()
+    history._recent.clear()
+

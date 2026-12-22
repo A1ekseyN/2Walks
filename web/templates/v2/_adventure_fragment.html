@@ -6,6 +6,30 @@
    Действие — тот же endpoint: POST /web/adventure/start. #}
 {% import "v2/_macros.html" as ui with context %}
 
+{# Кнопка «Начать» прогулки – одна на окно карты и на строку списка.
+   Находка ждёт решения (0.3.0o) – вместо кнопки причина: пока находку не
+   продать или не освободить ей место, прогулку не начать (плашка находки с
+   кнопками стоит выше, она общая для всех экранов). Инвентарь полон, находки
+   нет – идти можно, над кнопкой предупреждение. `shortfall` – писать ли
+   «Не хватает» (в окне карты нехватка уже стоит в строке цены). #}
+{% macro start_block(w, shortfall) -%}
+{% if v2.adventure.blocked %}
+                {# В окне карты причина стоит выше, сразу под ценой (кнопка там ниже
+                   края окна); в списке – здесь, над кнопкой. #}
+                {% if shortfall %}<p class="hint hint-warn walk-blocked">{{ v2.adventure.blocked_text }}</p>{% endif %}
+                <button type="button" class="btn btn-wide" disabled>Начать</button>
+{% elif w.can_afford %}
+                {# В окне карты предупреждение – одной строкой под ценой (см. там). #}
+                {% if shortfall and v2.adventure.full_warning %}<p class="hint hint-warn walk-full">{{ v2.adventure.full_warning }}</p>{% endif %}
+                <form hx-post="/web/adventure/start" hx-target="#status-bar" hx-swap="innerHTML" class="walk-form">
+                    <input type="hidden" name="adv_name" value="{{ w.name }}">
+                    {{ ui.price_button("Начать", steps=w.cost_steps, energy=w.cost_energy, time=format_minutes(w.cost_time_min)) }}
+                </form>
+{% elif shortfall %}
+                <p class="hint hint-warn">Не хватает:{% if w.missing.steps > 0 %} {{ ui.mini("🏃") }} {{ ui.num(w.missing.steps) }}{% endif %}{% if w.missing.energy > 0 %} {{ ui.mini("🔋") }} {{ w.missing.energy }}{% endif %}</p>
+{% endif %}
+{%- endmacro %}
+
 {# Шансы находки строками: слева грейд, справа процент. Если есть бонус за
    пустые заходы — «было → стало»: первая цифра с учётом удачи, вторая (зелёная)
    с учётом прошлых попыток; под строками — откуда прибавка. Последняя строка —
@@ -134,15 +158,12 @@
                     <span{% if w.missing.energy > 0 %} class="rate-short"{% endif %}>{{ ui.mini("🔋") }} {{ w.cost_energy }}{% if w.missing.energy > 0 %} (−{{ w.missing.energy }}){% endif %}</span>
                     <span>{{ ui.mini("🕑") }} {{ format_minutes(w.cost_time_min) }}</span>
                 </span>
+                {% if a.blocked %}<p class="hint hint-warn walk-blocked">{{ a.blocked_text }}</p>
+                {% elif a.full_warning_short %}<p class="walk-full-line">{{ ui.mini("🎒") }} {{ a.full_warning_short }}</p>{% endif %}
                 {{ odds_rows(w) }}
                 {{ drop_types(a.types) }}
                 {% if not w.img_wide %}<p class="hint walk-done">Пройдено раз: <b>{{ w.done_count }}</b></p>{% endif %}
-                {% if w.can_afford %}
-                <form hx-post="/web/adventure/start" hx-target="#status-bar" hx-swap="innerHTML" class="walk-form">
-                    <input type="hidden" name="adv_name" value="{{ w.name }}">
-                    {{ ui.price_button("Начать", steps=w.cost_steps, energy=w.cost_energy, time=format_minutes(w.cost_time_min)) }}
-                </form>
-                {% endif %}
+                {{ start_block(w, false) }}
                 {% endif %}
             </div>
             {% endfor %}
@@ -243,14 +264,7 @@
                 {{ odds_rows(w) }}
                 {{ drop_types(a.types) }}
                 <p class="hint walk-done">Пройдено раз: <b>{{ w.done_count }}</b></p>
-                {% if w.can_afford %}
-                <form hx-post="/web/adventure/start" hx-target="#status-bar" hx-swap="innerHTML" class="walk-form">
-                    <input type="hidden" name="adv_name" value="{{ w.name }}">
-                    {{ ui.price_button("Начать", steps=w.cost_steps, energy=w.cost_energy, time=format_minutes(w.cost_time_min)) }}
-                </form>
-                {% else %}
-                <p class="hint hint-warn">Не хватает:{% if w.missing.steps > 0 %} {{ ui.mini("🏃") }} {{ ui.num(w.missing.steps) }}{% endif %}{% if w.missing.energy > 0 %} {{ ui.mini("🔋") }} {{ w.missing.energy }}{% endif %}</p>
-                {% endif %}
+                {{ start_block(w, true) }}
             </div>
         </details>
         {% endif %}

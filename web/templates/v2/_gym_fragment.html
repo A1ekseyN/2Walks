@@ -87,6 +87,20 @@
                 <div class="skill-open">
                     <p class="hint">{{ sk.effect }}</p>
                     {% for line in sk.details %}<p class="hint skill-detail">{{ line }}</p>{% endfor %}
+                    {% if sk.table %}
+                    {# «Источник → вклад → итог», как на «Персонаже»: у «Размера
+                       инвентаря» (слоты), у Neatness (шагов на 1% качества) и у «Обучения»
+                       (шагов до следующего уровня). #}
+                    {% if sk.table_title %}<p class="hint skill-table-title">{{ sk.table_title }}:</p>{% endif %}
+                    <ul class="ch-rows skill-table">
+                        {% for r in sk.table %}
+                        <li class="ch-row{% if r.total %} ch-row-total{% elif r.zero %} ch-row-zero{% endif %}">
+                            <span class="ch-row-label">{{ r.label }}</span>
+                            <b class="ch-row-value">{{ r.value }}</b>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                    {% endif %}
                     {% if sk.in_training %}
                     <p class="hint hint-warn">Этот навык сейчас тренируется.</p>
                     {% elif not sk.startable %}

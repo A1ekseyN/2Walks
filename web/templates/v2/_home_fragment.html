@@ -14,6 +14,14 @@
         {% if triumphs_view.title %}
         <span class="title-badge">{{ ui.mini('👑') }} {{ triumphs_view.title }}</span>
         {% endif %}
+        {# Обновить данные (0.3.0o, просьба владельца): игра, открытая значком с
+           домашнего экрана, не имеет ни адресной строки, ни жеста «потянуть
+           вниз». Кнопка сверяет данные с сервером – тот же GET /reload под
+           оверлеем, что при открытии страницы (_scripts.html, data-refresh);
+           страница не перезагружается. Видна всем игрокам. #}
+        <button type="button" class="refresh-btn" data-refresh aria-label="Обновить данные" title="Обновить данные">
+            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.4L4 8.5"/><path d="M4 4v4.5h4.5"/><path d="M4 13a8 8 0 0 0 14.3 4.4L20 15.5"/><path d="M20 20v-4.5h-4.5"/></svg>
+        </button>
         {# Переключатель сейвов владельца (4.53.4): основной ↔ игра с нуля. Обычная
            форма (не htmx) — полная загрузка страницы уже для другого сейва. #}
         {% if v2.save.on %}
@@ -185,7 +193,7 @@
 
     <nav class="tiles" aria-label="Локации">
         {% for t in v2.tiles %}
-        <a class="tile tile-{{ t.key }}" href="{{ t.href }}">
+        <a class="tile tile-{{ t.key }}{% if t.off %} tile-off{% endif %}" href="{{ t.href }}">
             <span class="tile-art">
                 {% if t.img %}<img src="{{ t.img }}" alt=""{% if t.img_pos %} style="object-position: {{ t.img_pos }}"{% endif %}>{% else %}<span aria-hidden="true">{{ t.emoji }}</span>{% endif %}
                 {# Идущая сессия — процент; цифру двигает общий JS (data-progress-*-ts). #}

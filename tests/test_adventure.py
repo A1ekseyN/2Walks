@@ -61,6 +61,34 @@ def test_check_requirements_pass_starts_adventure(capsys):
     assert state.energy == 95
 
 
+def test_check_requirements_refuses_while_a_find_is_waiting(capsys):
+    """0.3.0o: находка ждёт решения – прогулку не начать и в консольной игре;
+    ресурсы не списываются. Меню прогулок пишет причину."""
+    from adventure_data import ADVENTURE_BLOCKED_BY_FIND_TEXT, ADVENTURE_FULL_INVENTORY_TEXT
+    state = GameState.default_new_game()
+    state.steps.can_use = 100000
+    state.energy = 100
+    state.pending_drop = {'item_type': ['ring'], 'grade': ['a-grade'], 'price': [10]}
+    adv = Adventure(adventure_data_table, state=state)
+
+    assert adv.check_requirements('walk_easy', adv_steps=1000, adv_energy=5, adv_time=10) is False
+    assert state.adventure.active is False
+    assert (state.steps.can_use, state.energy) == (100000, 100)
+    assert ADVENTURE_BLOCKED_BY_FIND_TEXT in capsys.readouterr().out
+    adv._render_adventure_menu()
+    assert ADVENTURE_BLOCKED_BY_FIND_TEXT in capsys.readouterr().out
+    # Старое имя входа правило тоже не обходит.
+    adv.start_adventure('walk_easy', 1000, 5, 10)
+    assert state.adventure.active is False
+    # Инвентарь полон, находки нет – только предупреждение, идти можно.
+    state.pending_drop = None
+    state.inventory = [{'item_type': ['ring']}] * 10
+    adv._render_adventure_menu()
+    out = capsys.readouterr().out
+    assert ADVENTURE_FULL_INVENTORY_TEXT in out and ADVENTURE_BLOCKED_BY_FIND_TEXT not in out
+    assert adv.check_requirements('walk_easy', adv_steps=1000, adv_energy=5, adv_time=10) is True
+
+
 def test_check_requirements_fail_insufficient_steps(capsys):
     state = GameState.default_new_game()
     state.steps.can_use = 100

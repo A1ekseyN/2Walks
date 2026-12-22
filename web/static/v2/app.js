@@ -775,7 +775,17 @@
    раньше – она включается, когда запрос ушёл. */
 (function () {
     var dlg = document.getElementById("confirm-dialog");
-    if (!dlg || !dlg.showModal) return;        /* старый браузер – остаётся окно браузера */
+    if (!dlg || !dlg.showModal) {
+        /* Старый браузер (iPhone до 15.4) окно игры открыть не может. У htmx-форм
+           остаётся окно браузера (hx-confirm), а обычной форме (выход) его нужно
+           дать самим – иначе случайное касание выходит без вопроса. */
+        document.addEventListener("submit", function (e) {
+            var form = e.target;
+            if (!form || !form.hasAttribute || !form.hasAttribute("data-confirm-form")) return;
+            if (!window.confirm(form.getAttribute("data-confirm-form") || "")) e.preventDefault();
+        });
+        return;
+    }
     var titleEl = dlg.querySelector("[data-confirm-title]");
     var bodyEl = dlg.querySelector("[data-confirm-body]");
     var okBtn = dlg.querySelector("[data-confirm-ok]");
@@ -881,4 +891,130 @@
         if (dlg.open && holderNow && !document.body.contains(holderNow)) dlg.close();
     });
     dlg.addEventListener("close", function () { onConfirm = null; holderNow = null; bodyEl.textContent = ""; });
+})();
+
+/* ---------- Журнал событий (0.3.0o) ----------
+   Экран «Журнал»: фильтр и «Показать ещё» – без запросов, по data-атрибутам
+   строк. «Новое» – важные события (завершения, находки) позже отметки
+   «просмотрено до». Отметка хранится на устройстве (решение владельца), своя у
+   каждого игрока; сервер её не знает и присылает только время событий.
+   Просмотренным всё становится в момент открытия журнала: подсветка держится,
+   пока страница открыта (seenAtOpen), а при следующем заходе её уже нет.
+   На остальных экранах – точка на шестерёнке и счётчик на «Настройках». */
+(function () {
+    var PAGE = 50;
+    var filter = "main";
+    var shown = PAGE;
+    var seenAtOpen = null;
+    var firstVisit = null;
+
+    function storageKey() {
+        var player = "";
+        try { player = JSON.parse(document.body.getAttribute("hx-headers") || "{}")["X-2Walks-Save"] || ""; } catch (e) { player = ""; }
+        return "2walks.journal.seen:" + player;
+    }
+    function readSeen() {
+        try {
+            var value = parseFloat(window.localStorage.getItem(storageKey()));
+            return isNaN(value) ? null : value;
+        } catch (e) { return null; }
+    }
+    function writeSeen(ts) {
+        try { window.localStorage.setItem(storageKey(), String(ts)); } catch (e) { /* без памяти – без отметки */ }
+    }
+    function num(el, name) {
+        var value = parseFloat(el.getAttribute(name));
+        return isNaN(value) ? 0 : value;
+    }
+    function matches(kind) {
+        return filter === "all" || (filter === "main" ? kind !== "minor" : kind === filter);
+    }
+
+    function applyJournal() {
+        var seen = readSeen();
+        var dot = document.querySelector("[data-journal-latest]");
+        var latest = dot ? num(dot, "data-journal-latest") : 0;
+        var root = document.querySelector("[data-journal]");
+        var rows = root ? root.querySelectorAll("[data-jr-row]") : [];
+        var i;
+        for (i = 0; i < rows.length; i++) {
+            if (rows[i].hasAttribute("data-jr-notable")) latest = Math.max(latest, num(rows[i], "data-jr-ts"));
+        }
+        /* Первое знакомство с журналом на этом устройстве: старое новым не
+           считаем. Страница сначала рисуется из памяти сервера, а полный список
+           приходит следом – поэтому «всё уже видели» действует до ухода со
+           страницы, а не только на первый показ. */
+        if (firstVisit === null) firstVisit = seen === null;
+        /* В самом журнале отметку ставим и при пустом списке (0): иначе у нового
+           игрока каждое открытие было бы «первым», и его первые события никогда
+           не подсветились бы. Вне журнала ноль не пишем: пустой ответ сервера
+           после перезапуска не должен объявить всю историю новой. */
+        if (seen === null) { seen = latest; if (latest || root) writeSeen(latest); }
+
+        if (root) {
+            if (firstVisit) seenAtOpen = latest;
+            else if (seenAtOpen === null) seenAtOpen = seen;
+            if (latest > seen) { seen = latest; writeSeen(latest); }
+            var visible = 0, total = 0;
+            for (i = 0; i < rows.length; i++) {
+                var row = rows[i];
+                var isNew = row.hasAttribute("data-jr-notable") && num(row, "data-jr-ts") > seenAtOpen;
+                row.classList.toggle("jr-new", isNew);
+                var mark = row.querySelector("[data-jr-dot]");
+                if (mark) mark.hidden = !isNew;
+                var ok = matches(row.getAttribute("data-jr-kind"));
+                if (ok) total += 1;
+                row.hidden = !(ok && total <= shown);
+                if (!row.hidden) visible += 1;
+            }
+            var days = root.querySelectorAll("[data-jr-day]");
+            for (i = 0; i < days.length; i++) {
+                var dayRows = days[i].querySelectorAll("[data-jr-row]");
+                var first = null;
+                for (var k = 0; k < dayRows.length; k++) {
+                    dayRows[k].classList.remove("jr-first");
+                    if (!first && !dayRows[k].hidden) first = dayRows[k];
+                }
+                if (first) first.classList.add("jr-first");
+                days[i].hidden = !first;
+            }
+            var more = root.querySelector("[data-jr-more]");
+            if (more) more.hidden = total <= shown;
+            var empty = root.querySelector("[data-jr-empty]");
+            if (empty) empty.hidden = visible > 0;
+            var chips = document.querySelectorAll("[data-jr-filter]");
+            for (i = 0; i < chips.length; i++) {
+                var on = chips[i].getAttribute("data-jr-filter") === filter;
+                chips[i].classList.toggle("is-on", on);
+                chips[i].setAttribute("aria-pressed", on ? "true" : "false");
+            }
+        }
+
+        if (dot) dot.hidden = !(latest > seen);
+        var counter = document.querySelector("[data-journal-count]");
+        if (counter) {
+            var marks = (counter.getAttribute("data-journal-notable") || "").split(",");
+            var fresh = 0;
+            for (i = 0; i < marks.length; i++) {
+                var ts = parseFloat(marks[i]);
+                if (!isNaN(ts) && ts > seen) fresh += 1;
+            }
+            counter.hidden = fresh === 0;
+            /* Сервер присылает не больше 60 отметок – дальше честнее «60+». */
+            var capped = fresh >= marks.length && marks.length >= 60;
+            /* «1 новое», «21 новое», но «2 новых», «11 новых», «60+ новых». */
+            var one = !capped && fresh % 10 === 1 && fresh % 100 !== 11;
+            counter.textContent = fresh ? (capped ? "60+" : fresh) + (one ? " новое" : " новых") : "";
+        }
+    }
+
+    document.addEventListener("click", function (e) {
+        var target = e.target && e.target.closest ? e.target : null;
+        if (!target) return;
+        var chip = target.closest("[data-jr-filter]");
+        if (chip) { filter = chip.getAttribute("data-jr-filter"); shown = PAGE; applyJournal(); return; }
+        if (target.closest("[data-jr-more]")) { shown += PAGE; applyJournal(); }
+    });
+    document.addEventListener("DOMContentLoaded", applyJournal);
+    document.body.addEventListener("htmx:afterSwap", applyJournal);
 })();

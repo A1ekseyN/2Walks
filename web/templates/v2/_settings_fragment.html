@@ -65,6 +65,17 @@
 </section>
 {% endif %}
 
+{# ---------- Журнал событий (0.3.0o) ---------- #}
+<section class="card panel ch-card" id="st-journal">
+    <div class="bank-head">
+        <h2 class="panel-title">{{ ui.mini('📜') }} Журнал событий</h2>
+        {# Сколько важных событий после прошлого просмотра – считает app.js. #}
+        <span class="jr-count" data-journal-count data-journal-notable="{{ v2.journal_notable }}" hidden></span>
+    </div>
+    <p class="hint">Что произошло в игре: смены, тренировки, находки, кузница, банк.</p>
+    <a class="btn btn-wide" href="/journal">Открыть журнал</a>
+</section>
+
 <section class="card panel ch-card" id="st-app">
     <h2 class="panel-title">Приложение</h2>
     <p class="hint">Версия игры: <b>{{ version }}</b></p>

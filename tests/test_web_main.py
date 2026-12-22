@@ -3952,6 +3952,130 @@ def test_web_adventure_start_form_locked_shows_error_in_body():
     assert state.adventure.active is False
 
 
+# ----- 0.3.0o: находка ждёт решения – прогулку не начать -----
+
+def _waiting_find(item_type="ring", grade="s-grade"):
+    return {"item_name": ["Кольцо"], "item_type": [item_type], "grade": [grade],
+            "characteristic": ["speed_skill"], "bonus": [4], "quality": [40.0], "price": [60]}
+
+
+def _fill_inventory(state):
+    from bonus import backpack_capacity
+    state.inventory = [{"item_name": ["Шлем"], "item_type": ["helmet"], "grade": ["c-grade"],
+                        "characteristic": ["stamina"], "bonus": [1], "quality": [50.0], "price": [25]}
+                       for _ in range(backpack_capacity(state))]
+
+
+def test_adventure_cannot_start_while_a_find_is_waiting():
+    """Решение владельца: пока находка с прошлой прогулки ждёт (инвентарь был
+    полон), новую начать нельзя – иначе следующая находка продалась бы сама.
+    Правило одно для формы, API и обоих интерфейсов; ресурсы не списываются."""
+    from adventure_data import ADVENTURE_BLOCKED_BY_FIND_TEXT
+    state = _state_for_adventure()
+    _fill_inventory(state)
+    state.pending_drop = _waiting_find()
+    steps, energy = state.steps.can_use, state.energy
+    _setup_state(state)
+    with TestClient(app) as client:
+        form = client.post("/web/adventure/start", data={"adv_name": "walk_easy"})
+        v2 = client.post("/web/adventure/start", data={"adv_name": "walk_easy"},
+                         headers={"X-2Walks-UI": "v2:adventure"})
+        api = client.post("/api/adventure/start", json={"adv_name": "walk_easy"})
+    assert state.adventure.active is False
+    assert (state.steps.can_use, state.energy) == (steps, energy)
+    assert state.pending_drop is not None
+    assert ADVENTURE_BLOCKED_BY_FIND_TEXT in form.text and ADVENTURE_BLOCKED_BY_FIND_TEXT in v2.text
+    assert api.json()["ok"] is False and api.json()["error"] == ADVENTURE_BLOCKED_BY_FIND_TEXT
+    # Находку продали – прогулка снова доступна.
+    with TestClient(app) as client:
+        client.post("/web/drop/sell_new")
+        assert state.pending_drop is None
+        client.post("/web/adventure/start", data={"adv_name": "walk_easy"})
+    assert state.adventure.active is True
+
+
+def test_v2_adventure_screen_and_tile_show_the_waiting_find():
+    """Экран: вместо кнопки «Начать» – причина и неактивная кнопка, формы старта
+    нет ни в окне карты, ни в списке. Главный: плитка серая, на значке – тип
+    ждущего предмета, плитка остаётся ссылкой на экран."""
+    from adventure_data import ADVENTURE_BLOCKED_BY_FIND_TEXT
+    state = _state_for_adventure(can_use_steps=50000, energy=200)
+    _fill_inventory(state)
+    state.pending_drop = _waiting_find("necklace")
+    _setup_state(state)
+    with TestClient(app) as client:
+        screen = client.get("/status", headers={"X-2Walks-UI": "v2:adventure"}).text
+        home = client.get("/status", headers=_V2_HEADERS).text
+        classic = client.get("/status").text
+    assert 'hx-post="/web/adventure/start"' not in screen
+    assert screen.count(f'<p class="hint hint-warn walk-blocked">{ADVENTURE_BLOCKED_BY_FIND_TEXT}</p>') >= 2
+    assert '<button type="button" class="btn btn-wide" disabled>Начать</button>' in screen
+    assert 'id="pending-drop"' in screen                    # плашка находки с кнопками – на месте
+    tile = re.search(r'<a class="tile tile-adventure( tile-off)?" href="/adventure">(.*?)</a>', home, re.S)
+    assert tile and tile.group(1) == " tile-off"
+    assert f'<span class="tile-badge tile-badge-off">📿</span>' in tile.group(2)
+    assert home.count("tile-off") == 1                      # остальные плитки не серые
+    assert ADVENTURE_BLOCKED_BY_FIND_TEXT in classic and 'hx-post="/web/adventure/start"' not in classic
+    # Незнакомый тип находки – значок подарка, а не пустая плашка.
+    state.pending_drop = _waiting_find("что-то")
+    with TestClient(app) as client:
+        home = client.get("/status", headers=_V2_HEADERS).text
+    assert f'<span class="tile-badge tile-badge-off">🎁</span>' in home
+
+
+def test_running_adventure_is_not_touched_by_a_waiting_find():
+    """Правило закрывает только СТАРТ. Прогулка, которая уже идёт (например,
+    начата до обновления игры), а находка при этом ждёт: плитка показывает
+    процент и не серая, прогулка заканчивается как обычно – вторая находка
+    при занятом слоте уходит в автопродажу (страховка), первая остаётся ждать."""
+    import time as _time
+    state = _state_for_adventure(can_use_steps=50000, energy=200)
+    _fill_inventory(state)
+    waiting = _waiting_find("necklace")
+    state.pending_drop = waiting
+    now = int(_time.time())
+    state.adventure.active = True
+    state.adventure.name = "walk_easy"
+    state.adventure.start_ts = now - 600
+    state.adventure.end_ts = now + 600
+    _setup_state(state)
+    with TestClient(app) as client:
+        home = client.get("/status", headers=_V2_HEADERS).text
+        tile = re.search(r'<a class="tile tile-adventure( tile-off)?" href="/adventure">(.*?)</a>', home, re.S)
+        assert tile and tile.group(1) is None and "tile-badge-pct" in tile.group(2)
+        assert state.adventure.active is True
+        # Таймер дошёл – прогулка закрывается, ждущая находка на месте.
+        state.adventure.end_ts = now - 1
+        assert client.get("/status", headers=_V2_HEADERS).status_code == 200
+    assert state.adventure.active is False
+    assert state.pending_drop is waiting
+    assert state.adventure.counters.get("walk_easy", 0) == 1
+
+
+def test_adventure_with_full_inventory_warns_but_lets_go():
+    """Инвентарь полон, находки нет: идти можно (находка встанет в ожидание), но
+    над кнопкой предупреждение. Плитка обычная."""
+    from adventure_data import ADVENTURE_FULL_INVENTORY_SHORT, ADVENTURE_FULL_INVENTORY_TEXT
+    state = _state_for_adventure(can_use_steps=50000, energy=200)
+    _setup_state(state)
+    with TestClient(app) as client:
+        roomy = client.get("/status", headers={"X-2Walks-UI": "v2:adventure"}).text
+    assert ADVENTURE_FULL_INVENTORY_TEXT not in roomy and "walk-blocked" not in roomy
+    _fill_inventory(state)
+    with TestClient(app) as client:
+        screen = client.get("/status", headers={"X-2Walks-UI": "v2:adventure"}).text
+        home = client.get("/status", headers=_V2_HEADERS).text
+        classic = client.get("/status").text
+        assert f'<p class="hint hint-warn walk-full">{ADVENTURE_FULL_INVENTORY_TEXT}</p>' in screen
+        assert 'hx-post="/web/adventure/start"' in screen and "walk-blocked" not in screen
+        # В окне прогулки на карте – то же одной строкой (кнопка должна остаться на виду).
+        assert f'{ADVENTURE_FULL_INVENTORY_SHORT}</p>' in screen and 'class="walk-full-line"' in screen
+        assert "tile-off" not in home
+        assert ADVENTURE_FULL_INVENTORY_TEXT in classic and 'hx-post="/web/adventure/start"' in classic
+        client.post("/web/adventure/start", data={"adv_name": "walk_easy"})
+    assert state.adventure.active is True
+
+
 # ----- POST /api/adventure/start (JSON) -----
 
 def test_api_adventure_start_json_success():
@@ -7944,6 +8068,147 @@ def test_v2_gym_maxed_skill_has_no_button():
     assert f'{MAX_GYM_SKILL_LEVEL} · макс' in row
     assert 'hx-post="/web/gym/start"' not in row and 'skill-rates' not in row
     assert 'Достигнут максимум по таблице.' in row
+
+
+def _gym_backpack_rows(body: str, title: str = "Размер инвентаря") -> list[tuple[str, str, str]]:
+    """Строки таблицы в раскрытой строке навыка: (класс, подпись, значение)."""
+    row = body[body.index(f'<span class="skill-title">{title}</span>'):]
+    table = row.split('<ul class="ch-rows skill-table">', 1)[1].split('</ul>', 1)[0]
+    return re.findall(
+        r'<li class="(ch-row[^"]*)">\s*<span class="ch-row-label">([^<]*)</span>\s*'
+        r'<b class="ch-row-value">([^<]*)</b>', table)
+
+
+def test_v2_gym_backpack_skill_shows_where_the_slots_come_from():
+    """0.3.0o (выбор владельца): у «Размера инвентаря» – таблица «база + навык +
+    надетый рюкзак = всего», итог совпадает с вместимостью на вкладке «Инвентарь»."""
+    from bonus import backpack_capacity
+    state = _state_for_gym()
+    state.gym.backpack_skill = 7
+    state.equipment.back = {"item_name": ["Рюкзак"], "item_type": ["backpack"], "grade": ["a-grade"],
+                            "characteristic": ["backpack_capacity"], "bonus": [6],
+                            "quality": [80.0], "price": [100]}
+    _setup_state(state)
+    assert backpack_capacity(state) == 23
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_GYM).text
+    assert _gym_backpack_rows(body) == [
+        ("ch-row", "База", "10"),
+        ("ch-row", "Навык", "7 → 8"),
+        ("ch-row", "Надетый рюкзак", "+6"),
+        ("ch-row ch-row-total", "Всего слотов в рюкзаке", "23 → 24"),
+    ]
+    row = body[body.index('<span class="skill-title">Размер инвентаря</span>'):]
+    assert '<p class="hint">+1 слот за уровень</p>' in row
+    assert "база 10" not in body
+    # Таблица – только у «Размера инвентаря», Neatness и «Обучения».
+    assert body.count('class="ch-rows skill-table"') == 3
+
+
+def test_v2_gym_backpack_skill_table_without_backpack_broken_and_maxed():
+    from skill_training_data import MAX_GYM_SKILL_LEVEL
+    state = _state_for_gym()
+    state.gym.backpack_skill = 3
+    _setup_state(state)
+    with TestClient(app) as client:
+        rows = _gym_backpack_rows(client.get("/status", headers=_V2_GYM).text)
+    assert rows[2] == ("ch-row ch-row-zero", "Надетый рюкзак", "0")
+    assert rows[3] == ("ch-row ch-row-total", "Всего слотов в рюкзаке", "13 → 14")
+    # Сломанный рюкзак слотов не даёт – и в таблице ноль с пометкой.
+    state.equipment.back = {"item_name": ["Рюкзак"], "item_type": ["backpack"], "grade": ["s-grade"],
+                            "characteristic": ["backpack_capacity"], "bonus": [8],
+                            "quality": [0.0], "price": [0]}
+    # На максимуме навыка стрелок нет.
+    state.gym.backpack_skill = MAX_GYM_SKILL_LEVEL
+    with TestClient(app) as client:
+        rows = _gym_backpack_rows(client.get("/status", headers=_V2_GYM).text)
+    assert rows == [
+        ("ch-row", "База", "10"),
+        ("ch-row", "Навык", str(MAX_GYM_SKILL_LEVEL)),
+        ("ch-row ch-row-zero", "Надетый рюкзак (сломан)", "0"),
+        ("ch-row ch-row-total", "Всего слотов в рюкзаке", str(10 + MAX_GYM_SKILL_LEVEL)),
+    ]
+
+
+def test_v2_gym_neatness_shows_steps_per_percent_of_quality():
+    """0.3.0o (выбор владельца): у Neatness – сколько потраченных шагов уходит на
+    1% качества без навыка, сейчас и после прокачки, и прибавка за уровень.
+    Числа сверены с настоящим износом."""
+    from inventory import Wear_Equipped_Items
+    from skill_training_data import MAX_GYM_SKILL_LEVEL
+    state = _state_for_gym()
+    state.gym.neatness_in_using_things = 13
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_GYM).text
+    assert _gym_backpack_rows(body, "Neatness") == [
+        ("ch-row ch-row-zero", "Без навыка", "100 000"),
+        ("ch-row", "Сейчас (13 ур.)", "114 943"),
+        ("ch-row", "После прокачки (14 ур.)", "116 279"),
+        ("ch-row ch-row-total", "Прибавка за уровень", "+1 336"),
+    ]
+    row = body[body.index('<span class="skill-title">Neatness</span>'):]
+    assert '<p class="hint">−1% к износу экипировки за уровень</p>' in row
+    assert 'Потраченных шагов на 1% качества:</p>' in row
+    # Сверка с механикой: 114 943 потраченных шага снимают с предмета ровно 1%.
+    item = {"item_name": ["Шлем"], "item_type": ["helmet"], "grade": ["c-grade"],
+            "characteristic": ["stamina"], "bonus": [1], "quality": [50.0], "price": [25]}
+    state.equipment.head = item
+    Wear_Equipped_Items(state).decrease_durability(114_943)
+    assert abs(item["quality"][0] - 49.0) < 0.001
+    # На максимуме – без «после прокачки» и прибавки.
+    state.gym.neatness_in_using_things = MAX_GYM_SKILL_LEVEL
+    with TestClient(app) as client:
+        rows = _gym_backpack_rows(client.get("/status", headers=_V2_GYM).text, "Neatness")
+    assert rows == [
+        ("ch-row ch-row-zero", "Без навыка", "100 000"),
+        ("ch-row ch-row-total", f"Сейчас ({MAX_GYM_SKILL_LEVEL} ур.)", "142 857"),
+    ]
+
+
+def test_v2_gym_inspiration_shows_steps_to_next_level():
+    """0.3.0o (выбор владельца): у «Обучения» – сколько шагов осталось потратить
+    до следующего уровня без навыка, сейчас и после прокачки. «Сейчас» – то же
+    число, что «До N-го уровня» на экране «Персонаж»."""
+    from level import CharLevel
+    state = _state_for_gym()
+    state.gym.inspiration = 11
+    state.char_level.level = 13
+    state.steps.total_used = int(CharLevel.LEVEL_THRESHOLDS[13]) - 299_185
+    state.steps.xp_bonus = 0.0
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_GYM).text
+        character = client.get("/status", headers={"X-2Walks-UI": "v2:character"}).text
+    assert _gym_backpack_rows(body, "Обучение") == [
+        ("ch-row ch-row-zero", "Без навыка", "299 185"),
+        ("ch-row", "Сейчас (11 ур.)", "269 537"),
+        ("ch-row", "После прокачки (12 ур.)", "267 130"),
+        ("ch-row ch-row-total", "Экономия за уровень", "−2 407"),
+    ]
+    row = body[body.index('<span class="skill-title">Обучение</span>'):]
+    assert '<p class="hint">+1% к опыту за уровень</p>' in row
+    assert 'Потратить шагов до 14-го уровня:</p>' in row
+    assert "До 14-го уровня: <b>269 537</b> шагов" in character
+
+
+def test_v2_gym_inspiration_at_level_cap_shows_xp_per_thousand_steps():
+    """На максимальном уровне персонажа копить нечего – правило в общем виде."""
+    from level import CharLevel
+    state = _state_for_gym()
+    state.gym.inspiration = 11
+    state.char_level.level = CharLevel.MAX_LEVEL
+    state.steps.total_used = int(max(CharLevel.LEVEL_THRESHOLDS.values())) + 5
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_GYM).text
+    assert _gym_backpack_rows(body, "Обучение") == [
+        ("ch-row ch-row-zero", "Без навыка", "1 000"),
+        ("ch-row", "Сейчас (11 ур.)", "1 110"),
+        ("ch-row", "После прокачки (12 ур.)", "1 120"),
+        ("ch-row ch-row-total", "Прибавка за уровень", "+10"),
+    ]
+    assert 'Опыта за 1 000 потраченных шагов:</p>' in body
 
 
 def test_v2_gym_unlisted_skill_falls_into_other_group(monkeypatch):
@@ -13056,6 +13321,591 @@ def test_every_page_shell_links_the_app_icon():
         assert data[25] == 2, name
     with TestClient(app) as client:
         assert client.get("/static/favicon.png").status_code == 200
+
+
+def test_v2_logout_still_asks_on_a_browser_without_dialog():
+    """Ревью 0.3.0m: старый браузер (iPhone до 15.4) окно игры открыть не может.
+    У htmx-форм остаётся окно браузера, а обычная форма выхода уходила бы без
+    вопроса – скрипт обязан спросить сам и отменить отправку при отказе."""
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    import web.main as wm
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node не установлен")
+    script = (Path(wm.__file__).parent / "static" / "v2" / "app.js").read_text(encoding="utf-8")
+    block = script[script.rindex("(function () {\n    var dlg = document.getElementById(\"confirm-dialog\")"):]
+    code = """
+const handlers = [];
+const asked = [];
+let answer = false;
+global.window = { confirm: (q) => { asked.push(q); return answer; } };
+global.document = {
+    getElementById: () => ({}),                      // <dialog> без showModal
+    addEventListener: (type, fn) => { if (type === 'submit') handlers.push(fn); },
+    body: { addEventListener() {} },
+};
+""" + block + """
+const submit = (form) => { let stopped = false; handlers.forEach((fn) => fn({ target: form, preventDefault() { stopped = true; } })); return stopped; };
+const logout = { hasAttribute: (a) => a === 'data-confirm-form', getAttribute: () => 'Выйти?' };
+const plain = { hasAttribute: () => false, getAttribute: () => null };
+const out = {};
+answer = false; out.refused = submit(logout);
+answer = true; out.agreed = submit(logout);
+out.plain = submit(plain);
+out.asked = asked;
+console.log(JSON.stringify(out));
+"""
+    out = subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == {"refused": True, "agreed": False, "plain": False,
+                                      "asked": ["Выйти?", "Выйти?"]}
+
+
+def test_v2_home_has_a_refresh_button_for_every_player():
+    """0.3.0o (просьба владельца): в шапке главного – кнопка «Обновить данные»
+    (в игре, открытой с домашнего экрана, обновить больше нечем). Она не форма:
+    сверку с сервером запускает общий скрипт. На экранах локаций её нет."""
+    _setup_state()
+    with TestClient(app) as client:
+        home = client.get("/status", headers=_V2_HEADERS).text
+        gym = client.get("/status", headers=_V2_GYM).text
+        # Тот же адрес, что зовёт кнопка, отдаёт главный экран вместе с ней.
+        synced = client.get("/reload", headers=_V2_HEADERS).text
+    head = home.split('<header class="topbar">', 1)[1].split("</header>", 1)[0]
+    button = re.search(r'<button type="button" class="refresh-btn" data-refresh[^>]*>', head)
+    assert button and 'aria-label="Обновить данные"' in button.group(0)
+    # Стоит перед переключателем сейвов (слева от него) и не зависит от него.
+    if "save-switch-form" in head:
+        assert head.index("data-refresh") < head.index("save-switch-form")
+    assert "data-refresh" not in gym
+    assert "data-refresh" in synced
+
+
+def test_v2_refresh_button_syncs_with_the_server_but_not_during_an_action():
+    """Нажатие – GET /reload в #status-bar с меткой экрана, под блоком
+    `reloading`; пока уходит действие игрока или идёт синхронизация – ничего."""
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    import web.main as wm
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node не установлен")
+    script = (Path(wm.__file__).parent / "templates" / "_scripts.html").read_text(encoding="utf-8")
+    sync = script[script.index("    function syncNow(path) {"):script.index("    /* Кнопка «Обновить» (0.3.0o)")]
+    click = script[script.index('    document.addEventListener("click", (e) => {\n        const btn = e.target && e.target.closest && e.target.closest("[data-refresh]");'):]
+    click = click[:click.index("\n    });\n") + len("\n    });\n")]
+    code = """
+const handlers = [];
+const calls = [];
+const classes = new Set();
+let mutationInFlight = false;
+let armed = 0;
+const overlay = { textContent: '' };
+const syncPending = () => classes.has('reloading');
+const armSyncGuardTimer = () => { armed += 1; };
+const htmx = { ajax: (verb, path, opts) => calls.push([verb, path, opts.target, opts.swap, opts.headers['X-2Walks-UI']]) };
+const document = {
+    addEventListener: (type, fn) => { if (type === 'click') handlers.push(fn); },
+    getElementById: () => overlay,
+    body: { classList: { add: (c) => classes.add(c), contains: (c) => classes.has(c) },
+            getAttribute: () => '{"X-2Walks-UI": "v2"}' },
+};
+""" + sync + click + """
+const press = (hit) => handlers.forEach((fn) => fn({ target: { closest: (sel) => (hit && sel === '[data-refresh]' ? {} : null) }, preventDefault() {} }));
+press(false);                                    // мимо кнопки
+press(true);                                     // по кнопке
+press(true);                                     // синхронизация уже идёт
+classes.clear(); mutationInFlight = true; press(true);   // уходит действие игрока
+console.log(JSON.stringify({ calls, armed, text: overlay.textContent }));
+"""
+    out = subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == {
+        "calls": [["GET", "/reload", "#status-bar", "innerHTML", "v2"]],
+        "armed": 1, "text": "Синхронизирую данные…",
+    }
+
+
+# ---------- Журнал событий (0.3.0o) ----------
+_V2_JOURNAL = {"X-2Walks-UI": "v2:journal"}
+
+
+def _journal_event(event_type: str, ts: float, user_id: str = "alex", **payload) -> dict:
+    return {"ts": ts, "type": event_type, "user_id": user_id, "payload": payload}
+
+
+def _journal_source(monkeypatch, events: list, total=None) -> dict:
+    """Подменяет чтение листа истории; считает обращения."""
+    import web.main as wm
+    calls = {"n": 0}
+
+    def fake():
+        calls["n"] += 1
+        return list(events), (len(events) if total is None else total)
+
+    monkeypatch.setattr(wm, "_journal_sheet_events", fake)
+    return calls
+
+
+def test_v2_journal_reads_the_sheet_through_storage(monkeypatch):
+    """Чтение таблицы – только через `storage` (он отдаёт события одного игрока),
+    с начала истории. Этому тесту conftest чтение таблицы не подменяет."""
+    import time as _time
+    import storage
+    import web.main as wm
+    asked = []
+
+    def fake(since_ts):
+        asked.append(since_ts)
+        return [_journal_event("level_up", _time.time(), from_level=1, to_level=2)], 3
+
+    monkeypatch.setattr(storage, "history_since_with_total", fake)
+    assert [e["type"] for e in wm._journal_events(fetch=True)] == ["level_up"]
+    assert asked == [0]
+
+
+def test_v2_journal_rows_speak_the_language_of_the_game():
+    """Строки журнала – словами экранов игры, а не консольной версии
+    («Сторож», «Обучение 11 → 12», плашка грейда), служебное в журнал не идёт."""
+    from web.main import _v2_journal_row
+
+    def row(event_type, **payload):
+        return _v2_journal_row({"ts": 1.0, "type": event_type, "payload": payload})
+
+    work = row("work_done", vacancy="watchman", hours=759, salary=6072.0)
+    assert (work["kind"], work["title"], work["detail"], work["amount"]) == (
+        "done", "Смена завершена", "Сторож · 31д 15ч (759ч)", "+6 072.00 $")
+    assert work["notable"] is True
+    skill = row("skill_upgraded", skill="inspiration", from_level=11, to_level=12)
+    assert (skill["title"], skill["detail"]) == ("Навык прокачан", "Обучение 11 → 12")
+    # Старое имя навыка без «_skill» тоже узнаётся.
+    assert row("skill_upgraded", skill="energy_max", from_level=1, to_level=2)["detail"] == "Energy Max 1 → 2"
+    drop = row("drop", adventure="walk_hard", item_type="ring", grade="a-grade",
+               characteristic="luck", bonus=4, quality=71.0, price=106)
+    assert (drop["kind"], drop["title"], drop["detail"]) == ("find", "Находка", "Кольцо · Luck +4 · качество 71.00")
+    assert (drop["grade"], drop["grade_class"]) == ("A", "grade-a")
+    backpack = row("drop", item_type="backpack", grade="b-grade", characteristic="backpack_capacity", bonus=4)
+    assert backpack["detail"] == "Рюкзак · +4 слотов"
+    junk = row("junk_sold", adventure="walk_hard", name="Потёртый компас", price=38.4)
+    assert (junk["title"], junk["detail"], junk["amount"]) == ("Вещь на продажу", "Потёртый компас", "+38.40 $")
+    craft = row("item_crafted", item_type="necklace", characteristic="stamina", from_grade="s-grade",
+                to_grade="s+grade", new_quality=57.68)
+    assert (craft["kind"], craft["detail"], craft["grade"]) == ("forge", "Ожерелье · Stamina · качество 57.68", "S+")
+    repair = row("item_repaired", item_type="helmet", grade="s-grade", from_quality=18.2, to_quality=23.25)
+    assert repair["detail"] == "Шлем · качество 18.20 → 23.25"
+    deposit = row("deposit", amount=500, balance_after=1512.54)
+    assert (deposit["kind"], deposit["title"], deposit["detail"], deposit["amount"]) == (
+        "bank", "Депозит пополнен", "на счёте 1 512.54 $", "−500.00 $")   # из кошелька ушло
+    assert row("withdraw", amount=100, balance_after=516.11)["amount"] == "+100.00 $"
+    assert row("take_loan", amount=300, debt_after=300.0)["amount"] == "+300.00 $"
+    assert deposit["notable"] is False                # своё действие – не «пропущенное»
+    assert row("repay_loan", amount=100, debt_after=0.0, closed=True)["title"] == "Кредит закрыт"
+    assert row("repay_loan", amount=100, debt_after=50.0)["title"] == "Платёж по кредиту"
+    assert row("adventure_done", name="walk_hard")["detail"] == "Прогулка в лес"
+    assert row("level_up", from_level=13, to_level=14)["detail"] == "Уровень 13 → 14"
+    sold = row("item_sold", item_type="shoes", grade="c-grade", characteristic="stamina", bonus=1, refund=12.5)
+    assert (sold["kind"], sold["amount"]) == ("trade", "+12.50 $")
+    # Мелочи – отдельный вид, во вкладке «Все».
+    assert row("work_extend", vacancy="watchman", added_hours=1, total_hours=759)["kind"] == "minor"
+    assert row("steps_set", previous=0, value=12500, source="web")["detail"] == "0 → 12 500"
+    # Служебное и незнакомое – не показываем; кривые поля экран не роняют.
+    for hidden in ("save", "sync_conflict", "item_equipped", "item_unequipped", "item_restored", "что-то новое"):
+        assert row(hidden) is None, hidden
+    assert _v2_journal_row({"ts": 1.0, "type": "work_done", "payload": "не словарь"}) is None
+    assert row("work_done")["detail"] == "0ч"
+
+
+def test_v2_journal_picture_name_never_comes_from_the_event(tmp_path, monkeypatch):
+    """Картинка строки – только по известным таблицам: поле события в путь файла
+    не подставляется, даже если такой файл существует."""
+    import web.main as wm
+    img = tmp_path / "img"
+    img.mkdir()
+    (img / "item-ring.webp").write_bytes(b"x")
+    (tmp_path / "secret.webp").write_bytes(b"x")
+    (img / "session-work-evil.webp").write_bytes(b"x")
+    monkeypatch.setattr(wm, "_V2_IMG_DIR", img)
+
+    def picture(event_type, **payload):
+        return wm._v2_journal_row({"ts": 1.0, "type": event_type, "payload": payload})["img"]
+
+    assert picture("drop", item_type="ring", grade="a-grade").startswith("/static/v2/img/item-ring.webp")
+    assert picture("drop", item_type="../secret", grade="a-grade") is None
+    assert picture("work_done", vacancy="evil", hours=1, salary=1) is None
+    assert picture("junk_sold", name="../secret", price=1) is None
+
+
+def test_v2_journal_reads_the_players_own_history_file(tmp_path, monkeypatch):
+    """Запасной источник – файл истории ИГРОКА (через `storage.local_path`):
+    у каждого свой; битые строки и оборванные байты пропускаются."""
+    import json
+    import storage
+    import web.main as wm
+
+    def path_for(default_path, create_dir=False):
+        return str(tmp_path / f"{wm.current_player_id()}-{default_path}")
+
+    monkeypatch.setattr(storage, "local_path", path_for)
+    mine = json.dumps(_journal_event("work_done", 5.0, vacancy="watchman", hours=1, salary=1.0), ensure_ascii=False)
+    foreign = json.dumps(_journal_event("work_done", 6.0, user_id="misha", vacancy="factory", hours=1, salary=1.0))
+    other = json.dumps(_journal_event("level_up", 7.0, user_id=_SECOND, from_level=1, to_level=2))
+    (tmp_path / f"{_OWNER}-history.jsonl").write_bytes(
+        (mine + "\n" + "не json\n" + "[1, 2]\n" + "\n" + foreign + "\n").encode("utf-8") + b'{"ts": 9, "type": "\xd0\n')
+    (tmp_path / f"{_SECOND}-history.jsonl").write_text(other + "\n", encoding="utf-8")
+    assert [e["ts"] for e in wm._journal_local_events()] == [5.0]
+    with _use_player(_SECOND):
+        assert [e["type"] for e in wm._journal_local_events()] == ["level_up"]
+    with _use_player("newcomer"):
+        assert wm._journal_local_events() == []               # файла нет – пусто, не ошибка
+
+
+def test_v2_journal_trouble_never_breaks_the_screens(monkeypatch):
+    """Журнал только показывает: кривые события и сбой чтения не роняют ни сам
+    экран, ни остальные (точка на шестерёнке есть на каждом)."""
+    import time as _time
+    import web.main as wm
+    now = _time.time()
+    crooked = [
+        "не событие", None, 42,
+        {"ts": "вчера", "type": "work_done", "payload": {}},
+        {"ts": now - 5, "type": ["список"], "payload": {}},
+        _journal_event("drop", now - 4, item_type="ring", grade=["a-grade"], characteristic="luck", bonus=4),
+        _journal_event("work_done", now - 3, vacancy="watchman", hours="много", salary="?"),
+        _journal_event("skill_upgraded", 1e18, skill="stamina", from_level=1, to_level=2),
+        _journal_event("level_up", now - 1, from_level=1, to_level=2),
+    ]
+    monkeypatch.setattr(wm, "_journal_local_events", lambda: crooked)
+    _journal_source(monkeypatch, crooked)
+    _setup_state()
+    with TestClient(app) as client:
+        journal = client.get("/status", headers=_V2_JOURNAL)
+        home = client.get("/status", headers=_V2_HEADERS)
+    assert journal.status_code == 200 and home.status_code == 200
+    assert "Новый уровень" in journal.text
+    # Источник падает целиком – экраны живы, просто без точки.
+    wm._journal_cache.clear()
+
+    def boom():
+        raise RuntimeError("файл истории не читается")
+
+    monkeypatch.setattr(wm, "_journal_local_events", boom)
+    with TestClient(app) as client:
+        home = client.get("/status", headers=_V2_HEADERS)
+        assert home.status_code == 200 and "data-journal-latest" not in home.text
+
+
+def test_v2_journal_waits_a_minute_after_a_failed_read(monkeypatch):
+    """Таблица лежит – не ждём сеть на каждом показе журнала: следующая попытка
+    не раньше чем через минуту. Два разных события в один миг – две строки."""
+    import time as _time
+    import web.main as wm
+    now = _time.time()
+    calls = _journal_source(monkeypatch, [], total=0)
+    monkeypatch.setattr(wm, "_journal_local_events", lambda: [
+        _journal_event("deposit", now, amount=5, balance_after=5.0),
+        _journal_event("deposit", now, amount=7, balance_after=12.0),
+        _journal_event("deposit", now, amount=7, balance_after=12.0),      # тот же – повтор
+    ])
+    _setup_state()
+    with TestClient(app) as client:
+        client.get("/journal")                                  # полная страница – без сети
+        body = client.get("/status", headers=_V2_JOURNAL).text
+        client.get("/status", headers=_V2_JOURNAL)
+        assert calls["n"] == 1
+        wm._journal_cache[_OWNER]["at"] -= wm._JOURNAL_TTL_SEC + 1
+        client.get("/status", headers=_V2_JOURNAL)
+        assert calls["n"] == 2
+    assert body.count("Депозит пополнен") == 2
+
+
+def test_v2_journal_small_events_do_not_crowd_out_the_main_ones(monkeypatch):
+    """Строк «главного» – до 400, мелочей – до 200 сверх того: сотни «+1 час к
+    смене» не вытесняют завершённые смены из журнала."""
+    import time as _time
+    import web.main as wm
+    now = _time.time()
+    events = [_journal_event("work_extend", now - i, vacancy="watchman", added_hours=1, total_hours=i)
+              for i in range(600)]
+    events += [_journal_event("work_done", now - 1000 - i, vacancy="watchman", hours=i, salary=1.0)
+               for i in range(450)]
+    view = wm._build_v2_journal_view(wm._journal_newest(events))
+    kinds = [row["kind"] for day in view["days"] for row in day["rows"]]
+    assert kinds.count("minor") == wm._JOURNAL_MAX_MINOR_ROWS == 200
+    assert kinds.count("done") == wm._JOURNAL_MAX_ROWS == 400
+    assert view["count"] == 600
+
+
+def test_v2_journal_script_marks_new_rows_and_remembers_the_view():
+    """Скрипт журнала: важные строки позже отметки на устройстве – новые;
+    открытие журнала отмечает всё просмотренным; первое открытие ничего не
+    подсвечивает; вне журнала – точка на шестерёнке и счётчик; фильтр и «ещё»."""
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    import web.main as wm
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node не установлен")
+    script = (Path(wm.__file__).parent / "static" / "v2" / "app.js").read_text(encoding="utf-8")
+    block = script[script.rindex("/* ---------- Журнал событий (0.3.0o) ----------"):]
+    code = r"""
+function el(attrs, children) {
+    const node = { attrs: attrs || {}, children: children || [], hidden: false, textContent: '', classes: new Set() };
+    node.getAttribute = (name) => (name in node.attrs ? node.attrs[name] : null);
+    node.setAttribute = (name, value) => { node.attrs[name] = value; };
+    node.hasAttribute = (name) => name in node.attrs;
+    node.classList = { toggle: (c, on) => (on ? node.classes.add(c) : node.classes.delete(c)),
+                       add: (c) => node.classes.add(c), remove: (c) => node.classes.delete(c) };
+    const match = (n, sel) => { const m = /^\[([\w-]+)(?:=(\w+))?\]$/.exec(sel); return m[1] in n.attrs && (m[2] === undefined || n.attrs[m[1]] === m[2]); };
+    const walk = (n, sel, out) => { n.children.forEach((c) => { if (match(c, sel)) out.push(c); walk(c, sel, out); }); return out; };
+    node.querySelectorAll = (sel) => walk(node, sel, []);
+    node.querySelector = (sel) => walk(node, sel, [])[0] || null;
+    node.closest = (sel) => (match(node, sel) ? node : null);
+    return node;
+}
+const row = (ts, kind, notable) => el(Object.assign({ 'data-jr-row': '', 'data-jr-kind': kind, 'data-jr-ts': String(ts) }, notable ? { 'data-jr-notable': '' } : {}), [el({ 'data-jr-dot': '' })]);
+function run(stored, page) {
+    const store = new Map(stored === null ? [] : [['2walks.journal.seen:alex', String(stored)]]);
+    const handlers = {};
+    const body = el({ 'hx-headers': '{"X-2Walks-Save": "alex"}' }, page);
+    body.addEventListener = (type, fn) => { handlers['body:' + type] = fn; };
+    global.window = { localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) } };
+    global.document = { body, querySelector: body.querySelector, querySelectorAll: body.querySelectorAll,
+                        addEventListener: (type, fn) => { handlers[type] = fn; } };
+    BLOCK
+    handlers.DOMContentLoaded();
+    return { store, handlers, body, click: (node) => handlers.click({ target: node }) };
+}
+const journal = (rows) => el({ 'data-journal': '' }, [el({ 'data-jr-day': '' }, rows), el({ 'data-jr-more': '' }), el({ 'data-jr-empty': '' })]);
+const isNew = (rows) => rows.map((r) => r.classes.has('jr-new'));
+const out = {};
+
+// 1. Первое открытие на устройстве: ничего не подсвечено, отметка = последнее важное.
+let rows = [row(300, 'bank', false), row(200, 'done', true), row(100, 'find', true)];
+let r = run(null, [journal(rows), el({ 'data-journal-latest': '200' })]);
+out.first = [isNew(rows), r.store.get('2walks.journal.seen:alex'), r.body.querySelector('[data-journal-latest]').hidden];
+// ...и после прихода свежего фрагмента с более поздним событием – тоже ничего.
+rows.unshift(row(400, 'done', true)); r.body.children[0].children[0].children = rows; r.handlers['body:htmx:afterSwap']();
+out.firstAfterSwap = [isNew(rows), r.store.get('2walks.journal.seen:alex')];
+
+// 2. Отметка 100: новое – только важное позже неё; своё действие (банк) – нет.
+rows = [row(300, 'bank', false), row(200, 'done', true), row(100, 'find', true)];
+r = run(100, [journal(rows), el({ 'data-journal-latest': '200' })]);
+out.second = [isNew(rows), rows[1].children[0].hidden, rows[2].children[0].hidden, r.store.get('2walks.journal.seen:alex')];
+// Подсветка держится, пока страница открыта (перерисовка её не снимает)...
+r.handlers['body:htmx:afterSwap'](); out.secondKept = isNew(rows);
+// ...а при следующем заходе её уже нет.
+rows.forEach((x) => x.classes.clear()); r = run(Number(r.store.get('2walks.journal.seen:alex')), [journal(rows)]);
+out.nextVisit = isNew(rows);
+
+// 3. Вне журнала: точка и счётчик, отметка не меняется.
+const counter = el({ 'data-journal-count': '', 'data-journal-notable': '200,150,90' });
+r = run(100, [el({ 'data-journal-latest': '200' }), counter]);
+out.outside = [r.body.querySelector('[data-journal-latest]').hidden, counter.hidden, counter.textContent, r.store.get('2walks.journal.seen:alex')];
+const one = el({ 'data-journal-count': '', 'data-journal-notable': '200,90' });
+run(100, [one]); out.one = one.textContent;
+const none = el({ 'data-journal-count': '', 'data-journal-notable': '90' });
+run(100, [none]); out.none = [none.hidden, none.textContent];
+
+// 3а. Новый игрок: журнал пуст – отметка всё равно ставится (0), и первое же
+// событие при следующем заходе подсвечено. Вне журнала ноль не пишется.
+r = run(null, [journal([])]);
+out.newcomer = [r.store.get('2walks.journal.seen:alex')];
+rows = [row(50, 'done', true)];
+r = run(Number(r.store.get('2walks.journal.seen:alex')), [journal(rows)]);
+out.newcomer.push(isNew(rows));
+r = run(null, [el({ 'data-journal-count': '', 'data-journal-notable': '' })]);
+out.newcomer.push(r.store.has('2walks.journal.seen:alex'));
+
+// 4. Фильтр и «Показать ещё»: 60 главных + 5 мелочей.
+rows = []; for (let i = 0; i < 60; i++) rows.push(row(1000 - i, i % 2 ? 'done' : 'bank', false));
+for (let i = 0; i < 5; i++) rows.push(row(100 - i, 'minor', false));
+const chips = ['main', 'bank', 'all'].map((k) => el({ 'data-jr-filter': k }));
+r = run(1, [journal(rows)].concat(chips));
+const shown = () => rows.filter((x) => !x.hidden).length;
+const more = () => r.body.querySelector('[data-jr-more]').hidden;
+out.filter = [[shown(), more()]];
+r.click(r.body.querySelector('[data-jr-more]')); out.filter.push([shown(), more()]);
+r.click(chips[2]); out.filter.push([shown(), more()]);
+r.click(r.body.querySelector('[data-jr-more]')); out.filter.push([shown(), more()]);
+r.click(chips[1]); out.filter.push([shown(), more(), chips[1].classes.has('is-on'), chips[0].classes.has('is-on')]);
+out.firstRow = rows.filter((x) => x.classes.has('jr-first')).length;
+console.log(JSON.stringify(out));
+""".replace("BLOCK", block)
+    out = subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == {
+        "first": [[False, False, False], "200", True],
+        "firstAfterSwap": [[False, False, False, False], "400"],
+        "second": [[False, True, False], False, True, "200"],
+        "secondKept": [False, True, False],
+        "nextVisit": [False, False, False],
+        "outside": [False, False, "2 новых", "100"],
+        "one": "1 новое",
+        "none": [True, ""],
+        "newcomer": ["0", [True], False],
+        "filter": [[50, False], [60, True], [50, False], [65, True], [30, True, True, False]],
+        "firstRow": 1,
+    }
+
+
+def test_v2_journal_screen_lists_events_by_day_newest_first(monkeypatch):
+    import time as _time
+    now = _time.time()
+    day = 86400
+    events = [
+        _journal_event("work_done", now - 60, vacancy="watchman", hours=8, salary=64.0),
+        _journal_event("deposit", now - 120, amount=500, balance_after=1500.0),
+        _journal_event("save", now - 130),
+        _journal_event("skill_upgraded", now - day, skill="stamina", from_level=3, to_level=4),
+        _journal_event("steps_set", now - 3 * day, previous=0, value=5000, source="web"),
+    ]
+    calls = _journal_source(monkeypatch, events)
+    _setup_state()
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_JOURNAL).text
+    assert calls["n"] == 1
+    assert 'class="screen-title">Журнал</h1>' in body
+    rows = re.findall(r'<li class="jr-row" data-jr-row data-jr-kind="(\w+)" data-jr-ts="([\d.]+)"( data-jr-notable)?>', body)
+    assert [(kind, bool(notable)) for kind, _, notable in rows] == [
+        ("done", True), ("bank", False), ("done", True), ("minor", False)]
+    assert [float(ts) for _, ts, _ in rows] == sorted((float(ts) for _, ts, _ in rows), reverse=True)
+    titles = re.findall(r'<h2 class="jr-day-title">([^<]+)</h2>', body)
+    assert titles[:2] == ["Сегодня", "Вчера"] and len(titles) == 3 and re.fullmatch(r"\d{1,2} [а-я]+( \d{4})?", titles[2])
+    assert "Смена завершена" in body and "Сторож · 8ч" in body and "<b>+64.00 $</b>" in body
+    assert "Сохранение" not in body
+    filters = re.findall(r'data-jr-filter="(\w+)"', body)
+    assert filters == ["main", "done", "find", "forge", "bank", "all"]
+    assert "data-jr-more" in body and "hx-post" not in body.split("data-journal>", 1)[1].split("</nav>", 1)[0]
+    # Вкладка «Настройки» подсвечена: журнал открывают с неё.
+    assert re.search(r'<a class="tab is-active" href="/settings"', body)
+
+
+def test_v2_journal_page_opens_without_waiting_for_the_sheet(monkeypatch):
+    """Полная страница рисуется из того, что уже в памяти; таблицу читает
+    свежий фрагмент за ней, и не чаще раза в минуту."""
+    import time as _time
+    import web.main as wm
+    events = [_journal_event("work_done", _time.time() - 60, vacancy="watchman", hours=8, salary=64.0)]
+    calls = _journal_source(monkeypatch, events)
+    _setup_state()
+    with TestClient(app) as client:
+        page = client.get("/journal")
+        assert page.status_code == 200 and calls["n"] == 0
+        assert "Здесь пока пусто" in page.text and '"X-2Walks-UI": "v2:journal"' in page.text
+        fresh = client.get("/status", headers=_V2_JOURNAL).text
+        assert calls["n"] == 1 and "Смена завершена" in fresh
+        client.get("/status", headers=_V2_JOURNAL)
+        assert calls["n"] == 1                               # моложе минуты – из памяти
+        wm._journal_cache[_OWNER]["at"] -= wm._JOURNAL_TTL_SEC + 1
+        client.get("/status", headers=_V2_JOURNAL)
+        assert calls["n"] == 2
+        # Другие экраны таблицу ради журнала не читают.
+        client.get("/status", headers=_V2_HEADERS)
+        client.get("/status", headers={"X-2Walks-UI": "v2:settings"})
+        assert calls["n"] == 2
+
+
+def test_v2_journal_adds_events_of_this_process_and_survives_a_dead_sheet(monkeypatch):
+    import time as _time
+    import history
+    import web.main as wm
+    now = _time.time()
+    # Таблица недоступна (ноль прочитанных строк) – остаётся файл на сервере.
+    calls = _journal_source(monkeypatch, [], total=0)
+    monkeypatch.setattr(wm, "_journal_local_events",
+                        lambda: [_journal_event("adventure_done", now - 500, name="walk_easy")])
+    _setup_state()
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_JOURNAL).text
+        assert calls["n"] == 1 and "Прогулка вокруг озера" in body
+        # Событие, записанное сервером только что, видно без нового чтения таблицы.
+        history._remember(_journal_event("skill_upgraded", now, skill="stamina", from_level=3, to_level=4))
+        history._remember(_journal_event("work_done", now, user_id="misha", vacancy="factory", hours=1, salary=1.0))
+        body = client.get("/status", headers=_V2_JOURNAL).text
+    assert body.index("Навык прокачан") < body.index("Приключение пройдено")
+    assert "Завод" not in body                               # чужое событие в журнал не попало
+    # Таблица ожила, но одной записи в ней нет (запись «по возможности» не
+    # прошла) – событие из файла сервера остаётся в журнале.
+    _journal_source(monkeypatch, [_journal_event("level_up", now - 900, from_level=1, to_level=2)])
+    wm._journal_cache[_OWNER]["at"] -= wm._JOURNAL_TTL_SEC + 1
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_JOURNAL).text
+    assert "Новый уровень" in body and "Прогулка вокруг озера" in body
+    # Повтор того же события из двух источников – одна строка.
+    monkeypatch.setattr(wm, "_journal_local_events",
+                        lambda: [_journal_event("skill_upgraded", now, skill="stamina", from_level=3, to_level=4)])
+    wm._journal_cache.clear()
+    with TestClient(app) as client:
+        assert client.get("/status", headers=_V2_JOURNAL).text.count("Навык прокачан") == 1
+
+
+def test_v2_journal_is_kept_per_player(monkeypatch):
+    """Каждый видит только свой журнал: запомненное для одного игрока другому не отдаётся."""
+    import time as _time
+    import web.main as wm
+    now = _time.time()
+    monkeypatch.setattr(wm, "_journal_local_events",
+                        lambda: [_journal_event("work_done", now, vacancy="watchman", hours=8, salary=64.0)])
+    assert [e["type"] for e in wm._journal_events(fetch=False)] == ["work_done"]
+    monkeypatch.setattr(wm, "_journal_local_events", lambda: [])
+    with _use_player(_SECOND):
+        assert wm._journal_events(fetch=False) == []
+    assert [e["type"] for e in wm._journal_events(fetch=False)] == ["work_done"]
+
+
+def test_v2_settings_links_the_journal_and_every_screen_carries_the_mark(monkeypatch):
+    """На «Настройках» – карточка журнала с отметками времени важных событий
+    (счётчик «N новых» считает браузер), на вкладке-шестерёнке любого экрана –
+    время последнего важного события. Своё действие (депозит) важным не считается."""
+    import time as _time
+    import web.main as wm
+    now = _time.time()
+    monkeypatch.setattr(wm, "_journal_local_events", lambda: [
+        _journal_event("deposit", now - 1, amount=5, balance_after=5.0),
+        _journal_event("work_done", now - 10, vacancy="watchman", hours=8, salary=64.0),
+        _journal_event("skill_upgraded", now - 20, skill="stamina", from_level=3, to_level=4),
+    ])
+    _setup_state()
+    with TestClient(app) as client:
+        settings = client.get("/status", headers={"X-2Walks-UI": "v2:settings"}).text
+        home = client.get("/status", headers=_V2_HEADERS).text
+        gym = client.get("/status", headers=_V2_GYM).text
+    card = settings.split('id="st-journal"', 1)[1].split("</section>", 1)[0]
+    assert 'href="/journal"' in card and "Журнал событий" in card
+    marks = re.search(r'data-journal-notable="([^"]*)"', card).group(1).split(",")
+    assert [round(float(m) - now) for m in marks] == [-10, -20]
+    for body in (settings, home, gym):
+        dot = re.search(r'<span class="tab-dot" data-journal-latest="([\d.]+)" hidden>', body)
+        assert dot and round(float(dot.group(1)) - now) == -10
+        assert body.count("data-journal-latest") == 1
+    # Событий нет – нет и точки.
+    wm._journal_cache.clear()
+    monkeypatch.setattr(wm, "_journal_local_events", lambda: [])
+    with TestClient(app) as client:
+        assert "data-journal-latest" not in client.get("/status", headers=_V2_HEADERS).text
+
+
+def test_history_remembers_events_of_this_process_per_player():
+    import history
+    history._remember({"ts": 1.0, "type": "save", "user_id": _OWNER, "payload": {}})
+    history._remember({"ts": 2.0, "type": "save", "user_id": "misha", "payload": {}})
+    assert [e["ts"] for e in history.recent_events()] == [1.0]
+    assert [e["ts"] for e in history.recent_events("misha")] == [2.0]
+    with _use_player(_SECOND):
+        assert history.recent_events() == []
+    for i in range(history._RECENT_LIMIT + 5):
+        history._remember({"ts": float(i), "type": "save", "user_id": _OWNER, "payload": {}})
+    assert len(history.recent_events()) == history._RECENT_LIMIT
 
 
 def test_every_tab_has_a_picture_on_disk():

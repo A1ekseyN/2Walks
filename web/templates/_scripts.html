@@ -343,6 +343,13 @@
            в нём ?sort=; у /v2 — data-reload-path: его load-запрос может быть
            дешёвым /status, а после bfcache нужна полная синхронизация), заголовки — из hx-headers на <body> (метка нового интерфейса). */
         const trigger = document.querySelector('[hx-trigger="load"][hx-get]');
+        syncNow(trigger ? (trigger.dataset.reloadPath || trigger.getAttribute("hx-get")) : "/reload");
+    });
+    /* Свежий фрагмент экрана с сервера под оверлеем «Синхронизирую данные…».
+       Зовут: возврат из bfcache (выше) и кнопка «Обновить» в шапке нового
+       интерфейса (data-refresh, 0.3.0o) – у неё путь «/reload», полная сверка
+       с таблицей. */
+    function syncNow(path) {
         let headers = {};
         try { headers = JSON.parse(document.body.getAttribute("hx-headers") || "{}"); } catch (err) { headers = {}; }
         const overlayText = document.getElementById("save-overlay-text");
@@ -351,9 +358,19 @@
            завершение этого /reload (reloadFinished) и страховочный таймер. */
         document.body.classList.add("reloading");
         armSyncGuardTimer();
-        htmx.ajax("GET", trigger ? (trigger.dataset.reloadPath || trigger.getAttribute("hx-get")) : "/reload", {
-            target: "#status-bar", swap: "innerHTML", headers: headers,
-        });
+        htmx.ajax("GET", path, { target: "#status-bar", swap: "innerHTML", headers: headers });
+    }
+    /* Кнопка «Обновить» (0.3.0o): в игре, открытой значком с домашнего экрана,
+       нет жеста «потянуть вниз». Сверяет данные с сервером, страницу не
+       перезагружает. Пока уходит действие игрока или уже идёт синхронизация –
+       не срабатывает. Слушатель на document: шапка перерисовывается вместе с
+       #status-bar. */
+    document.addEventListener("click", (e) => {
+        const btn = e.target && e.target.closest && e.target.closest("[data-refresh]");
+        if (!btn) return;
+        e.preventDefault();
+        if (mutationInFlight || syncPending()) return;
+        syncNow("/reload");
     });
     /* GET /reload ответил ошибкой (5xx) или не уложился в таймаут: swap'а не
        будет, htmx:sendError не сработает — без этого overlay «Синхронизирую

@@ -96,6 +96,24 @@ img { display: block; max-width: 100%; }
     gap: 8px;
     min-width: 0;
 }
+/* Кнопка «Обновить данные» в шапке главного (0.3.0o): белые стрелки без
+   подложки (выбор владельца). Область нажатия – 40 px при значке 26 px. */
+.refresh-btn {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: #fff;
+    cursor: pointer;
+    filter: drop-shadow(0 2px 0 rgba(8, 18, 45, 0.45));
+    -webkit-tap-highlight-color: transparent;
+}
+.refresh-btn:active { opacity: 0.6; }
 /* Переключатель сейвов владельца (4.53.4): основной ↔ игра с нуля. */
 .save-switch-form { flex: 0 0 auto; margin: 0; }
 .save-mark {
@@ -570,6 +588,18 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--gold); outline-
 /* Серый значок (0.3.0m): на плитке «Кузница» пары для крафта есть, но на крафт
    не хватает ресурсов. */
 .tile-badge-off { background: #e3e6ee; color: #5b6477; }
+/* Окно прогулки на карте, инвентарь полон (0.3.0o): предупреждение одной
+   строкой без плашки – плашка в три строки уводила «Начать» под край окна. */
+.walk-full-line { margin: -4px 0; font-size: 13px; line-height: 1.2; font-weight: 800; color: #8a5a00; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Узкий телефон: строка целиком не входила («…находка подож…») – мельче и без значка. */
+@media (max-width: 360px) {
+    .walk-full-line { font-size: 12px; }
+    .walk-full-line .mini-ico, .walk-full-line > span[aria-hidden] { display: none; }
+}
+/* Локация сейчас закрыта (0.3.0o: ждёт находка – прогулку не начать): картинка
+   серая, подпись приглушена. Значок предмета на плашке остаётся цветным. */
+.tile-off .tile-art > img { filter: grayscale(1) brightness(0.92); }
+.tile-off .tile-label { color: #b9c2d8; }
 /* Долг по кредиту — второй значок, красный, в нижнем углу. */
 .tile-badge-debt { top: auto; bottom: 6px; background: var(--danger); color: #fff; }
 /* Суммы на плитке Банка длиннее прочих значков: шрифт чуть мельче на узких
@@ -1606,6 +1636,13 @@ body::after {
     font-size: 11px; font-weight: 900; line-height: 18px; text-align: center;
     box-shadow: 0 0 0 2px var(--navy);
 }
+/* Точка «в журнале есть непросмотренное» на шестерёнке (0.3.0o). */
+.tab-dot {
+    position: absolute; top: 4px; left: calc(50% + 12px);
+    width: 12px; height: 12px; border-radius: 50%;
+    background: var(--danger); box-shadow: 0 0 0 2px var(--navy);
+}
+.tab-dot[hidden] { display: none; }
 /* Заполнение рюкзака «16/18» на вкладке «Инвентарь» (0.3.0j): жёлтая плашка,
    как «7/8» на плитке «Экипировка»; начинается чуть правее середины значка. */
 .tab-count {
@@ -1905,3 +1942,55 @@ body.reloading #save-overlay { opacity: 1; transition: none; }
    когда не хватает и шагов, и энергии – две строки с тире под подписью. */
 .miss { white-space: nowrap; }
 .miss-line { display: block; }   /* шаги и энергия – каждое своей строкой */
+
+
+/* ---------- Журнал событий (0.3.0o) ---------- */
+/* Фильтр – одной строкой с прокруткой вбок: шесть кнопок в ширину не входят. */
+.jr-filters {
+    display: flex; gap: 6px; margin: 0 -16px 4px; padding: 2px 16px 6px;
+    overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+}
+.jr-filters::-webkit-scrollbar { display: none; }
+.jr-filters .chip-btn { flex: 0 0 auto; }
+.jr-day[hidden], .jr-row[hidden], .jr-more[hidden], .jr-empty[hidden], .jr-dot[hidden], .jr-count[hidden] { display: none; }
+.jr-day-title {
+    margin: 12px 4px 6px; font-size: 15px; font-weight: 900; color: #fff;
+    text-shadow: 0 2px 0 rgba(10, 30, 80, 0.35);
+}
+.jr-list { list-style: none; margin: 0; padding: 2px 12px; overflow: hidden; }
+.jr-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 0; border-top: 2px solid var(--card-line);
+}
+/* Первая ВИДИМАЯ строка списка – без черты сверху (класс ставит app.js: при
+   фильтре первая в разметке может быть скрыта). */
+.jr-row.jr-first { border-top: 0; }
+.jr-art {
+    flex: 0 0 44px; height: 44px; border-radius: 12px; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(160deg, #cdd6ea, #eef2fb); font-size: 24px;
+}
+.jr-art img { width: 100%; height: 100%; object-fit: cover; }
+/* Значок-эмодзи, заменённый картинкой (`v2icons`), не растягивать на весь квадрат. */
+.jr-art .mini-ico { width: 28px; height: 28px; object-fit: contain; }
+.jr-body { flex: 1 1 auto; min-width: 0; display: grid; gap: 1px; }
+.jr-title { font-size: 15px; font-weight: 900; }
+.jr-detail { font-size: 13px; font-weight: 700; color: var(--muted); overflow-wrap: anywhere; }
+.jr-detail b { color: var(--ink); font-weight: 900; white-space: nowrap; }
+.jr-side { flex: 0 0 auto; display: grid; justify-items: end; gap: 3px; }
+.jr-time { font-size: 12px; font-weight: 800; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* Новое с прошлого просмотра: жёлтая подсветка строки и красная точка. */
+.jr-row.jr-new {
+    margin: 0 -12px; padding-left: 12px; padding-right: 12px;
+    background: linear-gradient(90deg, #fff0b8, rgba(255, 240, 184, 0) 75%);
+}
+.jr-dot {
+    display: inline-block; width: 9px; height: 9px; margin-left: 6px;
+    border-radius: 50%; background: var(--danger); vertical-align: middle;
+}
+.jr-more { margin-top: 12px; }
+.jr-empty { margin-top: 12px; }
+.jr-count {
+    flex: 0 0 auto; padding: 3px 9px; border-radius: 999px;
+    background: var(--danger); color: #fff; font-size: 12px; font-weight: 900;
+}

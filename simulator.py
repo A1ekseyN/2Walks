@@ -57,7 +57,7 @@ from forge import (
     GRADE_TIER, _recalc_item_price, craft_duration, craft_item, crafting_cost_effective,
     find_craftable_groups, repair_cost_effective, repair_duration,
 )
-from inventory import Wear_Equipped_Items, _sell_item_at_index
+from inventory import Wear_Equipped_Items, _resolve_pending_drop_sell_new, _sell_item_at_index
 from item_fields import first
 from loadout import _ITEM_TYPE_TO_SLOTS, _best_backpack, apply_loadout, preview_loadout_diff
 from functions import today_steps_to_yesterday_steps, total_bonus_steps
@@ -685,6 +685,16 @@ class Sim:
             collected = s.pending_drop is not None and self._game(auto_collect_pending_drop, s) is not None
             if dressed and not collected:
                 break                    # иначе – ещё круг: игра отказала из-за места или пришла находка
+        # 0.3.0o – с ждущей находкой игра новую прогулку не начнёт. Обычно до
+        # этого места находка уже подобрана: `_tidy` освобождает слот продажей
+        # лишнего, и игра кладёт её в инвентарь. Ветка – страховка на случай,
+        # когда подобрать не вышло (правило подбора в игре изменится): тогда
+        # игрок находку продаёт, а не уходит на прогулку с ней в ожидании.
+        if s.pending_drop is not None:
+            money = s.money
+            self._game(_resolve_pending_drop_sell_new, s)
+            self.result.sold += s.money - money
+            self.result.lost_space += 1          # как и продажа из-за места в `_tidy`
         self._check_set()
 
     def _forge_locked(self) -> bool:

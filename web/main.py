@@ -1776,6 +1776,8 @@ _V2_SCREENS: dict[str, dict[str, str]] = {
     # Список игроков (4.53.6) – экран только для владельца: остальным вместо
     # него отдаётся главный (`_v2_screen`) или 404 (`_v2_shell`).
     "players": {"fragment": "v2/_players_fragment.html", "title": "Игроки"},
+    # Журнал событий (0.3.0o) – открывается с «Настроек»; у каждого игрока свой.
+    "journal": {"fragment": "v2/_journal_fragment.html", "title": "Журнал"},
 }
 _V2_OWNER_SCREENS = frozenset({"players"})
 # Сколько секунд после успешной синхронизации переход между экранами
@@ -2352,10 +2354,11 @@ def _build_v2_adventure_view(state, context: dict) -> dict:
             "price": _v2_short_steps(int(w["cost_steps"])),
             # Цена зелёная — шагов хватает, красная — нет; во время идущей
             # прогулки и у закрытых — обычного цвета (None).
-            "steps_ok": (None if base["active"] or w["locked"]
+            # Находка ждёт (0.3.0o) — пойти нельзя никуда: цена тоже обычного цвета.
+            "steps_ok": (None if base["active"] or w["locked"] or base.get("blocked")
                          else not (w.get("missing") or {}).get("steps")),
             # Не хватает энергии — батарея после цены.
-            "short_energy": (not base["active"] and not w["locked"]
+            "short_energy": (not base["active"] and not w["locked"] and not base.get("blocked")
                              and bool((w.get("missing") or {}).get("energy"))),
             "title": w["label"], "emoji": w["emoji"], "img": w["img"],
             "locked": bool(w["locked"]), "current": w["name"] == active_name,
@@ -2366,6 +2369,10 @@ def _build_v2_adventure_view(state, context: dict) -> dict:
             "check": _v2_walk_check(w["name"], w["done_count"], bool(w["locked"])),
         })
     view: dict = {"active": bool(base["active"]), "walks": walks, "journey": None, "current": None,
+                  # 0.3.0o – ждёт находка (старт закрыт) / инвентарь полон (предупреждение).
+                  "blocked": bool(base.get("blocked")), "blocked_text": base.get("blocked_text", ""),
+                  "full_warning": base.get("full_warning", ""),
+                  "full_warning_short": base.get("full_warning_short", ""),
                   "types": _v2_drop_types(state),
                   "map": {"img": map_img, "nodes": nodes,
                           # `drawn` — домик уже есть на картинке: значок не рисуем.
@@ -2419,6 +2426,27 @@ _V2_GYM_GROUPS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
 )
 
 
+def _v2_xp_to_next_level(state) -> tuple[bool, int]:
+    """(уровень максимальный?, сколько опыта не хватает до следующего уровня)."""
+    from level import CharLevel
+
+    char_level = CharLevel(state)
+    level = int(state.char_level.level)
+    at_cap = level >= char_level.MAX_LEVEL or level not in char_level.LEVEL_THRESHOLDS
+    if at_cap:
+        return True, 0
+    return False, max(0, int(char_level.LEVEL_THRESHOLDS[level]) - char_level._effective_xp())
+
+
+def _v2_steps_for_xp(xp: int, inspiration: int) -> int:
+    """Опыт → шаги: с навыком «Обучение» каждый потраченный шаг даёт
+    1 + inspiration/100 опыта, значит шагов нужно меньше. Одна формула для
+    «Персонажа» («до следующего уровня») и таблицы навыка в «Спортзале»."""
+    import math
+
+    return math.ceil(xp / (1 + max(0, int(inspiration)) / 100))
+
+
 def _build_v2_gym_view(state, context: dict) -> dict:
     """Экран «Спортзал»: 24 навыка по группам. Цены и «хватает ли ресурсов» —
     из готового `gym_skills` (тот же билдер, что у старого интерфейса); здесь
@@ -2456,9 +2484,92 @@ def _build_v2_gym_view(state, context: dict) -> dict:
                 details.append(regen_line("Сейчас", regen))
                 if skill["cost"]:
                     details.append(regen_line("Станет", regen + 1))
+            table = []
+            table_title = ""
+            effect = skill["effect"]
+            if key == "backpack_skill":
+                # Из чего складывается вместимость (0.3.0o, выбор владельца –
+                # таблицей, как на «Персонаже»): база + навык + надетый рюкзак.
+                # Итог – тот же `bonus.backpack_capacity`, что на вкладке
+                # «Инвентарь»; новый источник слотов дописывать и сюда.
+                from bonus import (BASE_BACKPACK_CAPACITY, backpack_capacity,
+                                   backpack_slots_bonus)
+                level = state.gym.backpack_skill
+                worn = backpack_slots_bonus(state)
+                total = backpack_capacity(state)
+                grows = bool(skill["cost"])
+                arrow = lambda now: f"{now} → {now + 1}" if grows else str(now)
+                back = state.equipment.back
+                table = [
+                    {"label": "База", "value": str(BASE_BACKPACK_CAPACITY)},
+                    {"label": "Навык", "value": arrow(level)},
+                    {"label": "Надетый рюкзак" + (" (сломан)" if back and not worn else ""),
+                     "value": f"+{worn}" if worn else "0", "zero": not worn},
+                    {"label": "Всего слотов в рюкзаке", "value": arrow(total), "total": True},
+                ]
+                effect = "+1 слот за уровень"
+            if key == "neatness_in_using_things":
+                # Сколько потраченных шагов уходит на 1% качества (0.3.0o, выбор
+                # владельца – таблицей с прибавкой за уровень). Числа – из того
+                # же класса, что считает сам износ: формула там изменится –
+                # таблица пойдёт за ней.
+                from inventory import Wear_Equipped_Items
+                per_percent = Wear_Equipped_Items(state).max_durability / 100
+                level = state.gym.neatness_in_using_things
+
+                def wear_steps(lvl: int) -> int:
+                    return round(per_percent / max(0.01, 1 - lvl / 100))
+
+                def fmt(number: int) -> str:
+                    return f"{number:,}".replace(",", " ")
+                now = wear_steps(level)
+                table = [{"label": "Без навыка", "value": fmt(wear_steps(0)), "zero": True}]
+                if skill["cost"]:
+                    after = wear_steps(level + 1)
+                    table += [
+                        {"label": f"Сейчас ({level} ур.)", "value": fmt(now)},
+                        {"label": f"После прокачки ({level + 1} ур.)", "value": fmt(after)},
+                        {"label": "Прибавка за уровень", "value": f"+{fmt(after - now)}", "total": True},
+                    ]
+                else:
+                    table.append({"label": f"Сейчас ({level} ур.)", "value": fmt(now), "total": True})
+                effect = "−1% к износу экипировки за уровень"
+                table_title = "Потраченных шагов на 1% качества"
+            if key == "inspiration":
+                # Сколько шагов осталось потратить до следующего уровня персонажа
+                # без навыка, сейчас и после прокачки (0.3.0o, выбор владельца).
+                # «Сейчас» – то же число, что «До N-го уровня» на «Персонаже».
+                # На максимальном уровне персонажа копить нечего – там правило
+                # в общем виде: опыт за 1 000 потраченных шагов.
+                level = state.gym.inspiration
+                at_cap, xp_left = _v2_xp_to_next_level(state)
+                if at_cap or xp_left <= 0:
+                    amount = lambda lvl: 1000 + 10 * lvl
+                    table_title = "Опыта за 1 000 потраченных шагов"
+                    gain_label, sign = "Прибавка за уровень", "+"
+                else:
+                    amount = lambda lvl: _v2_steps_for_xp(xp_left, lvl)
+                    table_title = f"Потратить шагов до {int(state.char_level.level) + 1}-го уровня"
+                    gain_label, sign = "Экономия за уровень", "−"
+                fmt = lambda number: f"{number:,}".replace(",", " ")
+                now = amount(level)
+                table = [{"label": "Без навыка", "value": fmt(amount(0)), "zero": True}]
+                if skill["cost"]:
+                    after = amount(level + 1)
+                    table += [
+                        {"label": f"Сейчас ({level} ур.)", "value": fmt(now)},
+                        {"label": f"После прокачки ({level + 1} ур.)", "value": fmt(after)},
+                        {"label": gain_label, "value": f"{sign}{fmt(abs(after - now))}", "total": True},
+                    ]
+                else:
+                    table.append({"label": f"Сейчас ({level} ур.)", "value": fmt(now), "total": True})
+                effect = "+1% к опыту за уровень"
             skills.append(dict(
                 skill,
+                effect=effect,
+                table_title=table_title,
                 details=details,
+                table=table,
                 maxed=bool(skill["missing"].get("max_level")),
                 startable=startable,
                 # Можно начать прямо сейчас: ресурсов хватает и ничего не тренируется.
@@ -3412,12 +3523,8 @@ def _build_v2_character_view(state, context: dict) -> dict:
     cl = state.char_level
     char_level = CharLevel(state)
     level = int(cl.level)
-    at_cap = level >= char_level.MAX_LEVEL or level not in char_level.LEVEL_THRESHOLDS
-    xp = char_level._effective_xp()
-    to_next_xp = 0 if at_cap else max(0, int(char_level.LEVEL_THRESHOLDS[level]) - xp)
-    # Опыт → шаги: с навыком «Обучение» каждый потраченный шаг даёт
-    # 1 + inspiration/100 опыта, значит шагов нужно меньше.
-    to_next = math.ceil(to_next_xp / (1 + max(0, int(gym.inspiration)) / 100))
+    at_cap, to_next_xp = _v2_xp_to_next_level(state)
+    to_next = _v2_steps_for_xp(to_next_xp, gym.inspiration)
     streak_days = int(context["daily_bonus_effective"])
     # Рекорд хранится по завершённым дням (обновляется на смене дня), а серия на
     # экране уже включает сегодняшний — рекорд не может быть меньше текущей.
@@ -3725,6 +3832,381 @@ def _v2_tile_money(amount: float) -> str:
     return f"{_v2_money(amount)} $"
 
 
+# ---------- Журнал событий (0.3.0o) ----------
+# Лист истории читается не чаще раза в минуту на игрока; между чтениями журнал
+# дополняется событиями, записанными этим процессом (`history.recent_events`).
+_JOURNAL_TTL_SEC = 60
+# Сколько строк отдаём странице; по 50 показывает уже браузер («Показать ещё»).
+# Счёт идёт по строкам «главного»; мелочей – отдельно, не больше _JOURNAL_MAX_MINOR_ROWS.
+_JOURNAL_MAX_ROWS = 400
+_JOURNAL_MAX_MINOR_ROWS = 200
+# Сколько последних событий игрока держим в памяти (мелочи вроде «+1 час к
+# смене» занимают большую часть – отсюда запас над числом строк на экране).
+_JOURNAL_KEEP = 2000
+# Сколько отметок времени важных событий уходит на «Настройки» для счётчика.
+_JOURNAL_NOTABLE_MARKS = 60
+# Игрок → {"events": [...], "at": когда прочитано, "full": из таблицы ли}.
+_journal_cache: dict[str, dict] = {}
+# То, что игрок мог пропустить: завершения и находки. По ним – подсветка
+# «новое», счётчик на «Настройках» и точка на шестерёнке.
+_JOURNAL_NOTABLE_TYPES = frozenset({
+    "work_done", "skill_upgraded", "level_up", "adventure_done", "drop", "drop_pending",
+    "drop_force_sold", "drop_auto_collected", "junk_sold", "item_repaired", "item_crafted",
+})
+_JOURNAL_MONTHS = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля",
+                   "августа", "сентября", "октября", "ноября", "декабря")
+# Фильтры экрана: применяет app.js по data-jr-kind. «Главное» – всё, кроме
+# мелочей (старты, ввод шагов, смена дня).
+_JOURNAL_FILTERS: tuple[tuple[str, str], ...] = (
+    ("main", "Главное"), ("done", "Завершения"), ("find", "Находки"),
+    ("forge", "Кузница"), ("bank", "Банк"), ("all", "Все"),
+)
+
+
+def _journal_sheet_events() -> tuple[list[dict], int]:
+    """События игрока из листа истории и число прочитанных строк всех игроков
+    (ноль – таблицу прочитать не удалось). Отдельная функция – чтобы тесты
+    подменяли чтение таблицы только для журнала (`tests/conftest.py`)."""
+    return storage.history_since_with_total(0)
+
+
+def _journal_local_events() -> list[dict]:
+    """События игрока из файла истории на сервере (запасной источник)."""
+    import json
+    import os
+
+    from config import HISTORY_FILE
+    path = storage.local_path(HISTORY_FILE)
+    events: list[dict] = []
+    if not os.path.exists(path):
+        return events
+    pid = current_player_id()
+    try:
+        # errors="replace": оборванная запись посреди буквы не должна ронять экран.
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                # Файл и так свой у каждого игрока; проверка – на случай старых
+                # общих записей.
+                if isinstance(event, dict) and storage._is_mine(event, pid):
+                    events.append(event)
+    except (OSError, ValueError):
+        return []
+    return events
+
+
+def _journal_events(fetch: bool) -> list[dict]:
+    """События текущего игрока, новые сверху.
+
+    `fetch=True` – можно сходить в таблицу (если прошлое чтение старше
+    `_JOURNAL_TTL_SEC` или его не было); иначе – только то, что уже в памяти,
+    при первом обращении – файл истории на сервере. Таблица недоступна –
+    остаётся прежнее. Чужих событий здесь нет: `storage` отдаёт только свои.
+    """
+    import history
+
+    pid = current_player_id()
+    cache = _journal_cache.get(pid)
+    now = time.time()
+    # `at` – когда в последний раз ПРОБОВАЛИ читать таблицу (0 – ни разу): и
+    # после сбоя следующая попытка – не раньше чем через минуту, иначе каждый
+    # показ журнала при лежащей таблице ждал бы сеть.
+    if fetch and (cache is None or now - cache["at"] > _JOURNAL_TTL_SEC):
+        try:
+            events, total = _journal_sheet_events()
+        except Exception:  # noqa: BLE001 – сеть / квота: журнал не должен ронять экран
+            events, total = [], 0
+        if total > 0:
+            # Файл сервера – вдобавок к таблице: запись в таблицу могла не пройти
+            # (она «по возможности»), и после перезапуска такое событие иначе
+            # пропало бы из журнала. Повторы убирает `_journal_newest`.
+            cache = {"events": _journal_newest(list(events) + _journal_local_events()),
+                     "at": now, "full": True}
+        elif cache is None:
+            cache = {"events": _journal_newest(_journal_local_events()), "at": now, "full": False}
+        else:
+            cache["at"] = now
+        _journal_cache[pid] = cache
+    if cache is None:
+        cache = {"events": _journal_newest(_journal_local_events()), "at": 0.0, "full": False}
+        _journal_cache[pid] = cache
+    return _journal_newest(list(cache["events"]) + history.recent_events(pid))
+
+
+def _journal_newest(events: list) -> list[dict]:
+    """Чистит и упорядочивает события: только словари с числовым временем, без
+    повторов, новые сверху, не больше `_JOURNAL_KEEP` – история растёт годами,
+    а экрану нужны последние сотни строк."""
+    merged: dict[tuple, dict] = {}
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        try:
+            ts = float(event.get("ts") or 0)
+        except (TypeError, ValueError):
+            continue
+        # Повтор – то же событие из двух источников (таблица и память процесса):
+        # совпадают время, тип и содержимое. Два разных события в одну сотую
+        # секунды (два депозита подряд) остаются двумя строками.
+        key = (round(ts, 2), str(event.get("type")), repr(event.get("payload")))
+        merged[key] = event
+    ordered = sorted(merged.values(), key=lambda e: float(e.get("ts") or 0), reverse=True)
+    return ordered[:_JOURNAL_KEEP]
+
+
+def _journal_notable_ts(events: list[dict]) -> list[str]:
+    """Время последних важных событий (новые сверху) – строками для data-атрибута."""
+    marks: list[str] = []
+    for event in events:
+        if str(event.get("type")) in _JOURNAL_NOTABLE_TYPES and _journal_row_or_none(event):
+            marks.append(f'{float(event.get("ts") or 0):.3f}')
+            if len(marks) >= _JOURNAL_NOTABLE_MARKS:
+                break
+    return marks
+
+
+def _journal_item(p: dict, grade_key: str = "grade") -> tuple[str, str, str]:
+    """(название предмета, подпись грейда, css-класс грейда) из полей события."""
+    item_type = str(p.get("item_type") or "")
+    name = _V2_ITEM_TYPE_NAMES.get(item_type) or item_type.replace("_", " ").capitalize() or "Предмет"
+    grade = p.get(grade_key)
+    known = grade in _V2_GRADE_CLASSES
+    return name, (grade_short(grade) if known else ""), _V2_GRADE_CLASSES.get(grade, "")
+
+
+def _journal_bonus(p: dict) -> str:
+    """«Luck +4» / «+6 слотов» – как в строке предмета."""
+    char = str(p.get("characteristic") or "")
+    bonus = p.get("bonus")
+    if not char or bonus in (None, ""):
+        return ""
+    if char == "backpack_capacity":
+        return f"+{bonus} слотов"
+    return f'{_V2_CHARACTERISTIC_NAMES.get(char, char.replace("_", " ").capitalize())} +{bonus}'
+
+
+def _journal_number(value) -> str:
+    try:
+        return f"{float(value):.2f}"
+    except (TypeError, ValueError):
+        return "?"
+
+
+def _journal_skill(key) -> str:
+    key = str(key or "")
+    for name in (key, f"{key}_skill"):
+        if name in _GYM_SKILL_DISPLAY:
+            return str(_GYM_SKILL_DISPLAY[name]["title"])
+    return key.replace("_", " ").capitalize() or "Навык"
+
+
+def _v2_journal_row(event: dict) -> Optional[dict]:
+    """Событие истории → строка журнала языком экранов игры, или None (служебное
+    или незнакомое событие в журнал не идёт). Тексты консольной игры
+    (`report._event_emoji_text`) сюда не годятся: «Watchman», «lvl», «s+grade»."""
+    from adventure_data import ADVENTURE_RU_LABELS
+    from functions_02 import format_shift_hours
+
+    kind_type = str(event.get("type") or "")
+    p = event.get("payload") or {}
+    if not isinstance(p, dict):
+        return None
+
+    def money(value, sign: str = "") -> str:
+        try:
+            return f"{sign}{_v2_money(float(value))} $"
+        except (TypeError, ValueError):
+            return ""
+
+    def row(kind: str, emoji: str, title: str, detail: str = "", amount: str = "",
+            grade: str = "", grade_class: str = "", img: Optional[str] = None) -> dict:
+        return {"kind": kind, "emoji": emoji, "title": title, "detail": detail, "amount": amount,
+                "grade": grade, "grade_class": grade_class, "img": img,
+                "notable": kind_type in _JOURNAL_NOTABLE_TYPES}
+
+    def join(*parts) -> str:
+        return " · ".join(str(part) for part in parts if part not in (None, ""))
+
+    vacancy = str(p.get("vacancy") or "")
+    vacancy_title = _WORK_DISPLAY.get(vacancy, {}).get("title") or vacancy.replace("_", " ").capitalize()
+    work_img = _v2_asset(f"session-work-{vacancy}") if vacancy in _WORK_DISPLAY else None
+    walk = str(p.get("name") or p.get("adventure") or "")
+    walk_title = ADVENTURE_RU_LABELS.get(walk, walk.replace("_", " ").capitalize())
+    walk_img = (_v2_asset(f"adventure-{walk}", "session-adventure") if walk in ADVENTURE_RU_LABELS
+                else _v2_asset("session-adventure"))
+
+    def item_img() -> Optional[str]:
+        # Имя файла – только для известного типа: поле события в путь не идёт.
+        item_type = str(p.get("item_type") or "")
+        return _v2_asset(f"item-{item_type}") if item_type in _V2_ITEM_TYPE_NAMES else None
+
+    if kind_type == "work_done":
+        return row("done", "🏭", "Смена завершена", join(vacancy_title, format_shift_hours(p.get("hours") or 0)),
+                   money(p.get("salary"), "+"), img=work_img)
+    if kind_type == "skill_upgraded":
+        return row("done", "🏋", "Навык прокачан",
+                   f'{_journal_skill(p.get("skill"))} {p.get("from_level", "?")} → {p.get("to_level", "?")}',
+                   img=_v2_asset("session-gym"))
+    if kind_type == "level_up":
+        return row("done", "⭐", "Новый уровень",
+                   f'Уровень {p.get("from_level", "?")} → {p.get("to_level", "?")}', img=_v2_asset("icon-level"))
+    if kind_type == "adventure_done":
+        return row("done", "🗺", "Приключение пройдено", walk_title, img=walk_img)
+    if kind_type in ("drop", "drop_pending", "drop_auto_collected", "drop_force_sold"):
+        name, grade, grade_class = _journal_item(p)
+        quality = f'качество {_journal_number(p.get("quality"))}' if p.get("quality") not in (None, "") else ""
+        title = {"drop": "Находка", "drop_pending": "Находка ждёт места",
+                 "drop_auto_collected": "Находка подобрана",
+                 "drop_force_sold": "Находка продана – не было места"}[kind_type]
+        amount = money(p.get("price"), "+") if kind_type == "drop_force_sold" else ""
+        return row("find", "🎁", title, join(name, _journal_bonus(p), quality), amount, grade, grade_class,
+                   img=item_img())
+    if kind_type == "junk_sold":
+        name = str(p.get("name") or "Вещь")
+        return row("find", "🪙", "Вещь на продажу", name, money(p.get("price"), "+"),
+                   img=_v2_asset(_V2_JUNK_IMAGES.get(name, "")) if name in _V2_JUNK_IMAGES else None)
+    if kind_type == "item_repaired":
+        name, grade, grade_class = _journal_item(p)
+        return row("forge", "🔧", "Ремонт завершён",
+                   join(name, f'качество {_journal_number(p.get("from_quality"))} → '
+                              f'{_journal_number(p.get("to_quality"))}'),
+                   grade=grade, grade_class=grade_class, img=_v2_asset("session-forge"))
+    if kind_type == "item_crafted":
+        name, grade, grade_class = _journal_item(p, "to_grade")
+        return row("forge", "🔨", "Крафт завершён",
+                   join(name, _V2_CHARACTERISTIC_NAMES.get(str(p.get("characteristic") or ""), ""),
+                        f'качество {_journal_number(p.get("new_quality"))}'),
+                   grade=grade, grade_class=grade_class, img=_v2_asset("session-forge"))
+    if kind_type in ("deposit", "withdraw"):
+        title = "Депозит пополнен" if kind_type == "deposit" else "Снято с депозита"
+        # Знак – относительно кошелька, как во всех строках журнала: на депозит
+        # деньги из кошелька ушли (−), снятие их вернуло (+). У кредита так же.
+        return row("bank", "🏦", title, f'на счёте {money(p.get("balance_after"))}',
+                   money(p.get("amount"), "−" if kind_type == "deposit" else "+"), img=_v2_asset("tile-bank"))
+    if kind_type in ("take_loan", "repay_loan"):
+        title = ("Кредит взят" if kind_type == "take_loan"
+                 else "Кредит закрыт" if p.get("closed") else "Платёж по кредиту")
+        return row("bank", "💳", title, f'долг {money(p.get("debt_after"))}',
+                   money(p.get("amount"), "+" if kind_type == "take_loan" else "−"), img=_v2_asset("ui-loan"))
+    if kind_type in ("item_sold", "drop_resolved_sell_new"):
+        name, grade, grade_class = _journal_item(p)
+        title = "Предмет продан" if kind_type == "item_sold" else "Находка продана"
+        return row("trade", "💰", title, join(name, _journal_bonus(p)), money(p.get("refund"), "+"),
+                   grade, grade_class, img=item_img())
+    if kind_type == "drop_resolved_sell_existing":
+        sold = _V2_ITEM_TYPE_NAMES.get(str(p.get("sold_type") or ""), "Предмет")
+        kept = _V2_ITEM_TYPE_NAMES.get(str(p.get("kept_type") or ""), "находка")
+        return row("trade", "💰", "Предмет продан, находка взята", f"{sold} → {kept}",
+                   money(p.get("sold_refund"), "+"))
+    if kind_type == "item_bought":
+        name = str(p.get("item_name") or p.get("item_type") or "Покупка").replace("_", " ").capitalize()
+        return row("trade", "🛒", "Покупка", name, money(p.get("cost"), "−"))
+    # ---------- мелочи: только во вкладке «Все» ----------
+    if kind_type == "work_start":
+        return row("minor", "🏭", "Смена начата", join(vacancy_title, f'{p.get("total_hours", "?")}ч'), img=work_img)
+    if kind_type == "work_extend":
+        return row("minor", "🏭", "Смена продлена",
+                   join(vacancy_title, f'+{p.get("added_hours", "?")}ч (всего {p.get("total_hours", "?")}ч)'),
+                   img=work_img)
+    if kind_type == "skill_train_start":
+        return row("minor", "🏋", "Тренировка начата",
+                   f'{_journal_skill(p.get("skill"))} → {p.get("next_level", "?")}', img=_v2_asset("session-gym"))
+    if kind_type == "adventure_start":
+        return row("minor", "🗺", "Прогулка начата", walk_title, img=walk_img)
+    if kind_type == "skill_alloc":
+        skill = str(p.get("skill") or "")
+        title = _SKILL_DISPLAY.get(skill, {}).get("title") or skill.replace("_", " ").capitalize()
+        return row("minor", "🎯", "Очко навыка", f'{title} → {p.get("new_level", "?")}')
+    if kind_type == "loadout_optimized":
+        char = str(p.get("characteristic") or "")
+        return row("minor", "🧥", "Подбор экипировки",
+                   join(_V2_CHARACTERISTIC_NAMES.get(char, char), f'слотов: {p.get("slots_changed", 0)}'))
+    if kind_type in ("preset_saved", "preset_applied", "preset_deleted"):
+        title = {"preset_saved": "Набор сохранён", "preset_applied": "Набор надет",
+                 "preset_deleted": "Набор удалён"}[kind_type]
+        return row("minor", "🧥", title, str(p.get("name") or ""))
+    if kind_type == "new_day":
+        return row("minor", "🌅", "Новый день", _journal_day_label(str(p.get("new_date") or ""), today=None))
+    if kind_type == "steps_set":
+        def num(value) -> str:
+            try:
+                return f"{int(value):,}".replace(",", " ")
+            except (TypeError, ValueError):
+                return "?"
+        return row("minor", "🏃", "Шаги введены", f'{num(p.get("previous"))} → {num(p.get("value"))}',
+                   img=_v2_asset("icon-steps"))
+    return None
+
+
+def _journal_row_or_none(event: dict) -> Optional[dict]:
+    """Строка журнала; кривое событие (старый формат, поля не того вида) –
+    пропускается, а не роняет экран."""
+    try:
+        return _v2_journal_row(event)
+    except Exception:  # noqa: BLE001 – журнал только показывает
+        return None
+
+
+def _journal_day_label(day: str, today) -> str:
+    """«2026-12-22» → «Сегодня» / «Вчера» / «19 декабря» (год – если не текущий).
+    `today=None` – без «Сегодня» / «Вчера» (дата внутри строки события)."""
+    from datetime import date, timedelta
+    try:
+        value = date.fromisoformat(day)
+    except ValueError:
+        return day
+    if today is not None:
+        if value == today:
+            return "Сегодня"
+        if value == today - timedelta(days=1):
+            return "Вчера"
+    label = f"{value.day} {_JOURNAL_MONTHS[value.month - 1]}"
+    if value.year != (today or date.today()).year:
+        label += f" {value.year}"
+    return label
+
+
+def _build_v2_journal_view(events: list[dict]) -> dict:
+    """Экран «Журнал»: последние события по дням, новые сверху. Что показать
+    (фильтр, по 50 штук) и что считать новым – решает браузер по data-атрибутам."""
+    today = datetime.now().date()
+    days: list[dict] = []
+    count = 0
+    minor = 0
+    for event in events:
+        if count - minor >= _JOURNAL_MAX_ROWS:
+            break
+        row = _journal_row_or_none(event)
+        if row is None:
+            continue
+        # Мелочи (ввод шагов, «+1 час к смене») считаются отдельно: иначе они
+        # съели бы место, и под фильтром «Главное» осталось бы два десятка строк.
+        if row["kind"] == "minor":
+            if minor >= _JOURNAL_MAX_MINOR_ROWS:
+                continue
+            minor += 1
+        try:
+            ts = float(event.get("ts") or 0)
+            moment = datetime.fromtimestamp(ts)
+        except (TypeError, ValueError, OverflowError, OSError):
+            continue
+        row["ts"] = f"{ts:.3f}"
+        row["time"] = moment.strftime("%H:%M")
+        day = moment.date().isoformat()
+        if not days or days[-1]["day"] != day:
+            days.append({"day": day, "label": _journal_day_label(day, today), "rows": []})
+        days[-1]["rows"].append(row)
+        count += 1
+    return {"days": days, "count": count,
+            "filters": [{"key": key, "label": label} for key, label in _JOURNAL_FILTERS]}
+
+
 def _build_v2_view(state, context: dict, screen: str) -> dict:
     """Данные нового интерфейса поверх обычного dashboard-контекста (каждому
     экрану из `_V2_SCREENS` — свой ключ: work / adventure / gym / bank / inventory).
@@ -3745,7 +4227,7 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
     by_kind = {s["kind"]: s for s in sessions}
 
     def tile(key: str, label: str, emoji: str, badge: str = "", debt: str = "",
-             session: Optional[dict] = None, badge_off: bool = False) -> dict:
+             session: Optional[dict] = None, badge_off: bool = False, off: bool = False) -> dict:
         # `debt` — второй значок, красный, в нижнем углу (долг по кредиту).
         progress = None
         img = _v2_asset(f"tile-{key}")
@@ -3766,6 +4248,8 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
         return {"key": key, "label": label, "emoji": emoji, "badge": badge, "debt": debt,
                 # Серый значок: показать есть что, но начать сейчас нельзя.
                 "badge_off": bool(badge_off) and progress is None,
+                # Серая картинка: локация сейчас закрыта (0.3.0o – ждёт находка).
+                "off": bool(off) and progress is None,
                 "progress": progress, "img_pos": img_pos,
                 "href": link(key), "img": img}
 
@@ -3794,9 +4278,18 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
         bank_badge = "🔒" if bank_view.get("locked_reason") else ""
     bank_debt = f"−{_v2_tile_money(bank_loan)}" if bank_loan >= 0.005 else ""
     worn = f'{context["equipment_worn"]}/{context["equipment_total_slots"]}'
+    adventure_find_badge = ""
+    if context["adventure_view"].get("blocked"):
+        find_type = first(state.pending_drop, "item_type", "") if isinstance(state.pending_drop, dict) else ""
+        adventure_find_badge = next(
+            (emoji for key, emoji, _ in _ITEM_TYPE_GROUP_LABELS if key == find_type), "🎁")
     tiles = [
         tile("work", "Работа", "💼", session=by_kind.get("work")),
-        tile("adventure", "Приключение", "🏞", session=by_kind.get("adventure")),
+        # Находка ждёт решения (0.3.0o, решение владельца): плитка серая, на
+        # значке – тип ждущего предмета. Плитка остаётся ссылкой: на экране видно
+        # причину и кнопки «Продать» / «Освободить место».
+        tile("adventure", "Приключение", "🏞", adventure_find_badge, session=by_kind.get("adventure"),
+             badge_off=bool(adventure_find_badge), off=bool(adventure_find_badge)),
         tile("gym", "Спортзал", "🏋", session=by_kind.get("training")),
         tile("bank", "Банк", "🏦", bank_badge, bank_debt),
         tile("forge", "Кузница", "🔨", forge_badge, session=by_kind.get("forge"),
@@ -3813,7 +4306,7 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
         {"key": "settings", "label": "Настройки", "emoji": "⚙️", "href": link("settings")},
     ]
     # «Игроки» открываются с экрана «Настройки» – подсвечена его вкладка.
-    active_tab = ("settings" if screen == "players"
+    active_tab = ("settings" if screen in ("players", "journal")
                   else screen if screen in {tab["key"] for tab in tabs} else "home")
     for tab in tabs:
         tab["active"] = tab["key"] == active_tab
@@ -3827,6 +4320,20 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
     for tab in tabs:
         if tab["key"] == "inventory":
             tab["count"] = f'{len(state.inventory)}/{int(context["inventory_capacity"])}'
+    # Журнал событий (0.3.0o): время последних важных событий. Что из них
+    # «новое», решает браузер – отметка «просмотрено до» хранится на устройстве
+    # (решение владельца), сервер её не знает. Точка на шестерёнке – на всех
+    # экранах. Полная страница (`v2_screen` в контексте) рисуется мгновенно, из
+    # того, что уже есть в памяти; свежий фрагмент за ней сверяется с таблицей.
+    # Сбой журнала (битый файл истории, кривое событие) не должен ронять все
+    # экраны: точка на вкладке – украшение.
+    try:
+        journal_events = _journal_events(fetch=screen == "journal" and "v2_screen" not in context)
+        journal_notable = _journal_notable_ts(journal_events)
+    except Exception:  # noqa: BLE001
+        journal_events, journal_notable = [], []
+    for tab in tabs:
+        tab["journal_latest"] = journal_notable[0] if tab["key"] == "settings" and journal_notable else ""
     # Нераспределённые очки навыков — счётчик на вкладке «Персонаж», только на
     # главном экране (решение владельца): про них легко забыть.
     if screen == "home" and state.char_level.up_skills > 0:
@@ -3891,6 +4398,9 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
         view["character"] = _build_v2_character_view(state, context)
     elif screen == "settings":
         view["invites"] = _v2_invites_left()
+        view["journal_notable"] = ",".join(journal_notable)
+    elif screen == "journal":
+        view["journal"] = _build_v2_journal_view(journal_events)
     elif screen == "forge":
         view["forge"] = _build_v2_forge_view(state, context)
         view["forge_session"] = next((s for s in sessions if s["kind"] == "forge"), None)
@@ -4836,10 +5346,20 @@ def _build_adventure_view(state) -> dict:
             'junk_pct': junk_pct,
         })
 
+    # 0.3.0o – находка ждёт: старт закрыт (кнопки заменяет причина); инвентарь
+    # полон, находки нет: идти можно, над кнопкой – предупреждение.
+    from adventure_data import (ADVENTURE_BLOCKED_BY_FIND_TEXT, ADVENTURE_FULL_INVENTORY_SHORT,
+                                ADVENTURE_FULL_INVENTORY_TEXT, adventure_blocked_by_find)
+    from bonus import inventory_full
+    blocked = adventure_blocked_by_find(state)
     return {
         'active': is_active,
         'active_name': active_name,
         'adventures': items,
+        'blocked': blocked,
+        'blocked_text': ADVENTURE_BLOCKED_BY_FIND_TEXT if blocked else '',
+        'full_warning': ADVENTURE_FULL_INVENTORY_TEXT if (not blocked and inventory_full(state)) else '',
+        'full_warning_short': ADVENTURE_FULL_INVENTORY_SHORT if (not blocked and inventory_full(state)) else '',
     }
 
 
@@ -4961,6 +5481,11 @@ def _validate_and_apply_adventure(state, adv_name: str) -> Optional[str]:
     Используется двумя endpoint'ами (web/api start)."""
     if state.adventure.active:
         return 'Приключение уже идёт – дождись завершения текущего.'
+    # 0.3.0o – пока находка ждёт решения, новую прогулку не начать (правило
+    # одно на все интерфейсы – `adventure_data.adventure_blocked_by_find`).
+    from adventure_data import ADVENTURE_BLOCKED_BY_FIND_TEXT, adventure_blocked_by_find
+    if adventure_blocked_by_find(state):
+        return ADVENTURE_BLOCKED_BY_FIND_TEXT
     # Validate adv_name.
     valid_names = {name for name, _ in _ADVENTURE_DISPLAY}
     if adv_name not in valid_names:

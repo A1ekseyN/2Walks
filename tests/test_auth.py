@@ -117,7 +117,12 @@ def _join(client, token, name, pin, repeat=None):
 
 def test_pin_hash_roundtrip_and_rules(monkeypatch):
     stored = auth.hash_pin("4821")
-    assert stored.startswith("scrypt$") and "4821" not in stored
+    # Код не хранится как есть. Сверяем по частям отпечатка, а не поиском «4821»
+    # во всей строке: в случайных шестнадцатеричных цифрах такая четвёрка
+    # встречается примерно раз на тысячу запусков, и тест падал бы без причины.
+    parts = stored.split("$")
+    assert parts[0] == "scrypt" and len(parts) == 4 and "4821" not in parts[:2]
+    assert len(parts[2]) == 32 and len(parts[3]) == 64
     assert auth.verify_pin("4821", stored) is True
     assert auth.verify_pin("4822", stored) is False
     assert auth.verify_pin("4821", "") is False and auth.verify_pin("4821", "мусор") is False
@@ -614,6 +619,19 @@ def test_login_form_posted_from_another_site_is_rejected(sheets):
         ok = client.post("/login", data={"name": "misha", "pin": "4821"},
                          headers={"Sec-Fetch-Site": "same-origin"}, follow_redirects=False)
         assert ok.status_code == 303
+
+
+def test_app_icon_is_served_to_a_logged_out_visitor(sheets):
+    """0.3.0n (ревью): значок игры – файл, а не строка в странице; без входа он
+    обязан отдаваться, иначе страница входа останется без значка."""
+    with TestClient(app) as client:
+        for name in ("favicon.png", "apple-touch-icon.png"):
+            r = client.get(f"/static/{name}", follow_redirects=False)
+            assert r.status_code == 200 and r.headers["content-type"] == "image/png", name
+        page = client.get("/login", follow_redirects=False)
+        assert page.status_code == 200
+        assert 'href="/static/favicon.png"' in page.text
+        assert 'href="/static/apple-touch-icon.png"' in page.text
 
 
 @pytest.mark.parametrize("path", ["/play/../reload", "/play/misha/extra", "/join/a/b", "/play/", "/join/",

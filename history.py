@@ -29,6 +29,7 @@ Re-sync after Sheets recovery — 4.6.3.
 
 import json
 import time
+from collections import deque
 from datetime import datetime
 from typing import Any, Optional
 
@@ -73,6 +74,24 @@ def _build_event(event_type: str, payload: dict[str, Any]) -> dict[str, Any]:
         'type': event_type,
         'payload': payload,
     }
+
+
+# События, записанные ЭТИМ процессом, по игроку (0.3.0o) – только в памяти.
+# Экран «Журнал» читает лист истории не чаще раза в минуту; эти записи
+# доклеиваются к прочитанному, чтобы только что завершённая смена была в
+# журнале сразу, без нового похода в таблицу.
+_RECENT_LIMIT = 300
+_recent: dict[str, deque] = {}
+
+
+def _remember(event: dict[str, Any]) -> None:
+    _recent.setdefault(str(event.get('user_id') or ''), deque(maxlen=_RECENT_LIMIT)).append(event)
+
+
+def recent_events(player_id: Optional[str] = None) -> list[dict[str, Any]]:
+    """События текущего (или названного) игрока, записанные этим процессом."""
+    pid = current_player_id() if player_id is None else player_id
+    return list(_recent.get(str(pid), ()))
 
 
 def _write_local(event: dict[str, Any]) -> None:
@@ -142,6 +161,7 @@ def log_event(event_type: str, **payload: Any) -> None:
     if settings.dry_run:
         return
     event = _build_event(event_type, payload)
+    _remember(event)
     _write_local(event)
     _write_sheets(event)
     # 4.62.0.2 — Triumphs auto-hook. Lazy import чтобы избежать circular

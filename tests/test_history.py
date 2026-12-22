@@ -160,6 +160,19 @@ def test_log_event_writes_local_and_sheets(tmp_path, monkeypatch):
     assert sheets_event['payload'] == {'salary': 40, 'hours': 4, 'vacancy': 'watchman', '_client': 'cli'}
 
 
+def test_log_event_is_remembered_for_the_journal(tmp_path, monkeypatch):
+    """0.3.0o: событие, записанное процессом, сразу видно экрану «Журнал» –
+    `log_event` кладёт его и в память (`recent_events`), по игроку."""
+    monkeypatch.setattr(history, 'HISTORY_FILE', str(tmp_path / 'history.jsonl'))
+    monkeypatch.setattr('google_sheets_db.HistoryLogRepo', MagicMock(return_value=MagicMock()))
+    before = len(history.recent_events())
+    log_event('work_done', salary=40, hours=4, vacancy='watchman')
+    recent = history.recent_events()
+    assert len(recent) == before + 1
+    assert (recent[-1]['type'], recent[-1]['payload']['vacancy']) == ('work_done', 'watchman')
+    assert history.recent_events('другой игрок') == []
+
+
 def test_log_event_local_works_even_if_sheets_fails(tmp_path, monkeypatch):
     """При сбое Sheets local запись всё равно срабатывает."""
     log_file = tmp_path / 'history.jsonl'
