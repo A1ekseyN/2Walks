@@ -13033,6 +13033,31 @@ console.log(JSON.stringify(bad));
     assert json.loads(out.stdout) == []
 
 
+def test_every_page_shell_links_the_app_icon():
+    """0.3.0n: значок игры (домашний экран iPhone и вкладка браузера) –
+    картинка-файл; его подключают все три каркаса страниц, оба файла лежат на
+    диске, квадратные и без прозрачности (на прозрачном iPhone ставит чёрный)."""
+    import struct
+    from pathlib import Path
+
+    import web.main as wm
+    root = Path(wm.__file__).parent
+    for shell in ("v2/shell.html", "v2/auth.html", "dashboard.html"):
+        text = (root / "templates" / shell).read_text(encoding="utf-8")
+        assert 'rel="apple-touch-icon" href="/static/apple-touch-icon.png"' in text, shell
+        assert 'rel="icon" type="image/png" href="/static/favicon.png"' in text, shell
+        assert "data:image/svg+xml" not in text, shell
+    for name, size in (("apple-touch-icon.png", 180), ("favicon.png", 96)):
+        data = (root / "static" / name).read_bytes()
+        assert data[:8] == b"\x89PNG\r\n\x1a\n", name
+        width, height = struct.unpack(">II", data[16:24])
+        assert (width, height) == (size, size), name
+        # Тип цвета PNG: 2 – RGB без прозрачности.
+        assert data[25] == 2, name
+    with TestClient(app) as client:
+        assert client.get("/static/favicon.png").status_code == 200
+
+
 def test_every_tab_has_a_picture_on_disk():
     """У каждой нижней вкладки есть свой значок-картинка: новая вкладка без
     картинки стояла бы с эмодзи среди нарисованных."""

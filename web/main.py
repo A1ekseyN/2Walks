@@ -998,8 +998,9 @@ class _PlayerMiddleware:
 app.add_middleware(_PlayerMiddleware)
 
 # Static files (0.2.4l) — apple-touch-icon (180×180 PNG для iOS home-screen),
-# CSS / future assets. Mount по пути /static. Файл генерируется через
-# scripts/generate_favicon.py (один раз, Pillow — dev-only зависимость).
+# favicon.png (96×96, значок вкладки браузера), CSS / картинки. Mount по пути
+# /static. С 0.3.0n оба значка — картинка из ChatGPT (герой в красной куртке),
+# уменьшенная `sips`; scripts/generate_favicon.py устарел (рисовал эмодзи).
 app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
 
 
