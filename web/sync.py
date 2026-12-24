@@ -35,6 +35,12 @@ class ReloadStatus:
     ok: bool
     at: datetime
     error: Optional[str] = None
+    # 0.3.0p — сбой из-за лимита запросов Google (429): UI показывает отсчёт
+    # (`sheets_quota.usage()`), а не «нет связи».
+    quota: bool = False
+    # 0.3.0p — синхронизация прошла, но игроку есть что сказать (сделанное за
+    # время сбоя таблицы не сохранилось: её изменили с другого устройства).
+    notice: Optional[str] = None
 
 
 # Статус последней синхронизации — у каждого игрока свой (4.53.3, 0.2.9n): по
@@ -121,6 +127,7 @@ def try_reload_state() -> ReloadStatus:
                               error=f"game.state not initialized (игрок {current_player_id()!r})")
     else:
         try:
+            notice = _push_unsynced_save()
             loaded = _load_non_empty()
             if loaded is not None:           # None — сейва ещё нет (новый игрок)
                 game.state.update_from_dict(loaded)
@@ -172,9 +179,14 @@ def try_reload_state() -> ReloadStatus:
             # отражать «вот state который мы считаем synced с Sheets». diff
             # на STALE сравнивает fresh Sheets vs этот snapshot.
             game.state.take_snapshot()
-            status = ReloadStatus(ok=True, at=datetime.now())
+            status = ReloadStatus(ok=True, at=datetime.now(), notice=notice)
         except Exception as e:
-            status = ReloadStatus(ok=False, at=datetime.now(), error=str(e))
+            import sheets_quota
+            if sheets_quota.is_quota_error(e):
+                status = ReloadStatus(ok=False, at=datetime.now(), quota=True,
+                                      error="Google временно ограничил запросы к таблице.")
+            else:
+                status = ReloadStatus(ok=False, at=datetime.now(), error=str(e))
     _set_last_reload(status)
     return status
 
@@ -188,6 +200,43 @@ def invalidate_last_reload() -> None:
     упирался в тот же конфликт до истечения окна свежести. Только для текущего
     игрока: конфликт одного не заставляет остальных читать таблицу заново."""
     _set_last_reload(None)
+
+
+UNSYNCED_LOST_TEXT = ("Пока таблица была недоступна, игру изменили с другого устройства – "
+                      "действия, сделанные здесь за это время, не сохранились.")
+
+
+def _push_unsynced_save() -> Optional[str]:
+    """Перед чтением таблицы дослать сохранение, которое до неё не дошло (0.3.0p).
+
+    Пока таблица недоступна (сеть, лимит Google), сохранение остаётся только в
+    памяти и в файле на сервере. Синхронизация без этого шага применила бы
+    СТАРОЕ состояние из таблицы и затёрла сделанное за это время. Запись идёт
+    обычным `save_safe`. Таблицу успел изменить другой процесс — конфликт, как
+    всегда, решается в её пользу, но не молча: событие `sync_conflict` и текст
+    для игрока (возвращается, попадает в `ReloadStatus.notice`). Запись всё ещё
+    на паузе после 429 или таблица недоступна — исключение: состояние в памяти
+    остаётся, синхронизация помечается неудачной; при паузе сохранение даже не
+    пробуем (иначе каждый запрос переписывал бы файл и писал событие `save`)."""
+    import persistence
+    import sheets_quota
+    if not persistence.has_unsynced_save():
+        return None
+    left = sheets_quota.cooldown_left('write')
+    if left > 0:
+        raise sheets_quota.SheetsQuotaError(left, 'write')
+    if save_characteristic() == "STALE":
+        persistence.forget_unsynced_save()
+        from history import log_event
+        log_event('sync_conflict', source='web', diff='сохранение, не дошедшее до таблицы',
+                  endpoint='reload_unsynced', choice='reload')
+        return UNSYNCED_LOST_TEXT
+    if persistence.has_unsynced_save():
+        left = sheets_quota.cooldown_left('write')
+        if left > 0:
+            raise sheets_quota.SheetsQuotaError(left, 'write')
+        raise RuntimeError("таблица недоступна – изменения сохранены на сервере, запись повторится")
+    return None
 
 
 def persist_state_to_cloud() -> Literal["OK", "STALE"]:

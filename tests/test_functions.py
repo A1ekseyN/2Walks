@@ -358,11 +358,15 @@ def test_save_game_date_last_enter_same_day_recalcs_can_use():
     assert state.steps.used == 500
 
 
+# Вчерашний день: с 0.3.0p давняя дата означает пропущенные дни и рвёт серию.
+_YESTERDAY = str(datetime.now().date() - timedelta(days=1))
+
+
 def test_save_game_date_last_enter_new_day_resets(tmp_path, monkeypatch):
     """Новый день — сбрасывает today/used, переносит в yesterday."""
     monkeypatch.chdir(tmp_path)
     state = GameState.default_new_game()
-    state.date_last_enter = '2020-01-01'  # точно не сегодня
+    state.date_last_enter = _YESTERDAY
     state.steps.today = 12000
     state.steps.used = 2000
     state.steps.daily_bonus = 1
@@ -384,7 +388,7 @@ def test_daily_bonus_increments_when_log_has_10k_yesterday(tmp_path, monkeypatch
     monkeypatch.chdir(tmp_path)
 
     state = GameState.default_new_game()
-    state.date_last_enter = '2026-05-01'  # вчера
+    state.date_last_enter = _YESTERDAY
     state.steps.today = 5000  # частичный (web ввод не сохранён в game_state)
     state.steps.daily_bonus = 3
 
@@ -393,7 +397,7 @@ def test_daily_bonus_increments_when_log_has_10k_yesterday(tmp_path, monkeypatch
         StepsLogRepo, "for_day",
         lambda self, d, user_id=None: [
             {"ts": 1.0, "user_id": "alex", "steps": 12000, "source": "web"}
-        ] if d == '2026-05-01' else []
+        ] if d == _YESTERDAY else []
     )
 
     save_game_date_last_enter(state)
@@ -409,7 +413,7 @@ def test_daily_bonus_resets_when_yesterday_no_log(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
 
     state = GameState.default_new_game()
-    state.date_last_enter = '2026-05-01'
+    state.date_last_enter = _YESTERDAY
     state.steps.today = 5000
     state.steps.daily_bonus = 7
 
@@ -428,7 +432,7 @@ def test_daily_bonus_resets_when_log_yesterday_under_10k(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
 
     state = GameState.default_new_game()
-    state.date_last_enter = '2026-05-01'
+    state.date_last_enter = _YESTERDAY
     state.steps.today = 5000
     state.steps.daily_bonus = 5
 
@@ -451,7 +455,7 @@ def test_daily_bonus_max_merge_silent_fail_on_sheets_error(tmp_path, monkeypatch
     monkeypatch.chdir(tmp_path)
 
     state = GameState.default_new_game()
-    state.date_last_enter = '2026-05-01'
+    state.date_last_enter = _YESTERDAY
     state.steps.today = 12000  # уже на >10k
     state.steps.daily_bonus = 2
 
@@ -465,6 +469,152 @@ def test_daily_bonus_max_merge_silent_fail_on_sheets_error(tmp_path, monkeypatch
     # Sheets-ошибка не привела к падению, просто пропустили max-merge.
     assert state.steps.yesterday == 12000
     assert state.steps.daily_bonus == 3
+
+
+# ----- 0.3.0p: пропущенный день рвёт серию -----
+
+@pytest.mark.parametrize("days_ago, missed", [(1, 0), (2, 1), (8, 7)])
+def test_missed_days_counts_whole_days_between(days_ago, missed):
+    today = datetime.now().date()
+    assert functions._missed_days(str(today - timedelta(days=days_ago)), today) == missed
+
+
+@pytest.mark.parametrize("bad", ['', None, 'not-a-date', '2999-01-01'])
+def test_missed_days_is_zero_for_empty_broken_or_future_date(bad):
+    assert functions._missed_days(bad, datetime.now().date()) == 0
+
+
+def test_missed_day_breaks_streak_even_after_10k(tmp_path, monkeypatch):
+    """Последний день входа – 12 000 шагов, потом целый день без игры:
+    серия обнуляется (до 0.3.0p росла), рекорд успевает учесть последний день."""
+    monkeypatch.chdir(tmp_path)
+    state = GameState.default_new_game()
+    state.date_last_enter = str(datetime.now().date() - timedelta(days=2))
+    state.steps.today = 12000
+    state.steps.daily_bonus = 14
+    state.steps.daily_streak_record = 14
+    walked, days = state.steps.total_walked, state.days_played
+
+    save_game_date_last_enter(state)
+
+    assert state.steps.daily_bonus == 0
+    assert state.steps.daily_streak_record == 15
+    assert state.steps.yesterday == 0          # настоящий вчерашний день пуст
+    assert state.steps.total_walked == walked + 12000
+    assert state.days_played == days + 1
+    assert state.steps.today == 0
+
+
+def test_missed_day_with_10k_in_steps_log_is_not_a_break(tmp_path, monkeypatch):
+    """День сыгран, но в сохранение не попал (таблица лежала), шаги в журнале
+    есть – серия продолжается, день идёт в счётчики."""
+    from google_sheets_db import StepsLogRepo
+    monkeypatch.chdir(tmp_path)
+    today = datetime.now().date()
+    gap = str(today - timedelta(days=1))
+    monkeypatch.setattr(StepsLogRepo, "max_by_day", lambda self, days, user_id=None: {gap: 12000})
+    state = GameState.default_new_game()
+    state.date_last_enter = str(today - timedelta(days=2))
+    state.steps.today = 11000
+    state.steps.daily_bonus = 4
+    walked, days = state.steps.total_walked, state.days_played
+
+    save_game_date_last_enter(state)
+
+    assert state.steps.daily_bonus == 6
+    assert state.steps.yesterday == 12000
+    assert state.steps.total_walked == walked + 23000
+    assert state.days_played == days + 2
+
+
+def test_missed_days_one_logged_one_empty_breaks_streak(tmp_path, monkeypatch):
+    from google_sheets_db import StepsLogRepo
+    monkeypatch.chdir(tmp_path)
+    today = datetime.now().date()
+    logged = str(today - timedelta(days=2))
+    monkeypatch.setattr(StepsLogRepo, "max_by_day", lambda self, days, user_id=None: {logged: 12000})
+    state = GameState.default_new_game()
+    state.date_last_enter = str(today - timedelta(days=3))
+    state.steps.today = 11000
+    state.steps.daily_bonus = 4
+
+    save_game_date_last_enter(state)
+
+    assert state.steps.daily_bonus == 0
+    assert state.steps.daily_streak_record == 6
+    assert state.steps.yesterday == 0
+
+
+def test_missed_day_with_unreadable_steps_log_keeps_streak(tmp_path, monkeypatch):
+    """Журнал шагов не прочитался – что было в пропущенный день, неизвестно:
+    серию не обнуляем (последний день засчитан как обычно)."""
+    from google_sheets_db import StepsLogRepo
+    monkeypatch.chdir(tmp_path)
+
+    def failing(self, days, user_id=None):
+        raise RuntimeError("Network down")
+    monkeypatch.setattr(StepsLogRepo, "max_by_day", failing)
+    for days_ago in (2, 30):                       # и при долгом отсутствии
+        state = GameState.default_new_game()
+        state.date_last_enter = str(datetime.now().date() - timedelta(days=days_ago))
+        state.steps.today = 11000
+        state.steps.daily_bonus = 4
+
+        save_game_date_last_enter(state)
+
+        assert state.steps.daily_bonus == 5
+        assert state.steps.today == 0
+
+
+def test_long_absence_reads_log_once_for_last_week(tmp_path, monkeypatch):
+    from google_sheets_db import StepsLogRepo
+    monkeypatch.chdir(tmp_path)
+    asked = []
+    monkeypatch.setattr(StepsLogRepo, "max_by_day",
+                        lambda self, days, user_id=None: asked.append(list(days)) or {})
+    state = GameState.default_new_game()
+    state.date_last_enter = '2020-01-01'
+    state.steps.daily_bonus = 9
+
+    save_game_date_last_enter(state)
+
+    today = datetime.now().date()
+    assert asked == [[str(today - timedelta(days=b)) for b in range(functions.MISSED_DAYS_LOG_CHECK, 0, -1)]]
+    assert state.steps.daily_bonus == 0
+
+
+def test_missed_day_message_only_when_streak_was_lost(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    for streak, shown in ((5, True), (0, False)):
+        state = GameState.default_new_game()
+        state.date_last_enter = str(datetime.now().date() - timedelta(days=3))
+        state.steps.daily_bonus = streak
+        save_game_date_last_enter(state)
+        assert ('Пропущено дней: 2' in capsys.readouterr().out) is shown
+
+
+def test_no_missed_day_keeps_streak(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    state = GameState.default_new_game()
+    state.date_last_enter = _YESTERDAY
+    state.steps.today = 12000
+    state.steps.daily_bonus = 14
+
+    save_game_date_last_enter(state)
+
+    assert state.steps.daily_bonus == 15
+    assert state.steps.yesterday == 12000
+
+
+def test_new_game_without_date_is_not_a_missed_day(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    state = GameState.default_new_game()
+    state.date_last_enter = ''
+    state.steps.today = 12000
+
+    save_game_date_last_enter(state)
+
+    assert state.steps.daily_bonus == 1
 
 
 def test_save_game_date_last_enter_does_not_create_save_txt(tmp_path, monkeypatch):

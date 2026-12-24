@@ -391,6 +391,7 @@ def save_characteristic() -> Literal["OK", "STALE"]:
     # Step 1: Sheets save_safe (optimistic concurrency check).
     sheets_status: str = "OK"
     sheets_network_error = False
+    sheets_quota_wait = 0
     try:
         import storage
         sheets_status = storage.state_repo().save_safe(
@@ -400,6 +401,9 @@ def save_characteristic() -> Literal["OK", "STALE"]:
         print(f'[save] Sheets sync failed (local-only fallback): {e}')
         sheets_network_error = True
         sheets_status = "OK"
+        import sheets_quota
+        sheets_quota_wait = (int(getattr(e, 'retry_after', 0) or sheets_quota.cooldown_left() or sheets_quota.COOLDOWN_SEC)
+                             if sheets_quota.is_quota_error(e) else 0)
 
     # Step 2: STALE — rejection, NO local write, NO state mutation.
     if sheets_status == "STALE":
@@ -435,8 +439,36 @@ def save_characteristic() -> Literal["OK", "STALE"]:
     # 4.6 — log_event факта успешного save.
     from history import log_event
     log_event('save')
+    # 0.3.0p — запись в таблицу не прошла: помним это, чтобы ближайшая
+    # синхронизация сначала дослала сохранение, а не затёрла его старым
+    # состоянием из таблицы (см. `has_unsynced_save`).
     if sheets_network_error:
+        _unsynced_players.add(current_player_id())
+    else:
+        _unsynced_players.discard(current_player_id())
+    if sheets_quota_wait:
+        print(f'\n💾 Сохранено только на этом устройстве: Google временно ограничил запросы '
+              f'к таблице. Повтори сохранение через {sheets_quota_wait} с.')
+    elif sheets_network_error:
         print('\n💾 Save Successfully (local only).')
     else:
         print('\n💾 Save Successfully.')
     return "OK"
+
+
+# Игроки, чьё последнее сохранение не дошло до таблицы (0.3.0p). Только в памяти
+# процесса: после перезапуска состояние и так читается заново.
+_unsynced_players: set = set()
+
+
+def has_unsynced_save() -> bool:
+    """Последнее сохранение текущего игрока не записано в таблицу (сеть, лимит
+    Google) — в памяти состояние новее, чем в таблице."""
+    from players import current_player_id
+    return current_player_id() in _unsynced_players
+
+
+def forget_unsynced_save() -> None:
+    """Таблица оказалась новее (конфликт) или состояние перечитано — помнить нечего."""
+    from players import current_player_id
+    _unsynced_players.discard(current_player_id())

@@ -196,7 +196,15 @@ def save_game_date_last_enter(state: GameState) -> int:
         if last_enter_date_char:
             _max_merge_today_from_log(state, str(last_enter_date_char))
 
+        streak_before = state.steps.daily_bonus
         today_steps_to_yesterday_steps(state)
+        # 0.3.0p: целые дни без входа в игру между днём состояния и сегодняшним
+        # рвут серию (решение владельца 24.12.2026).
+        missed_days = _missed_days(last_enter_date_char, now_date)
+        if missed_days:
+            _close_missed_days(state, now_date, missed_days)
+            if streak_before and state.steps.daily_bonus < streak_before:
+                print(f"Пропущено дней: {missed_days} – серия начинается заново.")
 
         # Сброс шагов на новый день. Игрок вводит фактическое значение через команду `+`.
         state.steps.today = 0
@@ -214,6 +222,63 @@ def save_game_date_last_enter(state: GameState) -> int:
     state.steps.can_use += daily_steps_bonus(state)
     state.steps.can_use += level_steps_bonus(state)
     return state.steps.can_use
+
+
+def _missed_days(last_enter_date, now_date) -> int:
+    """Сколько ЦЕЛЫХ дней прошло между днём состояния и сегодняшним.
+
+    Вчера → 0, позавчера → 1. Пустая или нечитаемая дата (новая игра) и дата
+    из будущего (часы перевели назад) → 0: наказывать не за что."""
+    try:
+        last = datetime.strptime(str(last_enter_date), '%Y-%m-%d').date()
+    except (TypeError, ValueError):
+        return 0
+    return int(max(0, (now_date - last).days - 1))
+
+
+# Сколько последних пропущенных дней сверять с журналом шагов (одним чтением
+# листа). Более давний пропуск рвёт серию без сверки.
+MISSED_DAYS_LOG_CHECK = 7
+
+
+def _close_missed_days(state: GameState, now_date, missed_days: int) -> None:
+    """Закрывает дни, в которые игра не открывалась (0.3.0p).
+
+    Обычно шагов за такой день нет — серия обнуляется. Но день мог быть сыгран
+    и не попасть в сохранение (таблица была недоступна, сервер перезапустили до
+    удачной записи), а шаги в журнал `steps_log` дошли — тогда день считается по
+    журналу, как обычный: серия, рекорд, «дней в игре», «всего пройдено».
+    Журнал не прочитался (сеть, лимит Google) — серия остаётся как была после
+    последнего дня: что было в пропущенные дни, неизвестно. `steps.yesterday` — шаги настоящего
+    вчерашнего дня (обычно 0). Счётчик дней с депозитом здесь не растёт."""
+    import storage
+    from datetime import timedelta
+    streak_after_last_day = state.steps.daily_bonus
+    if missed_days > MISSED_DAYS_LOG_CHECK:
+        state.steps.daily_bonus = 0
+    days = [str(now_date - timedelta(days=back))
+            for back in range(min(missed_days, MISSED_DAYS_LOG_CHECK), 0, -1)]
+    try:
+        logged = storage.steps_max_by_day(days)     # одно чтение на все дни
+    except Exception as error:  # noqa: BLE001
+        # Журнал не прочитался (сеть, лимит Google): было ли что-то в эти дни —
+        # неизвестно. Серию не трогаем: лучше изредка простить пропуск, чем
+        # навсегда обнулить серию из-за сбоя чтения.
+        state.steps.daily_bonus = streak_after_last_day
+        print(f"[rollover] журнал шагов недоступен, серия оставлена как есть: {error}")
+        return
+    for day in days:
+        steps = int(logged.get(day, 0))
+        state.steps.yesterday = steps
+        state.steps.total_walked += steps
+        if steps >= 1:
+            state.days_played += 1
+        if steps >= DAILY_BONUS_THRESHOLD:
+            state.steps.daily_bonus += 1
+        else:
+            state.steps.daily_bonus = 0
+        state.steps.daily_streak_record = max(
+            state.steps.daily_streak_record, state.steps.daily_bonus)
 
 
 def steps_log_ts(state: GameState) -> float:

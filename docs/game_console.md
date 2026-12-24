@@ -257,7 +257,7 @@ def enter_location(loc, enter_fn, can_reopen=False, call_map_on_switch=True):
 
 `save_game_date_last_enter(state)` (`functions.py`) на каждом тике:
 
-1. **На новый день** (`now_date != date_last_enter`): переносит `steps_today → steps_yesterday`, увеличивает `steps_daily_bonus` если `steps_yesterday >= 10k` (иначе обнуляет), сбрасывает `steps_today_used = 0`, сбрасывает `steps_today = 0` (игрок вводит фактическое значение через `+`), обновляет `date_last_enter`. Legacy `save.txt` удалён в 0.2.0k (задача 2.1) — теперь единственный источник правды для day rollover это `state.date_last_enter`.
+1. **На новый день** (`now_date != date_last_enter`): переносит `steps_today → steps_yesterday`, увеличивает `steps_daily_bonus` если `steps_yesterday >= 10k` (иначе обнуляет); **с 0.3.0p – если между `date_last_enter` и сегодня есть хотя бы один целый день без входа (`functions._missed_days`), каждый такой день закрывается по журналу шагов (`functions._close_missed_days`): записей нет – серия обнуляется, `steps_yesterday` = 0; шаги за день в журнале есть – день считается как обычный; журнал не прочитался (сеть, лимит Google) – серия остаётся как была после последнего дня** (последний день перед пропуском успевает попасть в рекорд серии, «дней в игре» и «всего пройдено»; сверяются последние 7 дней пропуска); сбрасывает `steps_today_used = 0`, сбрасывает `steps_today = 0` (игрок вводит фактическое значение через `+`), обновляет `date_last_enter`. Legacy `save.txt` удалён в 0.2.0k (задача 2.1) — теперь единственный источник правды для day rollover это `state.date_last_enter`.
 2. **Всегда** (в обеих ветках) пересчитывает `steps_can_use = steps_today - steps_today_used + stamina_skill_bonus + equipment_bonus_stamina_steps + daily_steps_bonus + level_steps_bonus`. Это нужно, чтобы первый кадр статус-бара после смены даты не показывал stale-значение из сейва (баг 2.9, закрыт 2026-04-27).
 
 Функция вызывается неявно через `steps()` (`functions.py`), когда `status_bar()` и локации спрашивают "сколько шагов осталось".
@@ -322,7 +322,7 @@ def enter_location(loc, enter_fn, can_reopen=False, call_map_on_switch=True):
 - **Energy max (после 0.2.1g):** `bonus.compute_energy_max(state) = 50 + state.gym.energy_max_skill + equipment_energy_max_bonus(state) + state.steps.daily_bonus + state.char_level.skill_energy_max`. Поле `state.energy_max` — кэш для save-format, в логике игры читается только через эту функцию.
 - **Время активностей (Gym/Work/Adventure):** `time * (1 - speed_bonus/100)` секунд.
 - **Шаги за активность:** `base_steps * (1 - state.gym.move_optimization_<area>/100)` через `apply_move_optimization_*(steps, state)` из `bonus.py`.
-- **Daily bonus:** +1 к `state.steps.daily_bonus` каждый день, если вчера было ≥ 10k шагов; иначе сброс в 0. Применяется и к `state.steps.can_use`, и к `compute_energy_max(state)` (через слагаемое в формуле).
+- **Daily bonus:** +1 к `state.steps.daily_bonus` каждый день, если вчера было ≥ 10k шагов; иначе сброс в 0. Пропущенный целиком день (в игру не заходили) – тоже сброс в 0 (с 0.3.0p). Применяется и к `state.steps.can_use`, и к `compute_energy_max(state)` (через слагаемое в формуле).
 - **Level bonus:** `level_steps_bonus(state)` добавляет шаги в зависимости от `state.char_level.skill_stamina`.
 - **Luck (для дропа):** `current_luck(state) = state.gym.luck_skill + equipment_luck_bonus(state) + state.char_level.skill_luck`. Считается на каждом дропе — прокачка применяется без рестарта (закрыто в задаче 1.1).
 

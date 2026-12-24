@@ -2,11 +2,23 @@
    последнего действия, завершение активностей, находка при полном инвентаре.
    Подключаются каждым фрагментом сразу под шапкой — чтобы «Смена завершена»
    или отказ действия были видны на том экране, где игрок сейчас. #}
-{% if last_reload and not last_reload.ok %}
+{# 0.3.0p — лимит запросов Google (429). Отсчёт ведёт общий скрипт по числу
+   секунд с сервера (часы телефона не участвуют); на нуле страница сама
+   синхронизируется. Пока идёт пауза, сервер в таблицу не ходит. #}
+{% if sheets_usage and sheets_usage.cooldown_left %}
+<div class="note note-warn" data-quota-left="{{ sheets_usage.cooldown_left }}">
+    <strong>{{ ui.mini('⚠') }} Google ограничил запросы к таблице</strong>
+    <small>{% if sheets_usage.write_paused %}Играть можно: изменения сохраняются на сервере и уйдут в таблицу позже, новые шаги пока не принимаются.{% else %}Играть можно, действия сохраняются как обычно.{% endif %} Сверю данные через <b data-quota-timer>{{ sheets_usage.cooldown_left }} с</b>.</small>
+</div>
+{% elif last_reload and not last_reload.ok %}
 <div class="note note-warn">
     <strong>{{ ui.mini('⚠') }} Нет связи с облаком</strong>
     <small>Показаны данные из памяти сервера ({{ last_reload.at.strftime('%H:%M:%S') }}).{% if last_reload.error %} {{ last_reload.error }}{% endif %}</small>
 </div>
+{% endif %}
+
+{% if last_reload and last_reload.ok and last_reload.notice %}
+<div class="note note-warn" role="alert"><strong>{{ ui.mini('⚠') }} {{ last_reload.notice }}</strong></div>
 {% endif %}
 
 {# Ошибка последнего действия. Endpoint'ы общие со старым интерфейсом и кладут
@@ -58,6 +70,43 @@
         {% endif %}
         {% if ev.drop is defined %}
             {% if ev.drop %}
+            {% set cmp = ev.drop_actions.compare if ev.drop_actions.can_act else none %}
+            {% if cmp %}
+            {# 0.3.0p — находка и надетое в её слотах одинаковыми строками:
+               грейд, бонус, качество, итог замены и «Надеть» у каждого слота. #}
+            <small class="note-strong">🎁 Нашли: <b>{{ cmp.name }}</b></small>
+            <div class="drop-cmp" data-drop-compare>
+                <div class="dc-row dc-found">
+                    <span class="dc-who">Находка</span>
+                    {% if cmp.found.grade %}<span class="grade grade-mini {{ cmp.found.grade_class }}">{{ cmp.found.grade }}</span>{% else %}<span></span>{% endif %}
+                    <span class="dc-mid">
+                        <b class="dc-bonus">{{ cmp.found.bonus_label }}</b>
+                        {% if cmp.found.quality %}<span>качество <b class="q {{ cmp.found.quality_class }}">{{ cmp.found.quality }}</b></span>{% endif %}
+                    </span>
+                    <span class="dc-price">{{ ev.drop.sell_price|v2money }} $</span>
+                </div>
+                {% for sl in cmp.slots %}
+                <div class="dc-row" data-drop-slot="{{ sl.slot }}">
+                    <span class="dc-who">{{ sl.label }}</span>
+                    {% if sl.worn and sl.worn.grade %}<span class="grade grade-mini {{ sl.worn.grade_class }}">{{ sl.worn.grade }}</span>{% else %}<span></span>{% endif %}
+                    <span class="dc-mid">
+                        {% if sl.worn %}
+                        <b class="dc-bonus">{{ sl.worn.bonus_label }}</b>
+                        {% if sl.worn.broken %}<span><b class="q q-low">сломан</b></span>{% elif sl.worn.quality %}<span>качество <b class="q {{ sl.worn.quality_class }}">{{ sl.worn.quality }}</b></span>{% endif %}
+                        {% else %}
+                        <b class="dc-bonus dc-empty">пусто</b>
+                        {% endif %}
+                        <span class="dc-change">{{ sl.change }}{% if sl.verdict == 'up' %} <b class="cmp cmp-up">▲</b>{% elif sl.verdict == 'down' %} <b class="cmp cmp-down">▼</b>{% elif sl.verdict == 'same' %} <b class="cmp cmp-same">=</b>{% endif %}</span>
+                    </span>
+                    <form hx-post="/web/equipment/wear" hx-target="#status-bar" hx-swap="innerHTML">
+                        <input type="hidden" name="inventory_index" value="{{ ev.drop_actions.index }}">
+                        <input type="hidden" name="slot_attr" value="{{ sl.slot }}">
+                        <button type="submit" class="btn btn-small">Надеть</button>
+                    </form>
+                </div>
+                {% endfor %}
+            </div>
+            {% else %}
             <small class="note-strong">
                 🎁 Нашли: <b>{{ ev.drop.item_type|title if ev.drop.item_type else '?' }}</b>
                 ({{ grade_short(ev.drop.grade) }})
@@ -65,9 +114,11 @@
                 · качество {{ "%.1f"|format(ev.drop.quality|float) if ev.drop.quality is not none else '?' }}
                 · {{ ev.drop.sell_price|v2money }} $
             </small>
+            {% endif %}
             {% if ev.drop_actions.can_act %}
             <div class="btn-row">
-                {% if ev.drop_actions.is_ring %}
+                {% if cmp %}{# «Надеть» – в строках слотов выше #}
+                {% elif ev.drop_actions.is_ring %}
                 <form hx-post="/web/equipment/wear" hx-target="#status-bar" hx-swap="innerHTML">
                     <input type="hidden" name="inventory_index" value="{{ ev.drop_actions.index }}">
                     <input type="hidden" name="slot_attr" value="finger_01">

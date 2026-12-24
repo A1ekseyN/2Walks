@@ -613,6 +613,153 @@ def test_save_characteristic_network_error_returns_ok(monkeypatch, tmp_path, cap
     assert 'local-only fallback' in captured.out
 
 
+def test_save_on_google_quota_says_so_and_remembers_unsynced(monkeypatch, tmp_path, capsys):
+    """0.3.0p: отказ по лимиту Google – понятное сообщение с числом секунд;
+    сохранение помечено как не дошедшее до таблицы, удачное снимает пометку."""
+    import google_sheets_db
+    import persistence
+    import sheets_quota
+    from persistence import save_characteristic
+
+    _reset_game_container()
+    init_game_state(GameState.default_new_game())
+    monkeypatch.chdir(tmp_path)
+    blocked = {'on': True}
+
+    def save_safe(self, sd, expected_last_modified):
+        if blocked['on']:
+            raise sheets_quota.SheetsQuotaError(42, 'write')
+        return "OK"
+    monkeypatch.setattr(google_sheets_db.GameStateRepo, "save_safe", save_safe)
+
+    assert save_characteristic() == "OK"
+    out = capsys.readouterr().out
+    assert 'Google временно ограничил запросы' in out and 'через 42 с' in out
+    assert persistence.has_unsynced_save()
+
+    blocked['on'] = False
+    assert save_characteristic() == "OK"
+    assert not persistence.has_unsynced_save()
+
+
+def test_reload_pushes_unsynced_save_before_reading_the_sheet(monkeypatch, tmp_path):
+    """Запись в таблицу не прошла – изменения живут в памяти. Синхронизация
+    сначала дозаписывает их, а не затирает старым состоянием из таблицы."""
+    import google_sheets_db
+    import persistence
+    import sheets_quota
+    import web.sync as web_sync
+    from characteristics import game
+    from persistence import save_characteristic
+
+    _reset_game_container()
+    init_game_state(GameState.default_new_game())
+    monkeypatch.chdir(tmp_path)
+    sheet = {'data': game.state.to_dict()}
+    blocked = {'on': True}
+
+    def save_safe(self, sd, expected_last_modified):
+        if blocked['on']:
+            raise sheets_quota.SheetsQuotaError(sheets_quota.note_quota('write'), 'write')
+        sheet['data'] = dict(sd)
+        return "OK"
+    monkeypatch.setattr(google_sheets_db.GameStateRepo, "save_safe", save_safe)
+    monkeypatch.setattr(google_sheets_db.GameStateRepo, "load", lambda self: dict(sheet['data']))
+
+    game.state.money = 500.0
+    assert save_characteristic() == "OK" and persistence.has_unsynced_save()
+
+    status = web_sync.try_reload_state()          # таблица ещё закрыта
+    assert status.ok is False and status.quota is True
+    assert game.state.money == 500.0
+
+    blocked['on'] = False
+    sheets_quota.reset()
+    status = web_sync.try_reload_state()
+    assert status.ok is True and game.state.money == 500.0
+    assert sheet['data']['money'] == 500.0 and not persistence.has_unsynced_save()
+
+
+def test_unsynced_save_lost_to_other_device_is_reported(monkeypatch, tmp_path):
+    """Пока запись не доходила, таблицу изменили с другого устройства: побеждает
+    таблица, но игрок об этом узнаёт, и в историю идёт `sync_conflict`."""
+    import google_sheets_db
+    import history
+    import persistence
+    import web.sync as web_sync
+    from characteristics import game
+    from persistence import save_characteristic
+
+    _reset_game_container()
+    init_game_state(GameState.default_new_game())
+    monkeypatch.chdir(tmp_path)
+    from datetime import datetime
+    game.state.date_last_enter = str(datetime.now().date())   # без смены дня при сверке
+    other = game.state.to_dict()
+    other['money'] = 7.0
+    mode = {'v': 'fail'}
+    logged = []
+    monkeypatch.setattr(history, 'log_event', lambda t, **p: logged.append((t, p)))
+
+    def save_safe(self, sd, expected_last_modified):
+        if mode['v'] == 'fail':
+            raise ConnectionError("network down")
+        return "STALE"
+    monkeypatch.setattr(google_sheets_db.GameStateRepo, "save_safe", save_safe)
+    monkeypatch.setattr(google_sheets_db.GameStateRepo, "load", lambda self: dict(other))
+
+    game.state.money = 500.0
+    assert save_characteristic() == "OK" and persistence.has_unsynced_save()
+
+    status = web_sync.try_reload_state()           # сеть ещё лежит – не квота
+    assert status.ok is False and status.quota is False and game.state.money == 500.0
+
+    mode['v'] = 'stale'
+    status = web_sync.try_reload_state()
+    assert status.ok is True and status.notice == web_sync.UNSYNCED_LOST_TEXT
+    assert game.state.money == 7.0 and not persistence.has_unsynced_save()
+    assert any(t == 'sync_conflict' and p.get('endpoint') == 'reload_unsynced' for t, p in logged)
+
+
+def test_unsynced_mark_is_per_player(monkeypatch, tmp_path):
+    import google_sheets_db
+    import persistence
+    import players
+    from persistence import save_characteristic
+
+    _reset_game_container()
+    init_game_state(GameState.default_new_game())
+    monkeypatch.chdir(tmp_path)
+
+    def save_safe(self, sd, expected_last_modified):
+        raise ConnectionError("network down")
+    monkeypatch.setattr(google_sheets_db.GameStateRepo, "save_safe", save_safe)
+
+    assert save_characteristic() == "OK" and persistence.has_unsynced_save()
+    with players.use_player('guest'):
+        assert not persistence.has_unsynced_save()
+
+
+def test_reload_during_write_pause_does_not_resave(monkeypatch, tmp_path):
+    """Запись на паузе после 429 – сверка не пробует сохранять (не переписывает
+    файл и не пишет событие `save` на каждый запрос)."""
+    import persistence
+    import sheets_quota
+    import web.sync as web_sync
+
+    _reset_game_container()
+    init_game_state(GameState.default_new_game())
+    monkeypatch.chdir(tmp_path)
+    persistence._unsynced_players.add(__import__('players').current_player_id())
+    sheets_quota.note_quota('write')
+    calls = []
+    monkeypatch.setattr(web_sync, 'save_characteristic', lambda: calls.append(1) or "OK")
+
+    status = web_sync.try_reload_state()
+
+    assert status.ok is False and status.quota is True and calls == []
+
+
 def test_save_skips_steps_merge_when_day_not_rolled_over(monkeypatch):
     """6.1: CLI простоял через полночь — сохранение не подтягивает шаги нового
     дня во вчерашнее состояние."""

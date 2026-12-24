@@ -1052,3 +1052,26 @@ def test_invites_unmark_used(monkeypatch):
     with _pytest.raises(LookupError):
         repo.unmark_used('nope')
 
+
+def test_steps_log_max_by_day_one_read_per_call():
+    """0.3.0p: наибольший замер по каждому дню – одним чтением листа."""
+    from datetime import datetime
+    from unittest.mock import MagicMock
+    from google_sheets_db import StepsLogRepo
+
+    d1 = datetime(2026, 12, 20, 12, 0).timestamp()
+    d2 = datetime(2026, 12, 21, 12, 0).timestamp()
+    ws = MagicMock()
+    ws.get_all_values.return_value = [
+        ['ts', 'user_id', 'steps', 'source'],
+        [str(d1), 'alex', '3000', 'web'], [str(d1 + 60), 'alex', '12000', 'web'],
+        [str(d1), 'alex2', '99999', 'web'], [str(d2), 'alex', '500', 'web'],
+        ['broken', 'alex', '7', 'web'], [str(d2), 'alex', 'x', 'web'], ['1'],
+    ]
+    repo = StepsLogRepo()
+    repo._ensure_sheet = lambda: ws
+
+    assert repo.max_by_day(['2026-12-20', '2026-12-21', '2026-12-22'], user_id='alex') == {
+        '2026-12-20': 12000, '2026-12-21': 500}
+    assert ws.get_all_values.call_count == 1
+

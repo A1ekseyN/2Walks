@@ -61,6 +61,8 @@ def _stub_steps_log_for_day(monkeypatch, request):
     import google_sheets_db
     monkeypatch.setattr(google_sheets_db.StepsLogRepo, 'for_day',
                         lambda self, date_str, user_id=None: [])
+    monkeypatch.setattr(google_sheets_db.StepsLogRepo, 'max_by_day',
+                        lambda self, dates, user_id=None: {})
     monkeypatch.setattr(google_sheets_db.StepsLogRepo, 'append',
                         lambda self, ts, steps, source, user_id=None: None)
 
@@ -170,4 +172,17 @@ def _journal_reads_no_real_history(monkeypatch, request):
     yield
     wm._journal_cache.clear()
     history._recent.clear()
+
+
+@pytest.fixture(autouse=True)
+def _reset_sheets_quota_between_tests():
+    """0.3.0p — счётчик запросов, пауза после 429 и пометки «сохранение не дошло
+    до таблицы» живут в памяти процесса: без сброса один тест влиял бы на другой."""
+    import persistence
+    import sheets_quota
+    sheets_quota.reset()
+    persistence._unsynced_players.clear()
+    yield
+    sheets_quota.reset()
+    persistence._unsynced_players.clear()
 

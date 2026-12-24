@@ -1140,7 +1140,9 @@ def _apply_new_steps(steps_value: int, source: str = "web",
             steps_today=state.steps.today,
             steps_can_use=state.steps.can_use,
             logged=False,
-            error=f"Sheets unavailable: {e}",
+            # 0.3.0p — лимит Google: понятный текст с числом секунд, без
+            # английского «Sheets unavailable».
+            error=(str(e) if _is_sheets_quota_error(e) else f"Sheets unavailable: {e}"),
         )
 
     # Применяем к state в памяти (max-merge).
@@ -1373,6 +1375,9 @@ def _dashboard_context(request: Request, steps_error: Optional[str] = None,
         "icon_loc": icon_loc(state),
         # Last reload status — UI показывает badge при ok=False (4.54.0).
         "last_reload": get_last_reload(),
+        # 0.3.0p — лимит запросов Google: пауза с отсчётом и счётчик запросов
+        # этого сервера за минуту (`sheets_quota.usage()`).
+        "sheets_usage": _sheets_usage(),
         # Equipment counters (для свёрнутого summary блока).
         "equipment_worn": equipment_worn,
         "equipment_total_slots": 8,  # 4.51 — +слот «Спина» (рюкзак)
@@ -1672,6 +1677,9 @@ def _build_session_events_view(state) -> list:
                     'can_act': drop_index is not None,
                     'index': drop_index,
                     'is_ring': bool(drop) and drop.get('item_type') == 'ring',
+                    # 0.3.0p — находка и надетое в её слотах строками (v2).
+                    'compare': (_v2_drop_compare(state, state.inventory[drop_index])
+                                if drop_index is not None else None),
                 },
                 'action': None,
             })
@@ -2751,6 +2759,84 @@ def _v2_item_bonus(item: dict) -> tuple[str, str, int]:
         bonus = 0
     name = _V2_CHARACTERISTIC_NAMES.get(key, key.replace("_", " ").title())
     return key, f"+{bonus} {name}", 0 if _is_broken(item) else bonus
+
+
+def _is_sheets_quota_error(exc: Exception) -> bool:
+    import sheets_quota
+    return sheets_quota.is_quota_error(exc)
+
+
+def _sheets_usage() -> dict:
+    """Запросы сервера к таблице за последнюю минуту и пауза после отказа 429."""
+    import sheets_quota
+    return sheets_quota.usage()
+
+
+def _v2_signed(value: int) -> str:
+    """«+3» / «−2» / «0» — минус типографский, как в остальных текстах v2."""
+    return f"+{value}" if value > 0 else f"−{-value}" if value < 0 else "0"
+
+
+def _v2_drop_compare(state, item) -> Optional[dict]:
+    """Находка рядом с тем, что надето в её слотах (сообщение «Приключение
+    пройдено», 0.3.0p; решение владельца — у кольца два пальца, выбирать вслепую
+    неудобно). Строка находки + строка на каждый подходящий слот: грейд, бонус,
+    качество и итог замены. Итог считается по действующему бонусу (сломанный
+    предмет = 0, рюкзак = слоты): та же характеристика — разница («Luck +1»),
+    другая — что прибавится и что уйдёт. Тип без слота (расходник) — None.
+    Числа те же, что у сравнения в раскрытой строке «Инвентаря».
+    """
+    from equipment_bonus import _is_broken
+    from item_fields import first
+
+    try:
+        item_type = str(first(item, "item_type", ""))
+        slots = _ITEM_TYPE_TO_SLOTS.get(item_type) or []
+        if not slots:
+            return None
+
+        def line(it: dict) -> dict:
+            key, label, value = _v2_item_bonus(it)
+            grade = first(it, "grade", None)
+            quality = first(it, "quality", None)
+            try:
+                quality_text = f"{float(quality):.1f}"
+            except (TypeError, ValueError):
+                quality_text = ""
+            return {"key": key, "value": value, "bonus_label": label,
+                    "grade": grade_short(grade) if grade else "",
+                    "grade_class": _V2_GRADE_CLASSES.get(grade, ""),
+                    "quality": quality_text, "quality_class": _v2_quality_class(it),
+                    "broken": _is_broken(it)}
+
+        def stat(key: str) -> str:
+            if key == "backpack_capacity":
+                return "Слоты"
+            return _V2_CHARACTERISTIC_NAMES.get(key, key.replace("_", " ").title())
+
+        found = line(item)
+        rows = []
+        for slot in slots:
+            worn = getattr(state.equipment, slot, None)
+            row = {"slot": slot, "label": _EQUIPMENT_SLOT_LABELS.get(slot, slot),
+                   "worn": None, "change": "", "verdict": ""}
+            if worn:
+                row["worn"] = line(worn)
+                if row["worn"]["key"] == found["key"]:
+                    diff = found["value"] - row["worn"]["value"]
+                    row["change"] = f"{stat(found['key'])} {_v2_signed(diff)}"
+                    row["verdict"] = "up" if diff > 0 else "down" if diff < 0 else "same"
+                else:
+                    row["change"] = (f"{stat(found['key'])} {_v2_signed(found['value'])}, "
+                                     f"{stat(row['worn']['key'])} {_v2_signed(-row['worn']['value'])}")
+            else:
+                row["change"] = f"{stat(found['key'])} {_v2_signed(found['value'])}"
+                row["verdict"] = "up" if found["value"] > 0 else ""
+            rows.append(row)
+        return {"name": _V2_ITEM_TYPE_NAMES.get(item_type, item_type.title()),
+                "found": found, "slots": rows}
+    except Exception:  # noqa: BLE001 — кривой предмет не должен ронять все экраны
+        return None
 
 
 def _v2_quality_class(item: dict) -> str:
@@ -4399,6 +4485,7 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
     elif screen == "settings":
         view["invites"] = _v2_invites_left()
         view["journal_notable"] = ",".join(journal_notable)
+        view["sheets_usage"] = context.get("sheets_usage") if _is_owner_request() else None
     elif screen == "journal":
         view["journal"] = _build_v2_journal_view(journal_events)
     elif screen == "forge":

@@ -67,6 +67,55 @@ _DATETIME_KEYS = ('skill_training_time_end', 'working_end', 'adventure_end_times
 
 _client: Optional[gspread.Client] = None
 
+# 0.3.0p — открытая таблица и её листы запоминаются на время работы процесса.
+# `open_by_key` и `.worksheet(name)` — это по отдельному запросу метаданных
+# каждый; раньше они повторялись перед КАЖДЫМ обращением (три запроса вместо
+# одного), из-за чего лимит Google (60 в минуту) достигался на ровном месте.
+# Запомненное привязано к клиенту: сменился клиент (тесты, `_reset_client`) —
+# всё открывается заново. Ошибка 400/404 от Google (лист удалили или
+# пересоздали) тоже сбрасывает запомненное.
+_cache_client: Optional[object] = None
+_spreadsheets: dict[str, gspread.Spreadsheet] = {}
+_worksheets: dict[tuple, gspread.Worksheet] = {}
+
+
+def _instrument(client: gspread.Client) -> None:
+    """Учёт запросов и лимит Google (см. `sheets_quota`): каждый запрос клиента
+    считается; во время паузы после 429 запрос не отправляется; ответ 429
+    превращается в `SheetsQuotaError` с числом секунд ожидания."""
+    import sheets_quota
+    http = getattr(client, 'http_client', None)
+    original = getattr(http, 'request', None)
+    if http is None or original is None or getattr(original, '_twowalks_quota', False):
+        return
+
+    def request(method, *args, **kwargs):
+        kind = 'read' if str(method).lower() == 'get' else 'write'
+        sheets_quota.check(kind)
+        sheets_quota.note_request(kind)
+        try:
+            return original(method, *args, **kwargs)
+        except gspread.exceptions.APIError as error:
+            if sheets_quota.is_quota_error(error):
+                retry_after = None
+                try:
+                    retry_after = float(error.response.headers.get('Retry-After'))
+                except (AttributeError, TypeError, ValueError):
+                    pass
+                wait = sheets_quota.note_quota(kind, retry_after)
+                print(f'[sheets] лимит запросов Google (429, {kind}); пауза {wait:.0f} с. '
+                      f'Retry-After: {retry_after}')
+                raise sheets_quota.SheetsQuotaError(wait, kind) from error
+            if getattr(error, 'code', None) in (400, 404):
+                _drop_sheet_cache()
+            raise
+
+    request._twowalks_quota = True  # type: ignore[attr-defined]
+    try:
+        http.request = request
+    except (AttributeError, TypeError):
+        pass
+
 
 def _get_client() -> gspread.Client:
     """Возвращает gspread.Client. Авторизация происходит один раз за процесс."""
@@ -74,13 +123,47 @@ def _get_client() -> gspread.Client:
     if _client is None:
         creds = ServiceAccountCredentials.from_json_keyfile_name(CREDENTIALS_PATH, _SCOPE)
         _client = gspread.authorize(creds)
+        _instrument(_client)
     return _client
+
+
+def _drop_sheet_cache() -> None:
+    _spreadsheets.clear()
+    _worksheets.clear()
 
 
 def _reset_client() -> None:
     """Сбрасывает кэшированный клиент. Используется в тестах."""
-    global _client
+    global _client, _cache_client
     _client = None
+    _cache_client = None
+    _drop_sheet_cache()
+
+
+def _open_spreadsheet(spreadsheet_id: str) -> gspread.Spreadsheet:
+    """Открытая таблица — один запрос метаданных на процесс, не на обращение."""
+    global _cache_client
+    client = _get_client()
+    if client is not _cache_client:
+        _drop_sheet_cache()
+        _cache_client = client
+    spreadsheet = _spreadsheets.get(spreadsheet_id)
+    if spreadsheet is None:
+        spreadsheet = client.open_by_key(spreadsheet_id)
+        _spreadsheets[spreadsheet_id] = spreadsheet
+    return spreadsheet
+
+
+def _open_worksheet(spreadsheet_id: str, sheet_name: str) -> gspread.Worksheet:
+    """Лист по имени — запоминается после первого удачного поиска. Листа нет —
+    `WorksheetNotFound`, как у `spreadsheet.worksheet` (отказ не запоминается)."""
+    spreadsheet = _open_spreadsheet(spreadsheet_id)
+    key = (spreadsheet_id, sheet_name)
+    ws = _worksheets.get(key)
+    if ws is None:
+        ws = spreadsheet.worksheet(sheet_name)
+        _worksheets[key] = ws
+    return ws
 
 
 # ----------------------------------------------------------------------------
@@ -248,9 +331,9 @@ class GameStateRepo:
         а с `create=True` лист создаётся. Если его тем временем создал другой
         процесс, берём уже существующий.
         """
-        spreadsheet = _get_client().open_by_key(self.spreadsheet_id)
+        spreadsheet = _open_spreadsheet(self.spreadsheet_id)
         try:
-            return spreadsheet.worksheet(self.sheet_name)
+            return _open_worksheet(self.spreadsheet_id, self.sheet_name)
         except gspread.WorksheetNotFound:
             if not self.may_be_missing:
                 raise
@@ -261,7 +344,7 @@ class GameStateRepo:
                 print(f"Создан лист сейва «{self.sheet_name}».")
                 return ws
             except gspread.exceptions.APIError:
-                return spreadsheet.worksheet(self.sheet_name)
+                return _open_worksheet(self.spreadsheet_id, self.sheet_name)
 
     def save(self, state_dict: dict) -> None:
         """Записать flat-dict на лист сейва в blob layout (1.4.3 / 0.2.5).
@@ -424,9 +507,9 @@ class PlayersRepo:
         self.sheet_name = sheet_name
 
     def _worksheet(self, create: bool = False) -> Optional[gspread.Worksheet]:
-        spreadsheet = _get_client().open_by_key(self.spreadsheet_id)
+        spreadsheet = _open_spreadsheet(self.spreadsheet_id)
         try:
-            return spreadsheet.worksheet(self.sheet_name)
+            return _open_worksheet(self.spreadsheet_id, self.sheet_name)
         except gspread.WorksheetNotFound:
             if not create:
                 return None
@@ -531,9 +614,9 @@ class InvitesRepo:
         self.sheet_name = sheet_name
 
     def _worksheet(self, create: bool = False) -> Optional[gspread.Worksheet]:
-        spreadsheet = _get_client().open_by_key(self.spreadsheet_id)
+        spreadsheet = _open_spreadsheet(self.spreadsheet_id)
         try:
-            return spreadsheet.worksheet(self.sheet_name)
+            return _open_worksheet(self.spreadsheet_id, self.sheet_name)
         except gspread.WorksheetNotFound:
             if not create:
                 return None
@@ -625,7 +708,7 @@ class StepsLogRepo:
         self.sheet_name = sheet_name
 
     def _spreadsheet(self) -> gspread.Spreadsheet:
-        return _get_client().open_by_key(self.spreadsheet_id)
+        return _open_spreadsheet(self.spreadsheet_id)
 
     def _ensure_sheet(self) -> gspread.Worksheet:
         """Возвращает worksheet steps_log. Создаёт + добавляет заголовок если нет.
@@ -634,7 +717,7 @@ class StepsLogRepo:
         """
         spreadsheet = self._spreadsheet()
         try:
-            return spreadsheet.worksheet(self.sheet_name)
+            return _open_worksheet(self.spreadsheet_id, self.sheet_name)
         except gspread.WorksheetNotFound:
             ws = spreadsheet.add_worksheet(title=self.sheet_name, rows=1000, cols=len(_STEPS_LOG_HEADER))
             ws.update([_STEPS_LOG_HEADER])
@@ -694,6 +777,25 @@ class StepsLogRepo:
             })
         return result
 
+    def max_by_day(self, dates: list, user_id: str = DEFAULT_USER_ID) -> dict:
+        """Наибольший замер за каждый из дней ``dates`` (`YYYY-MM-DD`) — ОДНИМ
+        чтением листа (0.3.0p: закрытие пропущенных дней; `for_day` на каждый
+        день читал бы лист заново). День без записей в ответ не попадает."""
+        wanted = set(dates)
+        ws = self._ensure_sheet()
+        result: dict = {}
+        for row in ws.get_all_values()[1:]:
+            if len(row) < 4 or row[1] != user_id:
+                continue
+            try:
+                day = datetime.fromtimestamp(float(row[0])).strftime('%Y-%m-%d')
+                steps_val = int(row[2])
+            except (ValueError, TypeError, OSError, OverflowError):
+                continue
+            if day in wanted and steps_val > result.get(day, 0):
+                result[day] = steps_val
+        return result
+
 
 # ----------------------------------------------------------------------------
 # HistoryLogRepo — append-only лог значимых игровых событий (4.6)
@@ -718,12 +820,12 @@ class HistoryLogRepo:
         self.sheet_name = sheet_name
 
     def _spreadsheet(self) -> gspread.Spreadsheet:
-        return _get_client().open_by_key(self.spreadsheet_id)
+        return _open_spreadsheet(self.spreadsheet_id)
 
     def _ensure_sheet(self) -> gspread.Worksheet:
         spreadsheet = self._spreadsheet()
         try:
-            return spreadsheet.worksheet(self.sheet_name)
+            return _open_worksheet(self.spreadsheet_id, self.sheet_name)
         except gspread.WorksheetNotFound:
             ws = spreadsheet.add_worksheet(title=self.sheet_name, rows=1000, cols=len(_HISTORY_HEADER))
             ws.update([_HISTORY_HEADER])

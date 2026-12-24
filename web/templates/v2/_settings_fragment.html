@@ -79,6 +79,11 @@
 <section class="card panel ch-card" id="st-app">
     <h2 class="panel-title">Приложение</h2>
     <p class="hint">Версия игры: <b>{{ version }}</b></p>
+    {# 0.3.0p — только владельцу: запросы ЭТОГО сервера к таблице за минуту
+       (у Google лимит 60 чтений и 60 записей; консольная игра сюда не попадает). #}
+    {% if v2.sheets_usage %}
+    <p class="hint" data-sheets-usage>Запросы к таблице за минуту: чтение <b>{{ v2.sheets_usage.reads }}</b> из {{ v2.sheets_usage.limit }}, запись <b>{{ v2.sheets_usage.writes }}</b> из {{ v2.sheets_usage.limit }}.{% if v2.sheets_usage.cooldown_left %} Пауза после отказа Google: ещё {{ v2.sheets_usage.cooldown_left }} с.{% endif %}</p>
+    {% endif %}
 </section>
 
 {% include "v2/_tabbar.html" %}

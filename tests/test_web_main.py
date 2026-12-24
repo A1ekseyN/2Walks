@@ -2053,8 +2053,10 @@ def test_try_reload_state_no_rollover_no_persist_when_date_current(monkeypatch):
 def test_try_reload_state_persists_yesterday_steps_correctly():
     """При rollover today→yesterday копируется и daily_bonus считается по
     10k+ за вчера. Если вчера было 12k — daily_bonus +1."""
+    from datetime import datetime, timedelta
     state = GameState.default_new_game()
-    state.date_last_enter = '2020-01-01'
+    # именно вчера: давняя дата – пропущенные дни, серия рвётся (0.3.0p)
+    state.date_last_enter = str(datetime.now().date() - timedelta(days=1))
     state.steps.today = 12000
     state.steps.daily_bonus = 0
     _setup_state(state)
@@ -14250,3 +14252,207 @@ def test_v2_confirmation_window_content_is_rendered_inside_the_form():
     repair = body.split('hx-post="/web/forge/repair"', 1)[1].split('</template>', 1)[0]
     assert 'data-ok-from="[data-fg-submit]"' in repair
     assert 'data-confirm-from=\'[data-fg-out="steps"]\'' in repair
+
+
+# ----- 0.3.0p: находка рядом с надетым в сообщении «Приключение пройдено» -----
+
+def _ring(char='luck', bonus=3, grade='a-grade', quality=71.3):
+    return {'item_name': ['ring'], 'item_type': ['ring'], 'grade': [grade],
+            'characteristic': [char], 'bonus': [bonus], 'quality': [quality], 'price': [14]}
+
+
+def _state_with_found(item, **worn):
+    state = _state_for_adventure()
+    state.inventory = [item]
+    for slot, it in worn.items():
+        setattr(state.equipment, slot, it)
+    state.push_session_event(
+        'adventure_done', name='walk_easy',
+        drop={'disposition': 'inventory', 'item_type': item['item_type'][0],
+              'grade': item['grade'][0], 'characteristic': item['characteristic'][0],
+              'bonus': item['bonus'][0], 'quality': item['quality'][0], 'price': 14},
+        drop_ref=item)
+    _setup_state(state)
+    return state
+
+
+def test_v2_drop_compare_same_other_empty_and_broken():
+    from web.main import _v2_drop_compare
+    state = GameState.default_new_game()
+    state.equipment.finger_01 = _ring(bonus=2, grade='b-grade', quality=41.0)
+    state.equipment.finger_02 = _ring(char='stamina', bonus=5, grade='s+grade', quality=26.1)
+    cmp = _v2_drop_compare(state, _ring())
+    assert cmp['name'] == 'Кольцо' and cmp['found']['quality'] == '71.3'
+    one, two = cmp['slots']
+    assert (one['slot'], one['change'], one['verdict']) == ('finger_01', 'Luck +1', 'up')
+    assert one['worn']['grade'] == 'B' and one['worn']['quality'] == '41.0'
+    assert (two['change'], two['verdict']) == ('Luck +3, Stamina −5', '')
+
+    state.equipment.finger_01 = _ring(bonus=5, quality=0.0)      # сломан – даёт 0
+    state.equipment.finger_02 = None
+    one, two = _v2_drop_compare(state, _ring())['slots']
+    assert one['worn']['broken'] and (one['change'], one['verdict']) == ('Luck +3', 'up')
+    assert two['worn'] is None and (two['change'], two['verdict']) == ('Luck +3', 'up')
+
+    state.equipment.finger_01 = _ring(bonus=5)
+    state.equipment.finger_02 = _ring(bonus=3)
+    one, two = _v2_drop_compare(state, _ring())['slots']
+    assert (one['change'], one['verdict']) == ('Luck −2', 'down')
+    assert (two['change'], two['verdict']) == ('Luck 0', 'same')
+
+
+def test_v2_drop_compare_survives_odd_items():
+    from web.main import _v2_drop_compare
+    state = GameState.default_new_game()
+    assert _v2_drop_compare(state, {'item_type': ['food'], 'grade': [], 'quality': []}) is None
+    assert _v2_drop_compare(state, 'not-a-dict') is None
+    state.equipment.finger_01 = {'item_type': ['ring']}           # старый предмет без полей
+    assert _v2_drop_compare(state, _ring()) is not None
+
+
+def test_v2_adventure_done_ring_shows_both_fingers_with_wear_buttons():
+    _state_with_found(_ring(), finger_01=_ring(bonus=2, grade='b-grade', quality=41.0))
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    block = body.split('data-drop-compare', 1)[1].split('class="btn-row"', 1)[0]
+    assert 'Находка' in block and 'Палец 1' in block and 'Палец 2' in block
+    assert 'Luck +1' in block and 'пусто' in block and '41.0' in block
+    for slot in ('finger_01', 'finger_02'):
+        row = block.split(f'data-drop-slot="{slot}"', 1)[1].split('</form>', 1)[0]
+        assert 'hx-post="/web/equipment/wear"' in row
+        assert f'name="slot_attr" value="{slot}"' in row and 'name="inventory_index" value="0"' in row
+    # прежних кнопок «На палец N» больше нет – надевают из строки слота
+    assert 'На палец 1' not in body
+    assert 'Продать' in body.split('data-drop-compare', 1)[1]
+
+
+def test_v2_adventure_done_helmet_shows_single_slot_row():
+    helmet = {'item_name': ['helmet'], 'item_type': ['helmet'], 'grade': ['b-grade'],
+              'characteristic': ['stamina'], 'bonus': [2], 'quality': [80.0], 'price': [20]}
+    _state_with_found(helmet)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    block = body.split('data-drop-compare', 1)[1].split('class="btn-row"', 1)[0]
+    assert block.count('data-drop-slot=') == 1 and 'data-drop-slot="head"' in block
+    assert 'Голова' in block and 'Stamina +2' in block
+
+
+def test_v2_adventure_done_wear_from_slot_row_puts_ring_on_that_finger():
+    ring = _ring()
+    state = _state_with_found(ring, finger_01=_ring(bonus=2))
+    with TestClient(app) as client:
+        r = client.post("/web/equipment/wear", headers=_V2_HEADERS,
+                        data={"inventory_index": 0, "slot_attr": "finger_02"})
+    assert r.status_code == 200
+    assert state.equipment.finger_02 is ring and state.equipment.finger_01['bonus'] == [2]
+    assert 'data-drop-compare' not in r.text and 'Нашли' in r.text   # предмет ушёл – строк нет
+
+
+def test_classic_adventure_done_ring_keeps_two_finger_buttons():
+    _state_with_found(_ring())
+    with TestClient(app) as client:
+        body = client.get("/status").text
+    assert 'На палец 1' in body and 'data-drop-compare' not in body
+
+
+# ----- 0.3.0p: лимит запросов Google (429) -----
+
+def _quota_failing_load(monkeypatch):
+    import sheets_quota
+    from google_sheets_db import GameStateRepo
+
+    def load(self):
+        raise sheets_quota.SheetsQuotaError(sheets_quota.note_quota('read'), 'read')
+    monkeypatch.setattr(GameStateRepo, "load", load)
+
+
+def test_reload_on_quota_error_marks_status_and_keeps_state(monkeypatch):
+    state = GameState.default_new_game()
+    state.money = 77.0
+    _setup_state(state)
+    _quota_failing_load(monkeypatch)
+
+    status = web_sync.try_reload_state()
+
+    assert status.ok is False and status.quota is True
+    assert '429' not in status.error and 'Google' in status.error
+    assert game.state.money == 77.0
+
+
+def test_v2_shows_quota_note_with_countdown_instead_of_no_connection(monkeypatch):
+    _setup_state()
+    _quota_failing_load(monkeypatch)
+    with TestClient(app) as client:
+        body = client.get("/reload", headers=_V2_HEADERS).text
+    assert 'Google ограничил запросы к таблице' in body
+    note = body.split('data-quota-left="', 1)[1]
+    assert 55 <= int(note.split('"', 1)[0]) <= 60 and 'data-quota-timer' in note
+    assert 'Нет связи с облаком' not in body and 'Quota exceeded' not in body
+
+
+def test_classic_shows_quota_note_with_countdown(monkeypatch):
+    _setup_state()
+    _quota_failing_load(monkeypatch)
+    with TestClient(app) as client:
+        body = client.get("/reload").text
+    assert 'data-quota-left="' in body and 'Cloud sync failed' not in body
+
+
+def test_quota_note_disappears_when_pause_is_over(monkeypatch):
+    import sheets_quota
+    _setup_state()
+    sheets_quota.note_quota('read', now=time.time() - 61)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_HEADERS).text
+    assert 'data-quota-left' not in body
+
+
+def test_quota_script_retries_sync_once_when_timer_ends():
+    import web.main as wmain
+    script = (Path(wmain.__file__).parent / "templates" / "_scripts.html").read_text(encoding="utf-8")
+    block = script.split("function tickQuota()", 1)[1].split("setInterval(tickQuota, 1000)", 1)[0]
+    assert 'syncNow("/reload")' in block and "quotaDone" in block
+    assert "mutationInFlight || syncPending()" in block
+    # не перерисовывать экран, пока игрок печатает или открыто окно
+    assert "document.activeElement" in block and 'dialog[open]' in block
+
+
+def test_settings_shows_sheet_request_counter_to_owner_only(monkeypatch):
+    import sheets_quota
+    _setup_state()
+    sheets_quota.note_request('read')
+    sheets_quota.note_request('read')
+    sheets_quota.note_request('write')
+    import web.main as wmain
+    headers = {"X-2Walks-UI": "v2:settings"}
+    with TestClient(app) as client:
+        # без входа (как в тестах и в аварийном режиме) владельца нет – счётчика нет
+        assert 'data-sheets-usage' not in client.get("/status", headers=headers).text
+        monkeypatch.setattr(wmain, "_is_owner_request", lambda: True)
+        body = client.get("/status", headers=headers).text
+        line = body.split('data-sheets-usage', 1)[1].split('</p>', 1)[0]
+        assert 'чтение <b>2</b> из 60' in line and 'запись <b>1</b> из 60' in line
+
+
+def test_steps_during_write_pause_get_plain_quota_message(monkeypatch):
+    import sheets_quota
+    from google_sheets_db import StepsLogRepo
+    _setup_state()
+
+    def append(self, ts, steps, source, user_id="alex"):
+        raise sheets_quota.SheetsQuotaError(sheets_quota.note_quota('write'), 'write')
+    monkeypatch.setattr(StepsLogRepo, "append", append)
+    with TestClient(app) as client:
+        body = client.post("/web/steps", data={"steps": "1200"}, headers=_V2_HEADERS).text
+    assert 'Google временно ограничил запросы' in body and 'Sheets unavailable' not in body
+    assert 'новые шаги пока не принимаются' in body
+    assert game.state.steps.today == 0
+
+
+def test_read_pause_notice_says_actions_are_saved_as_usual(monkeypatch):
+    _setup_state()
+    _quota_failing_load(monkeypatch)
+    with TestClient(app) as client:
+        body = client.get("/reload", headers=_V2_HEADERS).text
+    assert 'действия сохраняются как обычно' in body
+

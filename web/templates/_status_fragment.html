@@ -5,13 +5,20 @@
 {# 4.48.5.5 — Cloud sync badge. Переехал из shell (dashboard.html) во фрагмент:
    теперь sync делает async GET /reload, и при сбое badge должен прийти вместе
    со swap'нутым фрагментом (shell уже отрендерен без него). #}
-{% if last_reload and not last_reload.ok %}
+{% if sheets_usage and sheets_usage.cooldown_left %}
+<article style="background: var(--pico-color-pumpkin-100, #fff3e0); border-left: 3px solid var(--pico-color-pumpkin-500, #d97706); padding: 0.5rem 0.75rem; margin-bottom: 1rem;" data-quota-left="{{ sheets_usage.cooldown_left }}">
+    <small>⚠️ Google ограничил запросы к таблице. {% if sheets_usage.write_paused %}Играть можно, изменения уйдут в таблицу позже.{% else %}Играть можно.{% endif %} Сверю данные через <strong data-quota-timer>{{ sheets_usage.cooldown_left }} с</strong>.</small>
+</article>
+{% elif last_reload and not last_reload.ok %}
 <article style="background: var(--pico-color-pumpkin-100, #fff3e0); border-left: 3px solid var(--pico-color-pumpkin-500, #d97706); padding: 0.5rem 0.75rem; margin-bottom: 1rem;">
     <small>
         ⚠️ Cloud sync failed at {{ last_reload.at.strftime('%H:%M:%S') }} – showing cached data.
         {% if last_reload.error %}<br><em>{{ last_reload.error }}</em>{% endif %}
     </small>
 </article>
+{% endif %}
+{% if last_reload and last_reload.ok and last_reload.notice %}
+<article style="background: var(--pico-color-pumpkin-100, #fff3e0); border-left: 3px solid var(--pico-color-pumpkin-500, #d97706); padding: 0.5rem 0.75rem; margin-bottom: 1rem;"><small>⚠️ {{ last_reload.notice }}</small></article>
 {% endif %}
 
 {# 4.48.5.5 — away-report переехал в shell (dashboard.html, вне #status-bar):

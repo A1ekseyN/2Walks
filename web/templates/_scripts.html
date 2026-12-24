@@ -365,6 +365,32 @@
        перезагружает. Пока уходит действие игрока или уже идёт синхронизация –
        не срабатывает. Слушатель на document: шапка перерисовывается вместе с
        #status-bar. */
+    /* Лимит запросов Google (0.3.0p): плашка несёт число секунд до конца
+       паузы (`data-quota-left`). Отсчёт – от момента, когда плашка появилась
+       на странице (часы телефона с серверными не сверяем). На нуле страница
+       сама сверяет данные – один раз на плашку; новый отказ пришлёт новую. */
+    function tickQuota() {
+        const note = document.querySelector("[data-quota-left]");
+        if (!note) return;
+        if (!note.dataset.quotaSeen) note.dataset.quotaSeen = String(Date.now());
+        const total = parseInt(note.dataset.quotaLeft, 10) || 0;
+        const left = Math.max(0, Math.ceil(total - (Date.now() - Number(note.dataset.quotaSeen)) / 1000));
+        const out = note.querySelector("[data-quota-timer]");
+        if (out) out.textContent = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+        if (left > 0 || note.dataset.quotaDone) return;
+        if (mutationInFlight || syncPending()) return;   /* попробуем на следующем тике */
+        /* Игрок печатает или открыто окно – сверка перерисовала бы экран и
+           стёрла набранное. Ждём, пока поле отпустят и окно закроют. */
+        const active = document.activeElement;
+        if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return;
+        if (document.querySelector("dialog[open]")) return;
+        note.dataset.quotaDone = "1";
+        syncNow("/reload");
+    }
+    setInterval(tickQuota, 1000);
+    document.body.addEventListener("htmx:afterSettle", tickQuota);
+    tickQuota();
+
     document.addEventListener("click", (e) => {
         const btn = e.target && e.target.closest && e.target.closest("[data-refresh]");
         if (!btn) return;

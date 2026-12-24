@@ -63,6 +63,15 @@ def steps_for_day(date_str: str) -> list:
     return StepsLogRepo().for_day(date_str, user_id=pid)
 
 
+def steps_max_by_day(dates: list) -> dict:
+    """Наибольший замер шагов текущего игрока за каждый из дней — одно чтение."""
+    from google_sheets_db import StepsLogRepo
+    pid = current_player_id()
+    if pid == OWNER_ID:
+        return StepsLogRepo().max_by_day(dates)
+    return StepsLogRepo().max_by_day(dates, user_id=pid)
+
+
 def _is_mine(event: dict, pid: str) -> bool:
     """Событие принадлежит игроку. Событие без пометки игрока — только
     владельцу: до 0.2.9m игрок был один, чужим оно быть не может."""
