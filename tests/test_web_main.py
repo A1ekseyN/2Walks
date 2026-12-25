@@ -2289,9 +2289,9 @@ def test_hour_options_python_helper_max_8():
     options = _build_hour_options(state, req, 8)
     assert len(options) == 8
     # Первая запись.
-    assert options[0] == {"h": 1, "steps": 1000, "energy": 10, "salary": 10, "real_time": "1h"}
+    assert options[0] == {"h": 1, "value": "1", "steps": 1000, "energy": 10, "salary": 10, "real_time": "1h"}
     # Восьмая.
-    assert options[7] == {"h": 8, "steps": 8000, "energy": 80, "salary": 80, "real_time": "8h"}
+    assert options[7] == {"h": 8, "value": "8", "steps": 8000, "energy": 80, "salary": 80, "real_time": "8h"}
 
 
 def test_hour_options_real_time_with_speed_bonus():
@@ -13570,7 +13570,7 @@ def test_v2_journal_reads_the_players_own_history_file(tmp_path, monkeypatch):
 
 def test_v2_journal_trouble_never_breaks_the_screens(monkeypatch):
     """Журнал только показывает: кривые события и сбой чтения не роняют ни сам
-    экран, ни остальные (точка на шестерёнке есть на каждом)."""
+    экран, ни «Настройки» со счётчиком, ни остальные."""
     import time as _time
     import web.main as wm
     now = _time.time()
@@ -13588,10 +13588,10 @@ def test_v2_journal_trouble_never_breaks_the_screens(monkeypatch):
     _setup_state()
     with TestClient(app) as client:
         journal = client.get("/status", headers=_V2_JOURNAL)
-        home = client.get("/status", headers=_V2_HEADERS)
+        home = client.get("/status", headers={"X-2Walks-UI": "v2:settings"})
     assert journal.status_code == 200 and home.status_code == 200
     assert "Новый уровень" in journal.text
-    # Источник падает целиком – экраны живы, просто без точки.
+    # Источник падает целиком – экраны живы, просто без счётчика.
     wm._journal_cache.clear()
 
     def boom():
@@ -13599,8 +13599,9 @@ def test_v2_journal_trouble_never_breaks_the_screens(monkeypatch):
 
     monkeypatch.setattr(wm, "_journal_local_events", boom)
     with TestClient(app) as client:
-        home = client.get("/status", headers=_V2_HEADERS)
-        assert home.status_code == 200 and "data-journal-latest" not in home.text
+        home = client.get("/status", headers={"X-2Walks-UI": "v2:settings"})
+        assert home.status_code == 200 and 'data-journal-notable=""' in home.text
+        assert client.get("/status", headers=_V2_HEADERS).status_code == 200
 
 
 def test_v2_journal_waits_a_minute_after_a_failed_read(monkeypatch):
@@ -13647,7 +13648,7 @@ def test_v2_journal_small_events_do_not_crowd_out_the_main_ones(monkeypatch):
 def test_v2_journal_script_marks_new_rows_and_remembers_the_view():
     """Скрипт журнала: важные строки позже отметки на устройстве – новые;
     открытие журнала отмечает всё просмотренным; первое открытие ничего не
-    подсвечивает; вне журнала – точка на шестерёнке и счётчик; фильтр и «ещё»."""
+    подсвечивает; вне журнала – счётчик на «Настройках»; фильтр и «ещё»."""
     import json
     import shutil
     import subprocess
@@ -13693,15 +13694,15 @@ const out = {};
 
 // 1. Первое открытие на устройстве: ничего не подсвечено, отметка = последнее важное.
 let rows = [row(300, 'bank', false), row(200, 'done', true), row(100, 'find', true)];
-let r = run(null, [journal(rows), el({ 'data-journal-latest': '200' })]);
-out.first = [isNew(rows), r.store.get('2walks.journal.seen:alex'), r.body.querySelector('[data-journal-latest]').hidden];
+let r = run(null, [journal(rows)]);
+out.first = [isNew(rows), r.store.get('2walks.journal.seen:alex')];
 // ...и после прихода свежего фрагмента с более поздним событием – тоже ничего.
 rows.unshift(row(400, 'done', true)); r.body.children[0].children[0].children = rows; r.handlers['body:htmx:afterSwap']();
 out.firstAfterSwap = [isNew(rows), r.store.get('2walks.journal.seen:alex')];
 
 // 2. Отметка 100: новое – только важное позже неё; своё действие (банк) – нет.
 rows = [row(300, 'bank', false), row(200, 'done', true), row(100, 'find', true)];
-r = run(100, [journal(rows), el({ 'data-journal-latest': '200' })]);
+r = run(100, [journal(rows)]);
 out.second = [isNew(rows), rows[1].children[0].hidden, rows[2].children[0].hidden, r.store.get('2walks.journal.seen:alex')];
 // Подсветка держится, пока страница открыта (перерисовка её не снимает)...
 r.handlers['body:htmx:afterSwap'](); out.secondKept = isNew(rows);
@@ -13709,10 +13710,14 @@ r.handlers['body:htmx:afterSwap'](); out.secondKept = isNew(rows);
 rows.forEach((x) => x.classes.clear()); r = run(Number(r.store.get('2walks.journal.seen:alex')), [journal(rows)]);
 out.nextVisit = isNew(rows);
 
-// 3. Вне журнала: точка и счётчик, отметка не меняется.
+// 3. Вне журнала («Настройки»): счётчик, отметка не меняется.
 const counter = el({ 'data-journal-count': '', 'data-journal-notable': '200,150,90' });
-r = run(100, [el({ 'data-journal-latest': '200' }), counter]);
-out.outside = [r.body.querySelector('[data-journal-latest]').hidden, counter.hidden, counter.textContent, r.store.get('2walks.journal.seen:alex')];
+r = run(100, [counter]);
+out.outside = [counter.hidden, counter.textContent, r.store.get('2walks.journal.seen:alex')];
+// Первый заход на устройстве сразу на «Настройки»: старое новым не считаем.
+const fresh = el({ 'data-journal-count': '', 'data-journal-notable': '200,150,90' });
+r = run(null, [fresh]);
+out.freshDevice = [fresh.hidden, r.store.get('2walks.journal.seen:alex')];
 const one = el({ 'data-journal-count': '', 'data-journal-notable': '200,90' });
 run(100, [one]); out.one = one.textContent;
 const none = el({ 'data-journal-count': '', 'data-journal-notable': '90' });
@@ -13746,12 +13751,13 @@ console.log(JSON.stringify(out));
     out = subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr
     assert json.loads(out.stdout) == {
-        "first": [[False, False, False], "200", True],
+        "first": [[False, False, False], "200"],
         "firstAfterSwap": [[False, False, False, False], "400"],
         "second": [[False, True, False], False, True, "200"],
         "secondKept": [False, True, False],
         "nextVisit": [False, False, False],
-        "outside": [False, False, "2 новых", "100"],
+        "outside": [False, "2 новых", "100"],
+        "freshDevice": [True, "200"],
         "one": "1 новое",
         "none": [True, ""],
         "newcomer": ["0", [True], False],
@@ -13865,10 +13871,10 @@ def test_v2_journal_is_kept_per_player(monkeypatch):
     assert [e["type"] for e in wm._journal_events(fetch=False)] == ["work_done"]
 
 
-def test_v2_settings_links_the_journal_and_every_screen_carries_the_mark(monkeypatch):
+def test_v2_settings_links_the_journal_and_the_gear_has_no_dot(monkeypatch):
     """На «Настройках» – карточка журнала с отметками времени важных событий
-    (счётчик «N новых» считает браузер), на вкладке-шестерёнке любого экрана –
-    время последнего важного события. Своё действие (депозит) важным не считается."""
+    (счётчик «N новых» считает браузер). Точки на вкладке-шестерёнке нет
+    (убрана в 0.3.0q, решение владельца). Своё действие (депозит) важным не считается."""
     import time as _time
     import web.main as wm
     now = _time.time()
@@ -13887,14 +13893,7 @@ def test_v2_settings_links_the_journal_and_every_screen_carries_the_mark(monkeyp
     marks = re.search(r'data-journal-notable="([^"]*)"', card).group(1).split(",")
     assert [round(float(m) - now) for m in marks] == [-10, -20]
     for body in (settings, home, gym):
-        dot = re.search(r'<span class="tab-dot" data-journal-latest="([\d.]+)" hidden>', body)
-        assert dot and round(float(dot.group(1)) - now) == -10
-        assert body.count("data-journal-latest") == 1
-    # Событий нет – нет и точки.
-    wm._journal_cache.clear()
-    monkeypatch.setattr(wm, "_journal_local_events", lambda: [])
-    with TestClient(app) as client:
-        assert "data-journal-latest" not in client.get("/status", headers=_V2_HEADERS).text
+        assert "data-journal-latest" not in body and "tab-dot" not in body
 
 
 def test_history_remembers_events_of_this_process_per_player():
@@ -14456,3 +14455,45 @@ def test_read_pause_notice_says_actions_are_saved_as_usual(monkeypatch):
         body = client.get("/reload", headers=_V2_HEADERS).text
     assert 'действия сохраняются как обычно' in body
 
+
+def test_work_hour_buttons_include_the_leftover_hour():
+    """0.3.0q: Сторож, навык 10, 13 энергии – три часа одной суммой (10) и ещё
+    «+1 ч» на остаток (3). Кнопка четырёх часов есть, стоит 13 и отправляет
+    «3+1»; остальные – как раньше."""
+    import web.main as wm
+    from work import Work
+    _setup_state()
+    state = game.state
+    state.energy = 13
+    state.steps.can_use = 100000
+    state.gym.energy_optimization_work = 10
+    req = Work(state).work_requirements['watchman']
+    options = wm._build_hour_options(state, req, wm._max_work_hours(state, req))
+    assert [(o["h"], o["value"], o["energy"]) for o in options] == [
+        (1, "1", 3), (2, "2", 7), (3, "3", 10), (4, "3+1", 13)]
+    assert wm._parse_work_hours("3+1") == (4, 1) and wm._parse_work_hours("4") == (4, None)
+    assert wm._parse_work_hours("много") is None and wm._parse_work_hours("1+2+3") is None
+    assert wm._validate_and_apply_work(state, 'watchman', 5) is not None and state.energy == 13
+    assert wm._validate_and_apply_work(state, 'watchman', 4, 2) == "Неверная разбивка часов."
+
+
+def test_work_start_with_leftover_hour_charges_what_the_button_showed():
+    """Обе страницы отправляют разбивку с кнопки; энергия успела подрасти на
+    единицу – списывается число с кнопки (13), смена на 4 часа."""
+    import time as _time
+    for headers in (_V2_HEADERS, {}):
+        _setup_state()
+        with TestClient(app) as client:
+            state = game.state
+            state.energy = 13
+            state.energy_time_stamp = _time.time()       # без восстановления энергии при показе
+            state.steps.today = 100000
+            state.gym.energy_optimization_work = 10
+            page = client.get("/status", headers={"X-2Walks-UI": "v2:work"} if headers else {}).text
+            assert 'value="3+1"' in page, re.findall(r'name="hours" value="([^"]+)"', page)
+            game.state.energy = 14
+            response = client.post("/web/work/start", data={"work_type": "watchman", "hours": "3+1"},
+                                   headers=headers)
+        assert response.status_code == 200
+        assert game.state.work.active and game.state.work.hours == 4
+        assert game.state.energy == 1

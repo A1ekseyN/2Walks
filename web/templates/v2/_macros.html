@@ -88,7 +88,7 @@
     <div class="chips" role="radiogroup" aria-label="Сколько часов">
         {% for c in choices %}
         <label class="chip-opt{% if c.is_max %} chip-max{% endif %}">
-            <input type="radio" name="hours" value="{{ c.h }}" {% if c.checked %}checked{% endif %}
+            <input type="radio" name="hours" value="{{ c.value }}" {% if c.checked %}checked{% endif %}
                    data-o-time="{{ c.real_time }}" data-o-steps="{{ c.steps }}"
                    data-o-cost="{{ c.energy }}" data-o-salary="{{ c.salary|v2money }}">
             <span>{{ prefix if not c.is_max else "" }}{{ c.label }}</span>

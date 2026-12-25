@@ -443,3 +443,90 @@ def test_work_check_done_stale_rolls_back_longest_shift(monkeypatch):
     assert state.work.active is True
     assert state.work.hours == 30
     assert state.work.longest_shift_hours == 8
+
+
+# ----- 0.3.0q: «остаточный» час -----
+
+_WATCHMAN = {'steps': 200, 'energy': 4, 'salary': 2}
+
+
+def _leftover_state(energy: int, skill: int = 10, steps: int = 100000) -> GameState:
+    state = GameState.default_new_game()
+    state.energy = energy
+    state.steps.can_use = steps
+    state.gym.energy_optimization_work = skill
+    return state
+
+
+def test_leftover_hour_is_added_to_the_maximum():
+    """Сторож, навык 10: 3 ч одной суммой = 10, 4 ч = 14. При 13 энергии после
+    3 часов остаётся 3 – ровно на «+1 ч»; игра делает оба запуска сама."""
+    from work import max_work_hours, split_work_hours, work_energy_cost
+    state = _leftover_state(13)
+    assert max_work_hours(state, _WATCHMAN) == 4
+    assert split_work_hours(state, 4, 4) == (3, 1)
+    assert work_energy_cost(state, 4, 3, 1) == 13       # 10 за три + 3 за остаточный
+    # Часы, на которые хватает обычной суммы, – одной суммой, цена прежняя.
+    assert [split_work_hours(state, 4, h) for h in (1, 2, 3)] == [(1, 0), (2, 0), (3, 0)]
+    assert [work_energy_cost(state, 4, h) for h in (1, 2, 3, 4)] == [3, 7, 10, 14]
+
+
+def test_no_leftover_hour_when_the_rest_is_too_small():
+    from work import max_work_hours
+    assert max_work_hours(_leftover_state(9), _WATCHMAN) == 2     # 7 за два, остаток 2 < 3
+    assert max_work_hours(_leftover_state(2), _WATCHMAN) == 0
+    assert max_work_hours(_leftover_state(13, skill=0), _WATCHMAN) == 3   # без навыка всё как было
+
+
+def test_leftover_hours_respect_steps_and_the_cap():
+    from work import WORK_MAX_HOURS, max_work_hours
+    assert max_work_hours(_leftover_state(13, steps=650), _WATCHMAN) == 3       # шагов на 3 часа
+    assert max_work_hours(_leftover_state(1000), _WATCHMAN) == WORK_MAX_HOURS
+
+
+def test_after_the_maximum_no_more_hour_is_affordable():
+    """Главное свойство: после запуска «на максимум» на «+1 ч» уже не хватает,
+    а максимум – ровно «на все одной суммой, потом +1, пока хватает». По всем
+    вакансиям, уровням навыка и запасам энергии."""
+    from bonus import apply_energy_optimization_work as bulk
+    from work import max_work_hours, split_work_hours, work_energy_cost
+    state = GameState.default_new_game()
+    state.steps.can_use = 10 ** 9
+    for per_hour in (4, 7, 10, 30):
+        req = {'steps': 1, 'energy': per_hour, 'salary': 1}
+        for skill in range(0, 101, 3):
+            state.gym.energy_optimization_work = skill
+            one = bulk(per_hour, state)
+            for energy in range(0, 260):
+                state.energy = energy
+                top = max_work_hours(state, req)
+                if top == 0:
+                    assert one > energy
+                    continue
+                base, extra = split_work_hours(state, per_hour, top)
+                cost = work_energy_cost(state, per_hour, base, extra)
+                assert extra <= 1 and cost <= energy
+                assert top == 24 or energy - cost < one, (per_hour, skill, energy)
+                # одной суммой больше не взять
+                assert base == 24 or bulk(per_hour * (base + 1), state) > energy
+
+
+def test_start_with_leftover_hour_spends_the_price_of_two_launches(monkeypatch):
+    import work as work_module
+    monkeypatch.setattr(work_module, 'save_characteristic', lambda: "OK", raising=False)
+    state = _leftover_state(13)
+    assert work_module.Work(state).check_requirements('watchman', 4) is True     # разбивку решает игра
+    assert state.energy == 0 and state.work.active and state.work.hours == 4
+    state = _leftover_state(13)
+    assert work_module.Work(state).check_requirements('watchman', 5) is False
+    assert state.energy == 13 and not state.work.active
+
+
+def test_split_from_the_button_is_charged_as_shown_even_if_energy_grew(monkeypatch):
+    """Кнопка показала «4 ч · 13» при 13 энергии и отправила «3+1». Пока игрок
+    нажимал, энергия подросла до 14 – списывается всё равно 13, а не 14."""
+    import work as work_module
+    monkeypatch.setattr(work_module, 'save_characteristic', lambda: "OK", raising=False)
+    state = _leftover_state(14)
+    assert work_module.Work(state).check_requirements('watchman', 4, extra_hours=1) is True
+    assert state.energy == 1 and state.work.hours == 4

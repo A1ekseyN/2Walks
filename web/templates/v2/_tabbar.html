@@ -9,10 +9,6 @@
         {% if tab.badge %}<span class="tab-badge">{{ tab.badge }}<span class="sr-only"> – {{ tab.badge_label }}</span></span>{% endif %}
         {# Заполнение рюкзака на вкладке «Инвентарь» (0.3.0j) – тоже вне .tab-ico. #}
         {% if tab.count %}<span class="tab-count">{{ tab.count }}<span class="sr-only"> – занято мест в рюкзаке</span></span>{% endif %}
-        {# Точка «в журнале есть непросмотренное» (0.3.0o) – на шестерёнке. Включает
-           её app.js: время последнего важного события сравнивается с отметкой
-           «просмотрено до» на устройстве. #}
-        {% if tab.journal_latest %}<span class="tab-dot" data-journal-latest="{{ tab.journal_latest }}" hidden><span class="sr-only"> – в журнале есть новое</span></span>{% endif %}
         <span class="tab-label">{{ tab.label }}</span>
     </a>
     {% endfor %}

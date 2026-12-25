@@ -900,7 +900,8 @@
    каждого игрока; сервер её не знает и присылает только время событий.
    Просмотренным всё становится в момент открытия журнала: подсветка держится,
    пока страница открыта (seenAtOpen), а при следующем заходе её уже нет.
-   На остальных экранах – точка на шестерёнке и счётчик на «Настройках». */
+   Вне журнала – только счётчик «N новых» на «Настройках» (точка на
+   шестерёнке убрана в 0.3.0q, решение владельца). */
 (function () {
     var PAGE = 50;
     var filter = "main";
@@ -932,8 +933,14 @@
 
     function applyJournal() {
         var seen = readSeen();
-        var dot = document.querySelector("[data-journal-latest]");
-        var latest = dot ? num(dot, "data-journal-latest") : 0;
+        /* Последнее важное событие: на «Настройках» – из отметок счётчика
+           (новые первыми), в журнале – из строк. */
+        var counter = document.querySelector("[data-journal-count]");
+        var latest = 0;
+        if (counter) {
+            var head = parseFloat((counter.getAttribute("data-journal-notable") || "").split(",")[0]);
+            if (!isNaN(head)) latest = head;
+        }
         var root = document.querySelector("[data-journal]");
         var rows = root ? root.querySelectorAll("[data-jr-row]") : [];
         var i;
@@ -990,8 +997,6 @@
             }
         }
 
-        if (dot) dot.hidden = !(latest > seen);
-        var counter = document.querySelector("[data-journal-count]");
         if (counter) {
             var marks = (counter.getAttribute("data-journal-notable") || "").split(",");
             var fresh = 0;

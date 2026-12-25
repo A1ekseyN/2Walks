@@ -85,7 +85,8 @@ def test_available_steps_match_the_game():
 
 def test_shift_costs_and_payout_match_the_game():
     """Смена: шаги и энергия – как у игры; выплата – ставка с надбавкой × часы."""
-    from bonus import apply_earnings_boost, apply_energy_optimization_work
+    from bonus import apply_earnings_boost
+    from work import split_work_hours, work_energy_cost
     from work import Work, max_work_hours
     sim = _trained(_sim())
     s = sim.state
@@ -95,7 +96,10 @@ def test_shift_costs_and_payout_match_the_game():
     kind, hours = sim.work['kind'], sim.work['hours']
     assert hours >= 1 and max_work_hours(s, reqs[kind]) == 0          # взял все часы, на которые хватало
     assert before_steps - s.steps.can_use == hours * reqs[kind]['steps']
-    assert before_energy - s.energy == apply_energy_optimization_work(hours * reqs[kind]['energy'], s)
+    after_energy, s.energy = s.energy, before_energy        # разбивка считается от запаса ДО смены
+    expected = work_energy_cost(s, reqs[kind]['energy'], *split_work_hours(s, reqs[kind]['energy'], hours))
+    s.energy = after_energy
+    assert before_energy - s.energy == expected
     # Смена с надбавкой 10% короче на бонус скорости (12 + 2 = 14%).
     assert sim.work['end'] - sim.now == pytest.approx(hours * 60 * 0.86)
     money = s.money

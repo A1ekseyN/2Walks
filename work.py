@@ -26,19 +26,56 @@ WORK_HOUR_BUTTONS = 8    # сколько почасовых кнопок 1..N �
 WORK_MAX_HOURS = 24      # потолок на одно нажатие, включая «Max» (web + CLI + API)
 
 
-def _max_work_hours_by_energy(state: GameState, per_hour: int, cap: int = WORK_MAX_HOURS) -> int:
-    """4.22 (0.2.4j) — Максимальное кол-во часов которое игрок может позволить
-    себе по энергии С УЧЁТОМ `apply_energy_optimization_work` (total approach).
-
-    Без этой логики `max_hours = state.energy // per_hour` был бы слишком
-    консервативным — игрок не видит что с оптимизацией мог бы взять больше
-    часов. Loop по убыванию h от cap до 1, возвращает первое h при котором
-    optimized total ≤ state.energy. Дёшево (cap ≤ 24 итераций).
-    """
+def _bulk_work_hours_by_energy(state: GameState, per_hour: int, cap: int = WORK_MAX_HOURS) -> int:
+    """Сколько часов хватает энергии взять ОДНОЙ суммой (скидка
+    `apply_energy_optimization_work` – на сумму за все часы, 4.22)."""
     for h in range(cap, 0, -1):
         if apply_energy_optimization_work(per_hour * h, state) <= state.energy:
             return h
     return 0
+
+
+def work_energy_cost(state: GameState, per_hour: int, hours: int, extra_hours: int = 0) -> int:
+    """Энергия за запуск: `hours` часов одной суммой и ещё `extra_hours` –
+    каждый по цене одного часа (как отдельное нажатие «+1 ч»). От запаса
+    энергии не зависит."""
+    cost = apply_energy_optimization_work(per_hour * hours, state) if hours > 0 else 0
+    return cost + extra_hours * apply_energy_optimization_work(per_hour, state)
+
+
+def split_work_hours(state: GameState, per_hour: int, hours: int) -> tuple[int, int]:
+    """Как запустить `hours` часов при текущей энергии: (одной суммой, «остаточных»).
+
+    Скидка навыка считается от суммы за все часы, дробная часть отбрасывается,
+    поэтому один час округляется выгоднее, чем несколько сразу: после запуска
+    «на все» иногда оставалось энергии ещё на «+1 час». С 0.3.0q (решение
+    владельца) игра делает эти два запуска сама: пока суммы за `hours` часов
+    хватает – всё одной суммой (цена прежняя); не хватает – столько часов одной
+    суммой, сколько хватает, а остальные – остаточные, по цене одного часа.
+    Остаточный час на деле один: сумма за N часов больше, чем «сумма за N−1 +
+    цена часа», не более чем на единицу. Не хватает энергии и так – (hours, 0).
+
+    Разбивка зависит от запаса энергии, поэтому кнопка в вебе отправляет её
+    вместе с числом часов («3+1»): энергия за время показа страницы успевает
+    подрасти, а списаться должно то, что было на кнопке."""
+    if hours < 1 or per_hour <= 0 or apply_energy_optimization_work(per_hour * hours, state) <= state.energy:
+        return hours, 0
+    base = _bulk_work_hours_by_energy(state, per_hour, hours)
+    # Не хватает и с остаточными часами – разбивки нет (обычная сумма, для
+    # текста «не хватает»); иначе получилось бы «5+3» по цене восьми нажатий.
+    if base < 1 or work_energy_cost(state, per_hour, base, hours - base) > state.energy:
+        return hours, 0
+    return base, hours - base
+
+
+def _max_work_hours_by_energy(state: GameState, per_hour: int, cap: int = WORK_MAX_HOURS) -> int:
+    """Максимум часов по энергии: сколько хватает одной суммой плюс
+    «остаточные» – пока остатка хватает на цену одного часа (0.3.0q)."""
+    base = _bulk_work_hours_by_energy(state, per_hour, cap)
+    if base < 1:
+        return 0
+    left = state.energy - apply_energy_optimization_work(per_hour * base, state)
+    return int(min(cap, base + left // apply_energy_optimization_work(per_hour, state)))
 
 
 def max_work_hours(state: GameState, requirements: dict, cap: int = WORK_MAX_HOURS) -> int:
@@ -129,7 +166,8 @@ class Work:
                 return
 
             # 4.22 — отображение optimized total energy за max_available_hours.
-            max_total_energy = apply_energy_optimization_work(max_available_hours * per_hour_energy, state)
+            _base, _extra = split_work_hours(state, per_hour_energy, max_available_hours)
+            max_total_energy = work_energy_cost(state, per_hour_energy, _base, _extra)
             print(f'Max work hours: {Fore.LIGHTBLUE_EX}{max_available_hours}{Style.RESET_ALL} '
                   f'({Fore.LIGHTCYAN_EX}{max_available_hours * self.work_requirements[work]["steps"]}{Style.RESET_ALL} шагов, '
                   f'{Fore.LIGHTGREEN_EX}{max_total_energy}{Style.RESET_ALL} энергии, '
@@ -176,20 +214,27 @@ class Work:
         else:
             self.work_choice()
 
-    def check_requirements(self, work: str, working_hours: int) -> bool:
-        """Атомарно проверяет ресурсы и стартует/продлевает рабочую сессию."""
+    def check_requirements(self, work: str, working_hours: int,
+                           extra_hours: Optional[int] = None) -> bool:
+        """Атомарно проверяет ресурсы и стартует/продлевает рабочую сессию.
+
+        `working_hours` – всего часов; `extra_hours` – сколько из них
+        «остаточные», по цене одного часа (0.3.0q, см. `split_work_hours`).
+        None – разбить сейчас, по текущей энергии (консоль, API без разбивки);
+        число – разбивка с кнопки, берётся как есть."""
         state = self._state
         if working_hours < 1:
             return False
+        per_hour_energy = self.work_requirements[work]['energy']
+        if extra_hours is None:
+            extra_hours = split_work_hours(state, per_hour_energy, working_hours)[1]
+        if not 0 <= extra_hours < working_hours:
+            return False
 
         steps_cost = working_hours * self.work_requirements[work]['steps']
-        # 4.22 (0.2.4j) — apply_energy_optimization_work на TOTAL (per_hour × hours).
-        # Это важно — total approach убирает плато при low-base активностях
-        # (watchman 4 эн/ч: per-hour rounding давал бы saving=1 на skill 1-25,
-        # total approach даёт линейный saving).
-        energy_cost = apply_energy_optimization_work(
-            working_hours * self.work_requirements[work]['energy'], state
-        )
+        # Скидка навыка – от суммы за все часы (4.22: без плато у дешёвых
+        # вакансий), с 0.3.0q – с «остаточным» часом: см. `work_energy_cost`.
+        energy_cost = work_energy_cost(state, per_hour_energy, working_hours - extra_hours, extra_hours)
 
         if not try_spend(state, steps=steps_cost, energy=energy_cost):
             shortfall = format_resource_shortfall(

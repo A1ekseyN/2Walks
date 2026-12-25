@@ -462,7 +462,7 @@
             <form hx-post="/web/work/add_hours" hx-target="#status-bar" hx-swap="innerHTML"
                   style="display: flex; flex-direction: column; gap: 0.25rem; margin: 0;">
                 {% for opt in work_add_hour_options %}
-                <button type="submit" name="hours" value="{{ opt.h }}"
+                <button type="submit" name="hours" value="{{ opt.value }}"
                         class="outline" style="margin: 0; text-align: center;">
                     +{{ opt.h }}h 🕑 {{ opt.real_time }} · 🏃 -{{ opt.steps }} · 🔋 -{{ opt.energy }} · 💰 +{{ format_money(opt.salary) }}
                 </button>
@@ -470,7 +470,7 @@
                 {# Max — весь доступный максимум одним кликом (9..24 ч; при максимуме <= 8 кнопки нет). #}
                 {% if work_add_max_option %}
                 {% set opt = work_add_max_option %}
-                <button type="submit" name="hours" value="{{ opt.h }}" data-work-max
+                <button type="submit" name="hours" value="{{ opt.value }}" data-work-max
                         style="margin: 0; text-align: center;">
                     Max · +{{ opt.h }}h 🕑 {{ opt.real_time }} · 🏃 -{{ opt.steps }} · 🔋 -{{ opt.energy }} · 💰 +{{ format_money(opt.salary) }}
                 </button>
@@ -492,7 +492,7 @@
                       style="display: flex; flex-direction: column; gap: 0.25rem; margin: 0.25rem 0 0 0;">
                     <input type="hidden" name="work_type" value="{{ vacancy.key }}">
                     {% for opt in vacancy.hour_options %}
-                    <button type="submit" name="hours" value="{{ opt.h }}"
+                    <button type="submit" name="hours" value="{{ opt.value }}"
                             class="outline" style="margin: 0; text-align: center;">
                         {{ opt.h }}h 🕑 {{ opt.real_time }} · 🏃 -{{ opt.steps }} · 🔋 -{{ opt.energy }} · 💰 +{{ format_money(opt.salary) }}
                     </button>
@@ -500,7 +500,7 @@
                     {# Max — весь доступный максимум одним кликом (9..24 ч; при максимуме <= 8 кнопки нет). #}
                     {% if vacancy.max_option %}
                     {% set opt = vacancy.max_option %}
-                    <button type="submit" name="hours" value="{{ opt.h }}" data-work-max
+                    <button type="submit" name="hours" value="{{ opt.value }}" data-work-max
                             style="margin: 0; text-align: center;">
                         Max · {{ opt.h }}h 🕑 {{ opt.real_time }} · 🏃 -{{ opt.steps }} · 🔋 -{{ opt.energy }} · 💰 +{{ format_money(opt.salary) }}
                     </button>

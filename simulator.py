@@ -47,7 +47,7 @@ from actions import try_spend
 from adventure_data import ADVENTURE_PREREQ, adventure_data_table, unlock_need
 from bonus import (
     apply_earnings_boost, apply_energy_optimization_adventure, apply_energy_optimization_gym,
-    apply_energy_optimization_work, apply_money_saving, apply_move_optimization_adventure,
+    apply_money_saving, apply_move_optimization_adventure,
     apply_move_optimization_gym, auto_collect_pending_drop, backpack_capacity, compute_energy_max,
     energy_regen_interval, forge_repair_multiplier, regen_points,
 )
@@ -66,7 +66,7 @@ from level import CharLevel
 from skill_bonus import speed_skill_equipment_and_level_bonus
 from skill_training_data import MAX_GYM_SKILL_LEVEL, skill_training_table
 from state import GameState
-from work import Work, _speed_bonus_pct, max_work_hours
+from work import Work, _speed_bonus_pct, max_work_hours, split_work_hours, work_energy_cost
 
 MAX_SKILL_LEVEL = MAX_GYM_SKILL_LEVEL          # потолок навыка – из таблицы игры
 
@@ -445,7 +445,7 @@ class Sim:
         def hours_for(k: str) -> int:
             h = max_work_hours(s, reqs[k])
             # Энергию под главную покупку смена не трогает.
-            while h > 0 and s.energy - apply_energy_optimization_work(h * reqs[k]['energy'], s) < keep_energy:
+            while h > 0 and s.energy - work_energy_cost(s, reqs[k]['energy'], *split_work_hours(s, reqs[k]['energy'], h)) < keep_energy:
                 h -= 1
             if budget is not None and reqs[k]['steps'] > 0:
                 h = min(h, budget // reqs[k]['steps'])
@@ -461,7 +461,7 @@ class Sim:
         if hours < 1:
             return False
         steps = hours * reqs[kind]['steps']
-        energy = apply_energy_optimization_work(hours * reqs[kind]['energy'], s)
+        energy = work_energy_cost(s, reqs[kind]['energy'], *split_work_hours(s, reqs[kind]['energy'], hours))
         if not try_spend(s, steps=steps, energy=energy):
             return False
         self._wear(steps)

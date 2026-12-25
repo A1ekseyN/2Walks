@@ -80,7 +80,7 @@ from web.sync import (
 )
 from work import (
     WORK_HOUR_BUTTONS, WORK_MAX_HOURS, Work, _speed_bonus_pct, max_work_hours,
-    work_check_done,
+    split_work_hours, work_check_done, work_energy_cost,
 )
 
 
@@ -99,8 +99,8 @@ _WORK_DISPLAY = {
 def _max_work_hours(state, requirements: dict) -> int:
     """Сколько часов работы покрывают текущие ресурсы (потолок WORK_MAX_HOURS = 24).
 
-    Делегирует в `work.max_work_hours` — единый расчёт с CLI. Energy cap
-    учитывает `apply_energy_optimization_work` (total approach, 4.22).
+    Делегирует в `work.max_work_hours` — единый расчёт с CLI. Максимум по
+    энергии включает «остаточный» час (0.3.0q, `work.split_work_hours`).
     Почасовых кнопок в UI — не больше WORK_HOUR_BUTTONS (8); всё, что выше,
     доступно кнопкой «Max».
     """
@@ -142,16 +142,22 @@ def _build_hour_options(state, req: dict, max_hours: int) -> list:
 
 
 def _hour_option(state, req: dict, h: int) -> dict:
-    """Данные одной кнопки выбора часов: `{h, steps, energy, salary, real_time}`."""
-    from bonus import apply_energy_optimization_work
+    """Данные одной кнопки выбора часов: `{h, value, steps, energy, salary, real_time}`.
+
+    `value` – что кнопка отправляет: число часов либо «3+1» – три часа одной
+    суммой и «остаточный» час отдельно (0.3.0q, `work.split_work_hours`).
+    Разбивка едет с кнопкой, чтобы списалось то же число, что на ней показано,
+    даже если энергия за это время подросла."""
+    base, extra = split_work_hours(state, req['energy'], h)
     speed_bonus_pct = _speed_bonus_pct(state)
     effective_salary = apply_earnings_boost(req['salary'], state)
     return {
         "h": h,
+        "value": f"{base}+{extra}" if extra else str(h),
         "steps": h * req['steps'],
-        # 0.2.4j (task 4.22) — apply_energy_optimization_work на TOTAL
-        # (per_hour × h), не per-hour. Это убирает плато на low-base работах.
-        "energy": apply_energy_optimization_work(h * req['energy'], state),
+        # Скидка навыка – от суммы за все часы (4.22), с 0.3.0q – с
+        # «остаточным» часом.
+        "energy": work_energy_cost(state, req['energy'], base, extra),
         "salary": round(h * effective_salary, 2),
         "real_time": _format_real_time(round(h * 60 * (1 - speed_bonus_pct / 100))),
     }
@@ -383,7 +389,23 @@ def _stale_json_response() -> JSONResponse:
     )
 
 
-def _validate_and_apply_work(state, work_type: str, hours: int) -> Optional[str]:
+def _parse_work_hours(raw: str) -> Optional[tuple[int, Optional[int]]]:
+    """Поле `hours` формы: «4» → (4, None) либо «3+1» → (4, 1): всего часов и
+    сколько из них «остаточные» (0.3.0q). Не число – None."""
+    parts = str(raw).strip().split("+")
+    try:
+        if len(parts) == 1:
+            return int(parts[0]), None
+        if len(parts) == 2:
+            base, extra = int(parts[0]), int(parts[1])
+            return base + extra, extra
+    except ValueError:
+        pass
+    return None
+
+
+def _validate_and_apply_work(state, work_type: str, hours: int,
+                             extra_hours: Optional[int] = None) -> Optional[str]:
     """Валидирует work_type/hours, применяет смену через Work.check_requirements
     + Wear_Equipped_Items.decrease_durability. На успехе синкает state в
     Sheets+CSV+JSON через _persist_state_to_cloud(). Возвращает текст ошибки
@@ -394,18 +416,20 @@ def _validate_and_apply_work(state, work_type: str, hours: int) -> Optional[str]
         return f"Неизвестная вакансия: {work_type}"
     if not (1 <= hours <= WORK_MAX_HOURS):
         return f"Часы должны быть в диапазоне 1-{WORK_MAX_HOURS} (было: {hours})"
+    # «Остаточный» час (0.3.0q) – не больше одного и не вся смена.
+    if extra_hours is not None and not (0 <= extra_hours <= 1 and extra_hours < hours):
+        return "Неверная разбивка часов."
 
     work_helper = Work(state)
     req = work_helper.work_requirements[work_type]
     max_hours = _max_work_hours(state, req)
     if hours > max_hours:
-        from bonus import apply_energy_optimization_work
-        need_energy = apply_energy_optimization_work(hours * req['energy'], state)
+        need_energy = work_energy_cost(state, req['energy'], *split_work_hours(state, req['energy'], hours))
         return (f"Не хватает ресурсов: максимум {max_hours} ч "
                 f"(нужно {hours * req['steps']} 🏃 + {need_energy} 🔋)")
 
     # Work.check_requirements делает try_spend + start_work.
-    if not work_helper.check_requirements(work_type, hours):
+    if not work_helper.check_requirements(work_type, hours, extra_hours):
         return "Не удалось списать ресурсы (race condition?)"
     # Износ экипировки — как в CLI (Work.ask_hours делает это после check_requirements).
     Wear_Equipped_Items(state).decrease_durability(hours * req['steps'])
@@ -2818,17 +2842,18 @@ def _v2_drop_compare(state, item) -> Optional[dict]:
         rows = []
         for slot in slots:
             worn = getattr(state.equipment, slot, None)
-            row = {"slot": slot, "label": _EQUIPMENT_SLOT_LABELS.get(slot, slot),
-                   "worn": None, "change": "", "verdict": ""}
+            row: dict = {"slot": slot, "label": _EQUIPMENT_SLOT_LABELS.get(slot, slot),
+                         "worn": None, "change": "", "verdict": ""}
             if worn:
-                row["worn"] = line(worn)
-                if row["worn"]["key"] == found["key"]:
-                    diff = found["value"] - row["worn"]["value"]
+                worn_line = line(worn)
+                row["worn"] = worn_line
+                if worn_line["key"] == found["key"]:
+                    diff = found["value"] - worn_line["value"]
                     row["change"] = f"{stat(found['key'])} {_v2_signed(diff)}"
                     row["verdict"] = "up" if diff > 0 else "down" if diff < 0 else "same"
                 else:
                     row["change"] = (f"{stat(found['key'])} {_v2_signed(found['value'])}, "
-                                     f"{stat(row['worn']['key'])} {_v2_signed(-row['worn']['value'])}")
+                                     f"{stat(worn_line['key'])} {_v2_signed(-worn_line['value'])}")
             else:
                 row["change"] = f"{stat(found['key'])} {_v2_signed(found['value'])}"
                 row["verdict"] = "up" if found["value"] > 0 else ""
@@ -3934,7 +3959,7 @@ _JOURNAL_NOTABLE_MARKS = 60
 # Игрок → {"events": [...], "at": когда прочитано, "full": из таблицы ли}.
 _journal_cache: dict[str, dict] = {}
 # То, что игрок мог пропустить: завершения и находки. По ним – подсветка
-# «новое», счётчик на «Настройках» и точка на шестерёнке.
+# «новое», и счётчик на «Настройках» (точка на шестерёнке убрана в 0.3.0q).
 _JOURNAL_NOTABLE_TYPES = frozenset({
     "work_done", "skill_upgraded", "level_up", "adventure_done", "drop", "drop_pending",
     "drop_force_sold", "drop_auto_collected", "junk_sold", "item_repaired", "item_crafted",
@@ -4406,20 +4431,22 @@ def _build_v2_view(state, context: dict, screen: str) -> dict:
     for tab in tabs:
         if tab["key"] == "inventory":
             tab["count"] = f'{len(state.inventory)}/{int(context["inventory_capacity"])}'
-    # Журнал событий (0.3.0o): время последних важных событий. Что из них
+    # Журнал событий (0.3.0o): время последних важных событий – для счётчика
+    # «N новых» на «Настройках» и подсветки в самом журнале. Что из них
     # «новое», решает браузер – отметка «просмотрено до» хранится на устройстве
-    # (решение владельца), сервер её не знает. Точка на шестерёнке – на всех
-    # экранах. Полная страница (`v2_screen` в контексте) рисуется мгновенно, из
+    # (решение владельца), сервер её не знает. Точки на шестерёнке с 0.3.0q нет
+    # (решение владельца: горела почти всегда), поэтому остальным экранам журнал
+    # не нужен. Полная страница (`v2_screen` в контексте) рисуется мгновенно, из
     # того, что уже есть в памяти; свежий фрагмент за ней сверяется с таблицей.
-    # Сбой журнала (битый файл истории, кривое событие) не должен ронять все
-    # экраны: точка на вкладке – украшение.
-    try:
-        journal_events = _journal_events(fetch=screen == "journal" and "v2_screen" not in context)
-        journal_notable = _journal_notable_ts(journal_events)
-    except Exception:  # noqa: BLE001
-        journal_events, journal_notable = [], []
-    for tab in tabs:
-        tab["journal_latest"] = journal_notable[0] if tab["key"] == "settings" and journal_notable else ""
+    # Сбой журнала (битый файл истории, кривое событие) не должен ронять экран.
+    journal_events: list[dict] = []
+    journal_notable: list[str] = []
+    if screen in ("journal", "settings"):
+        try:
+            journal_events = _journal_events(fetch=screen == "journal" and "v2_screen" not in context)
+            journal_notable = _journal_notable_ts(journal_events)
+        except Exception:  # noqa: BLE001
+            journal_events, journal_notable = [], []
     # Нераспределённые очки навыков — счётчик на вкладке «Персонаж», только на
     # главном экране (решение владельца): про них легко забыть.
     if screen == "home" and state.char_level.up_skills > 0:
@@ -5013,11 +5040,13 @@ class WorkStartRequest(BaseModel):
     """Body для POST /api/work/start."""
     work_type: str = Field(..., description="Ключ вакансии: watchman / factory / courier_foot / forwarder.")
     hours: int = Field(..., ge=1, le=WORK_MAX_HOURS, description=f"Кол-во рабочих часов (1-{WORK_MAX_HOURS}).")
+    extra_hours: Optional[int] = Field(None, ge=0, le=1, description="Сколько из этих часов – «остаточный», по цене одного часа (0.3.0q). Без поля сервер решает сам.")
 
 
 class WorkAddHoursRequest(BaseModel):
     """Body для POST /api/work/add_hours."""
     hours: int = Field(..., ge=1, le=WORK_MAX_HOURS, description=f"Сколько часов добавить (1-{WORK_MAX_HOURS}).")
+    extra_hours: Optional[int] = Field(None, ge=0, le=1, description="Сколько из этих часов – «остаточный», по цене одного часа (0.3.0q). Без поля сервер решает сам.")
 
 
 def _work_state_snapshot(state) -> dict:
@@ -5035,7 +5064,7 @@ def _work_state_snapshot(state) -> dict:
 @app.post("/web/work/start", response_class=HTMLResponse)
 async def web_work_start(request: Request,
                          work_type: str = Form(...),
-                         hours: int = Form(...)):
+                         hours: str = Form(...)):
     """Form-data старт смены. Возвращает обновлённый `_status_fragment.html`.
 
     Если уже работаешь — игнорируем (нельзя сменить вакансию посреди смены,
@@ -5053,7 +5082,9 @@ async def web_work_start(request: Request,
             work_error="Уже работаешь – заверши смену или используй форму 'Добавить часы'.",
         )
     else:
-        err = _validate_and_apply_work(state, work_type, hours)
+        parsed = _parse_work_hours(hours)
+        err = (_validate_and_apply_work(state, work_type, parsed[0], parsed[1])
+               if parsed else "Часы должны быть числом.")
         # 4.54.6 — STALE → специальный fragment с auto-reload.
         if err == STALE_MARKER:
             return _stale_response()
@@ -5062,7 +5093,7 @@ async def web_work_start(request: Request,
 
 
 @app.post("/web/work/add_hours", response_class=HTMLResponse)
-async def web_work_add_hours(request: Request, hours: int = Form(...)):
+async def web_work_add_hours(request: Request, hours: str = Form(...)):
     """Form-data добавление часов к активной смене. Берёт work_type из state."""
     state = game.state
     if state is None:
@@ -5074,7 +5105,9 @@ async def web_work_add_hours(request: Request, hours: int = Form(...)):
             work_error="Сейчас не работаешь – выбери вакансию.",
         )
     else:
-        err = _validate_and_apply_work(state, state.work.work_type, hours)
+        parsed = _parse_work_hours(hours)
+        err = (_validate_and_apply_work(state, state.work.work_type, parsed[0], parsed[1])
+               if parsed else "Часы должны быть числом.")
         if err == STALE_MARKER:
             return _stale_response()
         context = _dashboard_context(request, work_error=err)
@@ -5097,7 +5130,7 @@ async def api_work_start(payload: WorkStartRequest):
             status_code=409,
         )
 
-    err = _validate_and_apply_work(state, payload.work_type, payload.hours)
+    err = _validate_and_apply_work(state, payload.work_type, payload.hours, payload.extra_hours)
     if err == STALE_MARKER:
         return _stale_json_response()
     if err is not None:
@@ -5118,7 +5151,7 @@ async def api_work_add_hours(payload: WorkAddHoursRequest):
             status_code=409,
         )
 
-    err = _validate_and_apply_work(state, state.work.work_type, payload.hours)
+    err = _validate_and_apply_work(state, state.work.work_type, payload.hours, payload.extra_hours)
     if err == STALE_MARKER:
         return _stale_json_response()
     if err is not None:

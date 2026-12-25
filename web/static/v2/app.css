@@ -1636,13 +1636,6 @@ body::after {
     font-size: 11px; font-weight: 900; line-height: 18px; text-align: center;
     box-shadow: 0 0 0 2px var(--navy);
 }
-/* Точка «в журнале есть непросмотренное» на шестерёнке (0.3.0o). */
-.tab-dot {
-    position: absolute; top: 4px; left: calc(50% + 12px);
-    width: 12px; height: 12px; border-radius: 50%;
-    background: var(--danger); box-shadow: 0 0 0 2px var(--navy);
-}
-.tab-dot[hidden] { display: none; }
 /* Заполнение рюкзака «16/18» на вкладке «Инвентарь» (0.3.0j): жёлтая плашка,
    как «7/8» на плитке «Экипировка»; начинается чуть правее середины значка. */
 .tab-count {
