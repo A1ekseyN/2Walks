@@ -186,12 +186,56 @@
     {% endif %}
 
     {% set j = a.journey %}
-    <section class="card panel journey{% if j.phase in ('back', 'done') %} is-back{% endif %}"
+    <section class="card panel journey{% if j.phase in ('back', 'done') %} is-back{% endif %}{% if j.map %} journey-has-map{% endif %}"
              data-journey
              {% if j.start_ts and j.end_ts and not j.finished %}data-journey-start-ts="{{ j.start_ts }}" data-journey-end-ts="{{ j.end_ts }}" data-journey-now-ts="{{ j.now_ts }}"{% endif %}
              data-phase-out="{{ j.phases.out }}" data-phase-at="{{ j.phases.at }}"
              data-phase-back="{{ j.phases.back }}" data-phase-done="{{ j.phases.done }}"
+             data-left-out="{{ j.left_labels.out }}" data-left-at="{{ j.left_labels.at }}" data-left-back="{{ j.left_labels.back }}"
              style="--journey-x: {{ j.pos }};">
+        {% if j.map %}
+        {# Карта прогулки (0.3.0r): окно с картой-картинкой, маршрут по тропе, герой
+           на своём месте. Карту двигают пальцем (обычная прокрутка окна), масштаб –
+           кнопками и щипком; высоту окна и положение героя ставит app.js. #}
+        {% set m = j.map %}
+        <div class="jmap" data-jmap data-jmap-w="{{ m.w }}" data-jmap-h="{{ m.h }}" data-jmap-route="{{ m.route }}">
+            <div class="jmap-view" data-jmap-view>
+                <div class="jmap-layer" data-jmap-layer style="aspect-ratio: {{ m.w }} / {{ m.h }};">
+                    <img class="jmap-img" src="{{ m.img }}" alt="" draggable="false">
+                    <svg viewBox="0 0 {{ m.w }} {{ m.h }}" preserveAspectRatio="none" aria-hidden="true">
+                        <polyline class="jmap-rest-bg" data-jmap-rest points="{{ m.rest }}"/>
+                        <polyline class="jmap-rest" data-jmap-rest points="{{ m.rest }}"/>
+                        <polyline class="jmap-done-bg" data-jmap-done points="{{ m.done }}"/>
+                        <polyline class="jmap-done" data-jmap-done points="{{ m.done }}"/>
+                    </svg>
+                    <span class="jmap-end" data-jmap-mark="home" style="left: {{ m.home_x }}%; top: {{ m.home_y }}%;">
+                        {% if m.home_img %}<img class="jmap-end-home" src="{{ m.home_img }}" alt="">{% else %}🏠{% endif %}
+                    </span>
+                    <span class="jmap-label" style="left: {{ m.home_x }}%; top: {{ m.home_y }}%;">Дом</span>
+                    <span class="jmap-end" data-jmap-mark="dest" style="left: {{ m.dest_x }}%; top: {{ m.dest_y }}%;">
+                        {% if j.place_img %}<img src="{{ j.place_img }}" alt="">{% else %}{{ j.place_emoji }}{% endif %}
+                    </span>
+                    <span class="jmap-label" style="left: {{ m.dest_x }}%; top: {{ m.dest_y }}%;">{{ m.dest_name }}</span>
+                    <span class="jmap-hero{% if m.flip %} is-flip{% endif %}" data-jmap-hero style="left: {{ m.hero_x }}%; top: {{ m.hero_y }}%;">
+                        {% if m.hero_img %}<img src="{{ m.hero_img }}" alt="">{% else %}🏃{% endif %}
+                    </span>
+                </div>
+            </div>
+            <div class="jmap-ctl">
+                <button type="button" data-jmap-zoom="in" aria-label="Приблизить карту">+</button>
+                <button type="button" data-jmap-zoom="out" aria-label="Отдалить карту" disabled>−</button>
+                <button type="button" data-jmap-center aria-label="Показать героя">
+                    {% if m.hero_img %}<img src="{{ m.hero_img }}" alt="">{% else %}🏃{% endif %}
+                </button>
+            </div>
+            <button type="button" class="jmap-edge jmap-edge-dest" data-jmap-edge="dest" hidden>
+                {% if j.place_img %}<img src="{{ j.place_img }}" alt="">{% endif %}{{ m.dest_name }} <span data-jmap-arrow>↑</span>
+            </button>
+            <button type="button" class="jmap-edge jmap-edge-home" data-jmap-edge="home" hidden>
+                {% if m.home_img %}<img class="jmap-end-home" src="{{ m.home_img }}" alt="">{% endif %}Дом <span data-jmap-arrow>↓</span>
+            </button>
+        </div>
+        {% else %}
         <div class="journey-track" aria-hidden="true">
             <span class="journey-end">{{ ui.mini('🏠') }}</span>
             <span class="journey-road">
@@ -203,7 +247,17 @@
                 {% if j.place_img %}<img src="{{ j.place_img }}" alt="">{% else %}{{ j.place_emoji }}{% endif %}
             </span>
         </div>
-        <p class="journey-phase" data-journey-phase aria-live="polite">{{ j.text }}</p>
+        {% endif %}
+        {# Фаза, процент текущего отрезка с сотыми, жёлтая полоса и время (0.3.0r). #}
+        <div class="journey-head">
+            <p class="journey-phase" data-journey-phase aria-live="polite">{{ j.text }}</p>
+            <b class="journey-pct" data-journey-pct>{{ j.leg_pct }}%</b>
+        </div>
+        <div class="journey-bar" aria-hidden="true"><i data-journey-fill style="width: {{ j.leg_pct }}%;"></i></div>
+        <div class="journey-times">
+            <span data-journey-elapsed>{{ j.elapsed_text }}</span>
+            <span data-journey-left>{{ j.left_text }}</span>
+        </div>
         {# Время вышло, а итог ещё не подведён (страница открыта давно): кнопка
            запрашивает свежий экран — на нём уже плашка с находкой. Запрос
            подводит итог (сохранение, пара секунд) — на это время кнопка гаснет. #}

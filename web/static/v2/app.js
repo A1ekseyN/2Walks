@@ -90,6 +90,72 @@
         if (p <= JOURNEY_BACK) return { pos: 1, phase: "at" };
         return { pos: (1 - p) / (1 - JOURNEY_BACK), phase: "back" };
     }
+    /* Доля текущего отрезка (туда / на месте / обратно) – жёлтая полоса и процент.
+       Близнец серверной `_v2_journey_leg`. */
+    function journeyLeg(p) {
+        if (p >= 1) return 1;
+        if (p < JOURNEY_OUT) return p / JOURNEY_OUT;
+        if (p <= JOURNEY_BACK) return (p - JOURNEY_OUT) / (JOURNEY_BACK - JOURNEY_OUT);
+        return (p - JOURNEY_BACK) / (1 - JOURNEY_BACK);
+    }
+    /* «1:12:00», с днями – «2д 3:04:05». Близнец серверной `_v2_clock`. */
+    function journeyClock(sec) {
+        sec = Math.max(0, Math.floor(sec));
+        var d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600);
+        var m = Math.floor(sec % 3600 / 60), s = sec % 60;
+        var core = h + ":" + (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
+        return d ? d + "д " + core : core;
+    }
+    /* Маршрут на карте прогулки: делим линию в точке pos (0 – дом, 1 – место).
+       Близнец серверной `_v2_route_split`. */
+    function routeSplit(pts, pos, back) {
+        pos = Math.max(0, Math.min(1, pos));
+        var seg = [], total = 0, i;
+        for (i = 1; i < pts.length; i++) {
+            var l = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+            seg.push(l); total += l;
+        }
+        var need = total * pos, done = [pts[0]], here = pts[pts.length - 1], rest = [here], dx = 0;
+        for (i = 1; i < pts.length; i++) {
+            if (need <= seg[i - 1]) {
+                var k = seg[i - 1] ? need / seg[i - 1] : 0;
+                here = [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * k, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * k];
+                rest = [here].concat(pts.slice(i));
+                dx = pts[i][0] - pts[i - 1][0];
+                break;
+            }
+            need -= seg[i - 1]; done.push(pts[i]); dx = pts[i][0] - pts[i - 1][0];
+        }
+        done.push(here);
+        /* Остаток – от места к герою: точки пунктира привязаны к месту и не «ползут». */
+        rest.reverse();
+        /* Обратный путь: пройдено – от места до героя, осталось – от дома до героя. */
+        if (back) { var swap = done; done = rest; rest = swap; }
+        return { done: done, rest: rest, x: here[0], y: here[1], flip: back ? dx > 0 : dx < 0 };
+    }
+    function routeLine(pts) {
+        return pts.map(function (p) { return p[0].toFixed(1) + "," + p[1].toFixed(1); }).join(" ");
+    }
+    function drawJourneyMap(box, st) {
+        var map = box.querySelector("[data-jmap]");
+        if (!map) return;
+        if (!map._route) {
+            map._route = (map.getAttribute("data-jmap-route") || "").split(" ").filter(Boolean).map(function (t) {
+                var xy = t.split(","); return [parseFloat(xy[0]), parseFloat(xy[1])];
+            });
+        }
+        if (map._route.length < 2) return;
+        var sp = routeSplit(map._route, st.pos, st.phase === "back" || st.phase === "done");
+        var done = routeLine(sp.done), rest = routeLine(sp.rest);
+        map.querySelectorAll("[data-jmap-done]").forEach(function (el) { el.setAttribute("points", done); });
+        map.querySelectorAll("[data-jmap-rest]").forEach(function (el) { el.setAttribute("points", rest); });
+        var hero = map.querySelector("[data-jmap-hero]");
+        if (hero) {
+            hero.style.left = (sp.x / parseFloat(map.dataset.jmapW) * 100).toFixed(3) + "%";
+            hero.style.top = (sp.y / parseFloat(map.dataset.jmapH) * 100).toFixed(3) + "%";
+            hero.classList.toggle("is-flip", sp.flip);
+        }
+    }
     function syncJourney() {
         var clientNow = Date.now() / 1000;
         document.querySelectorAll("[data-journey][data-journey-start-ts]").forEach(function (box) {
@@ -113,12 +179,188 @@
             var text = box.getAttribute("data-phase-" + st.phase);
             if (label && text && label.textContent !== text) label.textContent = text;
             var claim = box.querySelector("[data-journey-claim]");
-            if (claim) claim.hidden = st.phase !== "done";
+            if (claim && claim.hidden !== (st.phase !== "done")) {
+                claim.hidden = st.phase !== "done";
+                var jm = box.querySelector("[data-jmap]");
+                if (jm) jmapFit(jm);      /* кнопка итога меняет высоту блока */
+            }
+            /* Полоса текущего отрезка, процент с сотыми и строка времени. */
+            var leg = (journeyLeg(p) * 100).toFixed(2) + "%";
+            var pct = box.querySelector("[data-journey-pct]");
+            if (pct) pct.textContent = leg;
+            var fill = box.querySelector("[data-journey-fill]");
+            if (fill) fill.style.width = leg;
+            var total = end - start, t = Math.min(Math.max(now, start), end);
+            var elapsed = box.querySelector("[data-journey-elapsed]");
+            if (elapsed) elapsed.textContent = "прошло " + journeyClock(t - start) + " из " + journeyClock(Math.round(total));
+            var left = box.querySelector("[data-journey-left]");
+            if (left) {
+                var edge = st.phase === "out" ? start + total * JOURNEY_OUT
+                    : st.phase === "at" ? start + total * JOURNEY_BACK
+                    : st.phase === "back" ? end : null;
+                left.textContent = edge === null ? ""
+                    : box.getAttribute("data-left-" + st.phase) + " " + journeyClock(Math.ceil(Math.max(0, edge - t)));
+            }
+            drawJourneyMap(box, st);
         });
     }
     setInterval(syncJourney, 1000);
     document.addEventListener("DOMContentLoaded", syncJourney);
     document.body.addEventListener("htmx:afterSwap", syncJourney);
+
+    /* Карта прогулки – окно, которое можно двигать и масштабировать (0.3.0r).
+       Двигает карту обычная прокрутка окна (`.jmap-view`, overflow: auto): упёрлась
+       в край – дальше листается страница. Масштаб – ширина слоя в процентах окна
+       (1 – карта по ширине окна), кнопками и щипком. Высоту окна подбираем так,
+       чтобы блок кончался над нижними вкладками (решение владельца). */
+    var JMAP_MAX = 3;
+    /* Масштаб и место карты переживают подмену экрана (первая сверка страницы,
+       «Обновить»): { route, z, fx, fy } – доли слоя в центре окна. */
+    var jmapSaved = null;
+    function jmapRemember(map) {
+        var view = map.querySelector("[data-jmap-view]"), layer = map.querySelector("[data-jmap-layer]");
+        if (!view || !layer || !layer.offsetWidth || !layer.offsetHeight) return;
+        jmapSaved = { route: map.getAttribute("data-jmap-route"), z: jmapZoom(map),
+            fx: (view.scrollLeft + view.clientWidth / 2) / layer.offsetWidth,
+            fy: (view.scrollTop + view.clientHeight / 2) / layer.offsetHeight };
+    }
+    function jmapZoom(map) { return parseFloat(map.dataset.z || "1"); }
+    function jmapSetZoom(map, z, ax, ay) {
+        var view = map.querySelector("[data-jmap-view]"), layer = map.querySelector("[data-jmap-layer]");
+        if (!view || !layer) return;
+        z = Math.max(1, Math.min(JMAP_MAX, z));
+        if (ax === undefined) { ax = view.clientWidth / 2; ay = view.clientHeight / 2; }
+        var fx = (view.scrollLeft + ax) / (layer.offsetWidth || 1);
+        var fy = (view.scrollTop + ay) / (layer.offsetHeight || 1);
+        map.dataset.z = String(z);
+        layer.style.width = (z * 100) + "%";
+        view.scrollLeft = fx * layer.offsetWidth - ax;
+        view.scrollTop = fy * layer.offsetHeight - ay;
+        var zin = map.querySelector('[data-jmap-zoom="in"]'), zout = map.querySelector('[data-jmap-zoom="out"]');
+        if (zin) zin.disabled = z >= JMAP_MAX - 0.001;
+        if (zout) zout.disabled = z <= 1.001;
+        jmapEdges(map);
+    }
+    function jmapCenterOn(map, el, smooth) {
+        var view = map.querySelector("[data-jmap-view]");
+        if (!view || !el) return;
+        var left = el.offsetLeft - view.clientWidth / 2, top = el.offsetTop - view.clientHeight / 2;
+        if (smooth && view.scrollTo) view.scrollTo({ left: left, top: top, behavior: "smooth" });
+        else { view.scrollLeft = left; view.scrollTop = top; }
+    }
+    /* Указатели «Вершина ↑» / «Дом ↓»: видны, когда значок места или дома за кадром. */
+    function jmapEdges(map) {
+        var view = map.querySelector("[data-jmap-view]");
+        if (!view) return;
+        var vr = view.getBoundingClientRect();
+        ["dest", "home"].forEach(function (key) {
+            var mark = map.querySelector('[data-jmap-mark="' + key + '"]');
+            var btn = map.querySelector('[data-jmap-edge="' + key + '"]');
+            if (!mark || !btn) return;
+            var r = mark.getBoundingClientRect();
+            var cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+            var above = cy < vr.top + 14, below = cy > vr.bottom - 14;
+            var out = above || below || cx < vr.left || cx > vr.right;
+            btn.hidden = !out;
+            if (!out) return;
+            btn.classList.toggle("is-bottom", below);
+            var arrow = btn.querySelector("[data-jmap-arrow]");
+            if (arrow) arrow.textContent = above ? "↑" : below ? "↓" : cx < vr.left ? "←" : "→";
+        });
+    }
+    function jmapFit(map) {
+        var view = map.querySelector("[data-jmap-view]"), layer = map.querySelector("[data-jmap-layer]");
+        var box = map.closest("[data-journey]"), bar = document.querySelector(".tabbar");
+        if (!view || !layer || !box) return;
+        var vr = view.getBoundingClientRect(), br = box.getBoundingClientRect();
+        var limit = bar ? bar.getBoundingClientRect().top : window.innerHeight;
+        /* Место от верха окна карты (при странице, прокрученной в начало) до вкладок
+           минус то, что в блоке стоит под картой. */
+        var free = limit - (vr.top + window.scrollY) - (br.bottom - vr.bottom) - 10;
+        var full = view.clientWidth * parseFloat(map.dataset.jmapH) / parseFloat(map.dataset.jmapW);
+        var mid = view.scrollTop + view.clientHeight / 2;
+        view.style.height = Math.round(Math.max(200, Math.min(full, free))) + "px";
+        view.scrollTop = mid - view.clientHeight / 2;      /* то же место остаётся в центре */
+    }
+    function setupJourneyMaps() {
+        document.querySelectorAll("[data-jmap]").forEach(function (map) {
+            jmapFit(map);
+            if (map.dataset.jmapReady) { jmapEdges(map); return; }
+            map.dataset.jmapReady = "1";
+            var view = map.querySelector("[data-jmap-view]");
+            /* Короткая прогулка занимает на карте пятачок: сразу приближаем так,
+               чтобы маршрут занял около половины окна. */
+            var pts = (map.getAttribute("data-jmap-route") || "").split(" ").filter(Boolean).map(function (t) {
+                var xy = t.split(","); return [parseFloat(xy[0]), parseFloat(xy[1])];
+            });
+            var layer = map.querySelector("[data-jmap-layer]");
+            if (jmapSaved && jmapSaved.route === map.getAttribute("data-jmap-route")) {
+                var keep = jmapSaved;
+                jmapSetZoom(map, keep.z);
+                view.scrollLeft = keep.fx * layer.offsetWidth - view.clientWidth / 2;
+                view.scrollTop = keep.fy * layer.offsetHeight - view.clientHeight / 2;
+                pts = [];
+            }
+            if (pts.length > 1 && view.clientWidth) {
+                var xs = pts.map(function (q) { return q[0]; }), ys = pts.map(function (q) { return q[1]; });
+                var k = view.clientWidth / parseFloat(map.dataset.jmapW);
+                var bw = (Math.max.apply(null, xs) - Math.min.apply(null, xs)) * k || 1;
+                var bh = (Math.max.apply(null, ys) - Math.min.apply(null, ys)) * k || 1;
+                var z0 = Math.min(view.clientWidth / bw, view.clientHeight / bh) * 0.55;
+                if (z0 > 1) jmapSetZoom(map, Math.round(Math.min(JMAP_MAX, z0) * 2) / 2);
+            }
+            if (pts.length) jmapCenterOn(map, map.querySelector("[data-jmap-hero]"));
+            jmapEdges(map);
+            jmapRemember(map);
+            view.addEventListener("scroll", function () { jmapEdges(map); jmapRemember(map); }, { passive: true });
+            /* Щипок двумя пальцами: масштаб вокруг точки между пальцами. */
+            var pinch = null;
+            function endPinch() { if (pinch) { pinch = null; view.style.overflow = ""; } }
+            function spreadOf(t) { return Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY); }
+            view.addEventListener("touchstart", function (e) {
+                if (e.targetTouches.length === 2) {
+                    pinch = { d: spreadOf(e.targetTouches), z: jmapZoom(map) };
+                    view.style.overflow = "hidden";      /* на время щипка окно само не прокручивается */
+                } else endPinch();
+            }, { passive: true });
+            view.addEventListener("touchmove", function (e) {
+                var t = e.targetTouches;
+                if (!pinch || t.length !== 2 || !pinch.d || !e.cancelable) return;
+                e.preventDefault();
+                var r = view.getBoundingClientRect();
+                jmapSetZoom(map, pinch.z * spreadOf(t) / pinch.d,
+                    (t[0].clientX + t[1].clientX) / 2 - r.left, (t[0].clientY + t[1].clientY) / 2 - r.top);
+                jmapRemember(map);
+            }, { passive: false });
+            view.addEventListener("touchend", function (e) { if (e.targetTouches.length < 2) endPinch(); }, { passive: true });
+            view.addEventListener("touchcancel", endPinch, { passive: true });
+        });
+    }
+    document.addEventListener("click", function (e) {
+        var btn = e.target.closest && e.target.closest("[data-jmap-zoom], [data-jmap-center], [data-jmap-edge]");
+        if (!btn) return;
+        var map = btn.closest("[data-jmap]");
+        if (!map) return;
+        if (btn.hasAttribute("data-jmap-zoom")) {
+            jmapSetZoom(map, jmapZoom(map) + (btn.getAttribute("data-jmap-zoom") === "in" ? 0.5 : -0.5));
+            jmapRemember(map);
+        } else if (btn.hasAttribute("data-jmap-center")) {
+            jmapCenterOn(map, map.querySelector("[data-jmap-hero]"), true);
+        } else {
+            jmapCenterOn(map, map.querySelector('[data-jmap-mark="' + btn.getAttribute("data-jmap-edge") + '"]'), true);
+        }
+    });
+    document.addEventListener("DOMContentLoaded", setupJourneyMaps);
+    window.addEventListener("load", setupJourneyMaps);
+    /* Высоту пересчитываем только при смене ширины (поворот, окно): в Safari
+       сворачивание панели при прокрутке тоже даёт resize – блок бы прыгал. */
+    var jmapWidth = window.innerWidth;
+    window.addEventListener("resize", function () {
+        if (window.innerWidth === jmapWidth) return;
+        jmapWidth = window.innerWidth;
+        setupJourneyMaps();
+    });
+    document.body.addEventListener("htmx:afterSwap", setupJourneyMaps);
 
     /* Кнопка «завершить», когда таймер сессии дошёл до нуля при открытом экране
        (страница сама не обновляется): <button hidden data-claim-end-ts

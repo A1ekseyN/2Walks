@@ -1570,7 +1570,160 @@ body.map-open .resbar { position: sticky; top: 8px; }
 }
 .journey-walker img { width: 100%; height: 100%; object-fit: contain; }
 .journey.is-back .journey-walker { transform: none; }
-.journey-phase { margin: 8px 0 0; text-align: center; font-size: 16px; font-weight: 800; }
+/* Фаза и процент текущего отрезка, жёлтая полоса, строка времени (0.3.0r). */
+.journey-head { display: flex; align-items: baseline; gap: 10px; margin-top: 10px; padding: 0 4px; }
+.journey-phase { margin: 0; font-size: 16px; font-weight: 900; }
+.journey-pct { margin-left: auto; font-size: 17px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.journey-bar {
+    margin: 8px 4px 0;
+    height: 14px;
+    border-radius: 999px;
+    background: #e4dcc6;
+    box-shadow: inset 0 2px 0 rgba(18, 32, 74, 0.12);
+    overflow: hidden;
+}
+.journey-bar i {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(#ffd84a, #ffb800);
+    box-shadow: inset 0 -3px 0 rgba(160, 95, 0, 0.25);
+}
+.journey-times {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 2px 12px;
+    margin-top: 8px;
+    padding: 0 4px;
+    color: #5b6685;
+    font-size: 12px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Карта прогулки: окно `.jmap-view` прокручивается пальцем (упёрлась в край –
+   листается страница), слой `.jmap-layer` – картинка карты, его ширина в
+   процентах окна и есть масштаб (ставит app.js). Значки стоят в процентах слоя
+   и при масштабе остаются своего размера. Высоту окна ставит app.js. */
+.journey-has-map { padding: 8px 8px 12px; }
+.jmap { position: relative; border-radius: 16px; overflow: hidden; }
+.jmap-view {
+    height: 290px;
+    overflow: auto;
+    border-radius: 16px;
+    scrollbar-width: none;
+    touch-action: pan-x pan-y;
+    -webkit-overflow-scrolling: touch;
+}
+.jmap-view::-webkit-scrollbar { display: none; }
+.jmap-layer { position: relative; width: 100%; }
+.jmap-layer > .jmap-img, .jmap-layer > svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    user-select: none;
+    -webkit-user-drag: none;
+}
+.jmap-layer polyline { fill: none; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.jmap-rest-bg { stroke: rgba(18, 32, 74, 0.35); stroke-width: 7; }
+.jmap-rest { stroke: #fff; stroke-width: 4.5; stroke-dasharray: 0.1 10; }
+.jmap-done-bg { stroke: #fff; stroke-width: 8.5; }
+.jmap-done { stroke: #e5352b; stroke-width: 5; }
+.jmap-end {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    border-radius: 11px;
+    background: #fff;
+    border: 2px solid var(--ink, #12204a);
+    box-shadow: 0 2px 0 rgba(18, 32, 74, 0.35);
+    font-size: 19px;
+    line-height: 1;
+    overflow: hidden;
+}
+.jmap-end img { width: 100%; height: 100%; object-fit: cover; }
+.jmap img.jmap-end-home { object-fit: contain; padding: 2px; box-sizing: border-box; background: #fff; }
+.jmap-label {
+    position: absolute;
+    transform: translate(-50%, 21px);
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: #12204a;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 800;
+    white-space: nowrap;
+    pointer-events: none;
+}
+.jmap-hero {
+    position: absolute;
+    width: 44px;
+    height: 44px;
+    transform: translate(-50%, -78%);
+    display: grid;
+    place-items: center;
+    font-size: 30px;
+    line-height: 1;
+    pointer-events: none;
+    transition: left 1s linear, top 1s linear;
+}
+.jmap-hero img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    filter: drop-shadow(0 0 2px #fff) drop-shadow(0 0 2px #fff) drop-shadow(0 3px 2px rgba(18, 32, 74, 0.5));
+}
+.jmap-hero.is-flip img { transform: scaleX(-1); }
+.jmap-ctl { position: absolute; right: 8px; top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.jmap-ctl button {
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    display: grid;
+    place-items: center;
+    border-radius: 12px;
+    background: #fff;
+    border: 2px solid #12204a;
+    box-shadow: 0 3px 0 rgba(18, 32, 74, 0.35);
+    color: #12204a;
+    font: inherit;
+    font-size: 24px;
+    font-weight: 900;
+    line-height: 1;
+    cursor: pointer;
+}
+.jmap-ctl button:disabled { color: #b9bfd0; border-color: #b9bfd0; box-shadow: 0 3px 0 rgba(18, 32, 74, 0.15); cursor: default; }
+.jmap-ctl button img { width: 26px; height: 26px; object-fit: contain; }
+.jmap-edge {
+    position: absolute;
+    top: 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px 3px 4px;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(18, 32, 74, 0.88);
+    color: #fff;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 800;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.jmap-edge[hidden] { display: none; }
+.jmap-edge img { width: 22px; height: 22px; border-radius: 7px; object-fit: cover; background: #fff; }
+.jmap-edge-dest { left: 50%; transform: translateX(-50%); }
+.jmap-edge-home { left: 8px; }
+.jmap-edge.is-bottom { top: auto; bottom: 8px; }
+.jmap-edge-dest.is-bottom { left: 8px; transform: none; }
+.jmap-edge-home.is-bottom { left: auto; right: 8px; }
 .journey-claim { margin-top: 10px; }
 .journey-claim[hidden] { display: none; }
 .btn:disabled { opacity: 0.6; cursor: default; }
@@ -1806,7 +1959,7 @@ body.reloading #save-overlay { opacity: 1; transition: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .tile, .btn, .journey-walker { transition: none; }
+    .tile, .btn, .journey-walker, .jmap-hero { transition: none; }
     .save-overlay-spinner { animation-duration: 2s; }
 }
 

@@ -7901,6 +7901,169 @@ def test_v2_adventure_claim_request_finalizes_and_returns_walk_list(monkeypatch)
     assert 'class="vacancies"' in body and 'data-journey' not in body
 
 
+def test_v2_journey_leg_and_clock_helpers():
+    """0.3.0r: жёлтая полоса показывает долю ТЕКУЩЕГО отрезка (туда / на месте /
+    обратно – каждый заполняется заново). JS-близнецы – journeyLeg, journeyClock."""
+    from web.main import _v2_clock, _v2_journey_leg
+    assert _v2_journey_leg(0) == 0.0 and _v2_journey_leg(None) == 0.0
+    assert _v2_journey_leg(22.5) == pytest.approx(0.5)
+    assert _v2_journey_leg(50) == pytest.approx(0.5)      # середина стоянки на месте
+    assert _v2_journey_leg(77.5) == pytest.approx(0.5)    # середина дороги домой
+    assert _v2_journey_leg(100) == 1.0 and _v2_journey_leg(300) == 1.0
+    assert _v2_clock(0) == "0:00:00" and _v2_clock(-5) == "0:00:00"
+    assert _v2_clock(4320) == "1:12:00" and _v2_clock(86400 * 2 + 3 * 3600 + 245) == "2д 3:04:05"
+    js = open("web/static/v2/app.js", encoding="utf-8").read()
+    for name in ("function journeyLeg(p)", "function journeyClock(sec)", "function routeSplit(pts, pos, back)"):
+        assert name in js
+
+
+def test_v2_route_for_every_walk_and_split():
+    """0.3.0r: у каждой прогулки есть маршрут по карте-картинке – от двери дома до
+    своей точки на карте; деление маршрута отдаёт пройденное, остаток и героя."""
+    import web.main as wm
+    w, h = wm._V2_ADVENTURE_ROAD_SIZE
+    for name, spot in wm._V2_ADVENTURE_MAP_RASTER.items():
+        route = wm._v2_route(name)
+        assert len(route) > 8, name
+        assert wm._V2_ADVENTURE_ROUTE_UPTO[name] < len(wm._V2_ADVENTURE_ROAD), name
+        assert route[0] == (205.0, 1078.0)
+        assert route[-1] == (round(spot[0] * w / 100, 1), round(spot[1] * h / 100, 1))
+        assert all(0 <= x <= w and 0 <= y <= h for x, y in route), name
+    assert wm._v2_route("walk_unknown") == []
+    line = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)]
+    half = wm._v2_route_split(line, 0.5)
+    assert (half["x"], half["y"]) == (10.0, 0.0) and half["done"][0] == (0.0, 0.0)
+    q = wm._v2_route_split(line, 0.25)
+    assert (q["x"], q["y"]) == (5.0, 0.0) and q["rest"][-1] == (5.0, 0.0) and q["rest"][0] == (10.0, 10.0)
+    assert q["flip"] is False and wm._v2_route_split(line, 0.25, back=True)["flip"] is True
+    # Обратный путь: красным – пройденное от места до героя, пунктиром – путь до дома.
+    b = wm._v2_route_split(line, 0.25, back=True)
+    assert b["done"][0] == (10.0, 10.0) and b["done"][-1] == (5.0, 0.0)
+    assert b["rest"] == [(0.0, 0.0), (5.0, 0.0)]
+    home = wm._v2_route_split(line, 0.0, back=True)
+    assert home["done"][0] == (10.0, 10.0) and home["done"][-1] == (0.0, 0.0)
+    start, end = wm._v2_route_split(line, 0.0), wm._v2_route_split(line, 1.0)
+    assert (start["x"], start["y"]) == (0.0, 0.0) and (end["x"], end["y"]) == (10.0, 10.0)
+    assert wm._v2_route_split(line, 7)["x"] == 10.0 and wm._v2_route_split(line, -1)["x"] == 0.0
+
+
+def test_v2_adventure_progress_bar_and_times():
+    """0.3.0r: под дорожкой – процент текущего отрезка с сотыми, жёлтая полоса и
+    строка времени «прошло … из …» / «до озера …»."""
+    state = _state_for_adventure()
+    now = datetime.now().timestamp()
+    state.adventure.active = True
+    state.adventure.name = "walk_easy"
+    state.adventure.start_ts = now - 900
+    state.adventure.end_ts = now + 3600 * 3 - 900        # три часа, прошло 15 минут
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_ADV).text
+    pct = float(body.split('data-journey-pct>', 1)[1].split('%', 1)[0])
+    assert pct == pytest.approx(900 / (3 * 3600 * 0.45) * 100, abs=0.3)
+    assert f'data-journey-fill style="width: {pct:.2f}%;"' in body
+    elapsed = body.split('data-journey-elapsed>', 1)[1].split('<', 1)[0]
+    assert elapsed.startswith("прошло 0:15:0") and elapsed.endswith("из 3:00:00")
+    left = body.split('data-journey-left>', 1)[1].split('<', 1)[0]
+    assert left.startswith("до озера 1:05:5") or left == "до озера 1:06:00"
+    assert 'data-left-out="до озера"' in body and 'data-left-back="до дома"' in body
+    # Картинки карты в тестах нет – остаётся прежняя дорожка.
+    assert 'class="journey-track"' in body and 'data-jmap' not in body
+
+
+def test_v2_adventure_map_window_with_the_map_picture(tmp_path, monkeypatch):
+    """0.3.0r: с картой-картинкой дорожку заменяет окно карты – маршрут по тропе,
+    герой, дом и место, кнопки масштаба и указатели за кадр."""
+    import web.main as wm
+    monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+    (tmp_path / "adventure-map.webp").write_bytes(b"x")
+    (tmp_path / "icon-steps.webp").write_bytes(b"x")
+    state = _state_for_adventure()
+    now = datetime.now().timestamp()
+    state.adventure.active = True
+    state.adventure.name = "walk_easy"
+    state.adventure.start_ts = now - 800
+    state.adventure.end_ts = now + 200                    # 80% – идём обратно
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_ADV).text
+    assert 'class="journey-track"' not in body
+    assert 'data-jmap data-jmap-w="900" data-jmap-h="1285" data-jmap-route="205.0,1078.0 ' in body
+    # 80% – обратный путь: пунктир (осталось) начинается у дома, красная линия – у места.
+    end = wm._v2_route("walk_easy")[-1]
+    assert body.count('data-jmap-rest points="205.0,1078.0 ') == 2
+    assert body.count(f'data-jmap-done points="{end[0]:.1f},{end[1]:.1f} ') == 2
+    assert 'data-jmap-mark="home"' in body and 'data-jmap-mark="dest"' in body
+    assert '>Озеро</span>' in body and '>Дом</span>' in body
+    assert 'data-jmap-hero style="left: ' in body and '/static/v2/img/icon-steps.webp' in body
+    assert 'data-jmap-zoom="in"' in body and 'data-jmap-zoom="out"' in body and 'data-jmap-center' in body
+    assert 'data-jmap-edge="dest" hidden' in body and 'data-jmap-edge="home" hidden' in body
+    assert 'journey is-back journey-has-map"' in body
+    assert 'aria-live="polite">Возвращаемся домой</p>' in body
+    js = open("web/static/v2/app.js", encoding="utf-8").read()
+    for name in ("function setupJourneyMaps()", "function jmapSetZoom(", "function jmapFit(", "function jmapEdges("):
+        assert name in js
+
+
+@pytest.mark.parametrize("share, left_start, pct", [
+    (0.50, "до выхода домой 0:00:5", 50.0),     # на месте: до конца стоянки 50 с из 1000
+    (0.80, "до дома 0:03:2", 55.56),            # обратно: осталось 200 с
+])
+def test_v2_adventure_times_follow_the_phase(share, left_start, pct):
+    state = _state_for_adventure()
+    now = datetime.now().timestamp()
+    state.adventure.active = True
+    state.adventure.name = "walk_easy"
+    state.adventure.start_ts = now - 1000 * share
+    state.adventure.end_ts = now + 1000 * (1 - share)
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_ADV).text
+    left = body.split('data-journey-left>', 1)[1].split('<', 1)[0]
+    assert left.startswith(left_start) or left.endswith(("0:00:50", "0:03:20")), left
+    assert float(body.split('data-journey-pct>', 1)[1].split('%', 1)[0]) == pytest.approx(pct, abs=0.5)
+
+
+def test_v2_adventure_map_hero_stands_at_the_place(tmp_path, monkeypatch):
+    """На месте (45–55% времени) герой стоит на точке места, пунктира не осталось;
+    прогулка без маршрута при карте-картинке показывает прежнюю дорожку."""
+    import web.main as wm
+    monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+    (tmp_path / "adventure-map.webp").write_bytes(b"x")
+    state = _state_for_adventure()
+    now = datetime.now().timestamp()
+    state.adventure.active = True
+    state.adventure.name = "walk_easy"
+    state.adventure.start_ts, state.adventure.end_ts = now - 500, now + 500
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_ADV).text
+        dest = body.split('data-jmap-mark="dest" style="', 1)[1].split('"', 1)[0]
+        hero = body.split('data-jmap-hero style="', 1)[1].split('"', 1)[0]
+        assert hero == dest
+        end = wm._v2_route("walk_easy")[-1]
+        assert f'data-jmap-rest points="{end[0]:.1f},{end[1]:.1f}"' in body
+        monkeypatch.delitem(wm._V2_ADVENTURE_ROUTE_UPTO, "walk_easy")
+        body = client.get("/status", headers=_V2_ADV).text
+    assert 'data-jmap' not in body and 'class="journey-track"' in body
+
+
+def test_v2_adventure_map_window_needs_the_raster_map(tmp_path, monkeypatch):
+    """Запасная карта, нарисованная кодом, имеет другую тропу – маршрута на ней нет."""
+    import web.main as wm
+    monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+    (tmp_path / "adventure-map.svg").write_text("<svg/>", encoding="utf-8")
+    state = _state_for_adventure()
+    now = datetime.now().timestamp()
+    state.adventure.active = True
+    state.adventure.name = "walk_easy"
+    state.adventure.start_ts, state.adventure.end_ts = now - 100, now + 900
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_ADV).text
+    assert 'data-jmap' not in body and 'class="journey-track"' in body
+
+
 def test_v2_journey_helper_positions():
     """Туда 0→1 за первые 45%, стоим до 55%, обратно 1→0; на 100% — дома.
     JS-близнец journeyState в app.js обязан считать так же."""

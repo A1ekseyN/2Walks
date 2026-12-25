@@ -19,6 +19,7 @@ CLI (``python game.py``) и web (``uvicorn``) — отдельные проце�
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
+import math
 import os
 import re
 import time
@@ -2143,15 +2144,24 @@ def _build_v2_work_view(state, context: dict) -> dict:
 # Куда идёт человечек на дорожке «туда и обратно» (экран «Приключение»):
 # значок-заглушка места и подписи фаз. Картинка места — `adventure-<имя>`.
 _V2_ADVENTURE_PLACES: dict[str, dict[str, str]] = {
-    "walk_easy":   {"emoji": "🏞", "out": "Идём к озеру", "at": "Гуляем у озера"},
-    "walk_normal": {"emoji": "🏘", "out": "Идём по району", "at": "На дальнем конце района"},
-    "walk_hard":   {"emoji": "🌲", "out": "Идём в лес", "at": "Гуляем по лесу"},
-    "walk_15k":    {"emoji": "🌄", "out": "Идём к холмам", "at": "На холмах"},
-    "walk_20k":    {"emoji": "🏕", "out": "Идём к стоянке", "at": "На стоянке"},
-    "walk_25k":    {"emoji": "⛰", "out": "Идём к горе", "at": "У подножия горы"},
-    "walk_30k":    {"emoji": "🏔", "out": "Идём к вершине", "at": "На вершине"},
+    # `name` – подпись места на карте прогулки, `to` – «до <места> 1:12:00» (0.3.0r).
+    "walk_easy":   {"emoji": "🏞", "out": "Идём к озеру", "at": "Гуляем у озера",
+                    "name": "Озеро", "to": "до озера"},
+    "walk_normal": {"emoji": "🏘", "out": "Идём по району", "at": "На дальнем конце района",
+                    "name": "Район", "to": "до конца района"},
+    "walk_hard":   {"emoji": "🌲", "out": "Идём в лес", "at": "Гуляем по лесу",
+                    "name": "Лес", "to": "до леса"},
+    "walk_15k":    {"emoji": "🌄", "out": "Идём к холмам", "at": "На холмах",
+                    "name": "Холмы", "to": "до холмов"},
+    "walk_20k":    {"emoji": "🏕", "out": "Идём к стоянке", "at": "На стоянке",
+                    "name": "Стоянка", "to": "до стоянки"},
+    "walk_25k":    {"emoji": "⛰", "out": "Идём к горе", "at": "У подножия горы",
+                    "name": "Гора", "to": "до горы"},
+    "walk_30k":    {"emoji": "🏔", "out": "Идём к вершине", "at": "На вершине",
+                    "name": "Вершина", "to": "до вершины"},
 }
-_V2_ADVENTURE_PLACE_DEFAULT = {"emoji": "🗺", "out": "Идём к цели", "at": "На месте"}
+_V2_ADVENTURE_PLACE_DEFAULT = {"emoji": "🗺", "out": "Идём к цели", "at": "На месте",
+                               "name": "Цель", "to": "до цели"}
 # Доли времени прогулки: до OUT — идём туда, до BACK — на месте, дальше — обратно.
 _V2_JOURNEY_OUT = 0.45
 _V2_JOURNEY_BACK = 0.55
@@ -2172,6 +2182,30 @@ def _v2_journey(progress_pct: float) -> tuple[float, str]:
     if p <= _V2_JOURNEY_BACK:
         return 1.0, "at"
     return round((1.0 - p) / (1.0 - _V2_JOURNEY_BACK), 4), "back"
+
+
+def _v2_journey_leg(progress_pct: float) -> float:
+    """Доля ТЕКУЩЕГО отрезка прогулки (0..1) – для жёлтой полосы и процента под
+    картой: дорога туда, стоянка на месте и дорога домой заполняют полосу каждая
+    заново (решение владельца, 0.3.0r). JS-близнец – `journeyLeg` в `app.js`."""
+    p = max(0.0, min(1.0, (progress_pct or 0.0) / 100.0))
+    if p >= 1.0:
+        return 1.0
+    if p < _V2_JOURNEY_OUT:
+        return p / _V2_JOURNEY_OUT
+    if p <= _V2_JOURNEY_BACK:
+        return (p - _V2_JOURNEY_OUT) / (_V2_JOURNEY_BACK - _V2_JOURNEY_OUT)
+    return (p - _V2_JOURNEY_BACK) / (1.0 - _V2_JOURNEY_BACK)
+
+
+def _v2_clock(seconds: float) -> str:
+    """Время строкой «1:12:00» (с днями – «2д 3:04:05») – строка времени под картой
+    прогулки. JS-близнец – `journeyClock` в `app.js`."""
+    sec = max(0, int(seconds))
+    days, rest = divmod(sec, 86400)
+    hours, rest = divmod(rest, 3600)
+    core = f"{hours}:{rest // 60:02d}:{rest % 60:02d}"
+    return f"{days}д {core}" if days else core
 
 
 # Карта приключений (0.2.9b): прогулка → (x %, y %, короткая подпись). Координаты —
@@ -2218,6 +2252,92 @@ _V2_ADVENTURE_MAP_HOME_BUTTON: tuple[float, float] = (10.5, 91.5)
 # достаточно поставить True (и выбрать место: варианты — design/map-home-positions.png).
 _V2_ADVENTURE_MAP_HOME_BUTTON_ON = False
 _V2_ADVENTURE_MAP_RASTER_HOME: tuple[float, float] = (17.4, 78.7)
+
+
+# Маршрут на карте прогулки (0.3.0r): тропа, нарисованная на карте-картинке
+# `adventure-map.webp`, точками в пикселях картинки `_V2_ADVENTURE_ROAD_SIZE`
+# (снята с картинки по сетке; первая точка – дверь домика у озера). Прогулка идёт
+# по тропе до точки с номером из `_V2_ADVENTURE_ROUTE_UPTO`, затем к своей точке
+# на карте (`_V2_ADVENTURE_MAP_RASTER`). Менять картинку карты – менять и тропу.
+_V2_ADVENTURE_ROAD_SIZE: tuple[int, int] = (900, 1285)
+_V2_ADVENTURE_ROAD: tuple[tuple[int, int], ...] = (
+    (205, 1078), (240, 1100), (300, 1122), (380, 1150), (440, 1195), (500, 1238),
+    (580, 1240), (630, 1205), (610, 1150), (550, 1112), (480, 1085), (468, 1050),
+    (510, 1022), (590, 992), (650, 955), (640, 918), (570, 895), (480, 880),
+    (430, 855), (445, 822), (520, 800), (600, 780), (655, 752), (640, 715),
+    (560, 692), (470, 675), (430, 655), (440, 625), (520, 602), (590, 580),
+    (585, 548), (505, 527), (420, 515), (440, 490), (520, 470), (600, 442),
+    (622, 415), (585, 390), (505, 370), (450, 345), (468, 300), (505, 250),
+    (530, 190),
+)
+_V2_ADVENTURE_ROUTE_UPTO: dict[str, int] = {
+    "walk_easy": 2, "walk_normal": 8, "walk_hard": 21, "walk_15k": 25,
+    "walk_20k": 31, "walk_25k": 38, "walk_30k": 42,
+}
+
+
+def _v2_route(name: str) -> list[tuple[float, float]]:
+    """Маршрут прогулки по карте-картинке: плавная линия (сплайн Катмулла – Рома)
+    через точки тропы от дома до места. Пусто – у прогулки нет маршрута."""
+    upto = _V2_ADVENTURE_ROUTE_UPTO.get(name)
+    spot = _V2_ADVENTURE_MAP_RASTER.get(name)
+    if upto is None or not spot:
+        return []
+    w, h = _V2_ADVENTURE_ROAD_SIZE
+    pts: list[tuple[float, float]] = [(float(x), float(y)) for x, y in _V2_ADVENTURE_ROAD[:upto + 1]]
+    pts.append((spot[0] * w / 100.0, spot[1] * h / 100.0))
+    out: list[tuple[float, float]] = []
+    for i in range(len(pts) - 1):
+        p0, p1, p2, p3 = pts[max(0, i - 1)], pts[i], pts[i + 1], pts[min(len(pts) - 1, i + 2)]
+        for k in range(8):
+            t = k / 8.0
+            out.append(tuple(  # type: ignore[arg-type]
+                round(0.5 * (2 * p1[c] + (-p0[c] + p2[c]) * t
+                             + (2 * p0[c] - 5 * p1[c] + 4 * p2[c] - p3[c]) * t * t
+                             + (-p0[c] + 3 * p1[c] - 3 * p2[c] + p3[c]) * t ** 3), 1)
+                for c in (0, 1)))
+    out.append((round(pts[-1][0], 1), round(pts[-1][1], 1)))
+    return out
+
+
+def _v2_route_split(points: list[tuple[float, float]], pos: float,
+                    back: bool = False) -> dict:
+    """Делит маршрут в точке `pos` (0 – дом, 1 – место): пройденная часть (на пути
+    туда – от дома до героя, на обратном – от места до героя), остаток,
+    где стоит герой и смотрит ли он влево (по ходу движения; на обратном пути ход
+    обратный). JS-близнец – `routeSplit` в `app.js` (двигает героя каждую секунду)."""
+    pos = max(0.0, min(1.0, pos))
+    seg = [math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1])
+           for i in range(1, len(points))]
+    need = sum(seg) * pos
+    done = [points[0]]
+    here, rest, dx = points[-1], [points[-1]], 0.0
+    for i in range(1, len(points)):
+        length = seg[i - 1]
+        if need <= length:
+            k = need / length if length else 0.0
+            here = (points[i - 1][0] + (points[i][0] - points[i - 1][0]) * k,
+                    points[i - 1][1] + (points[i][1] - points[i - 1][1]) * k)
+            rest = [here] + list(points[i:])
+            dx = points[i][0] - points[i - 1][0]
+            break
+        need -= length
+        done.append(points[i])
+        dx = points[i][0] - points[i - 1][0]
+    done.append(here)
+    # Остаток – от места к герою: точки пунктира привязаны к месту и не «ползут».
+    rest = rest[::-1]
+    if back:
+        # Обратный путь: пройдено – от места до героя, осталось – от дома до героя
+        # (красная линия растёт от места к дому, как и на пути туда).
+        done, rest = rest, done
+    return {"done": done, "rest": rest, "x": here[0], "y": here[1],
+            "flip": (dx > 0) if back else (dx < 0)}
+
+
+def _v2_points(points: list[tuple[float, float]]) -> str:
+    """Точки линии для SVG: «x,y x,y …»."""
+    return " ".join(f"{x:.1f},{y:.1f}" for x, y in points)
 
 
 def _v2_short_steps(steps: int) -> str:
@@ -2435,6 +2555,38 @@ def _build_v2_adventure_view(state, context: dict) -> dict:
             "walker_img": _v2_asset("adventure-walker"),
             "finished": phase == "done",
         }
+        j = view["journey"]
+        # Полоса текущего отрезка, процент с сотыми и строка времени (0.3.0r).
+        start, end = context["adv_start_ts"], context["adv_end_ts"]
+        pct = 100.0 if finished else float(context["adv_progress"] or 0.0)
+        j["leg_pct"] = f"{_v2_journey_leg(pct) * 100:.2f}"
+        j["left_labels"] = {"out": place["to"], "at": "до выхода домой", "back": "до дома"}
+        j["elapsed_text"] = j["left_text"] = ""
+        if start and end and end > start:
+            total = end - start
+            now = min(max(float(context["now_ts"]), start), end)
+            j["elapsed_text"] = f"прошло {_v2_clock(total if finished else now - start)} из {_v2_clock(round(total))}"
+            edge = {"out": start + total * _V2_JOURNEY_OUT, "at": start + total * _V2_JOURNEY_BACK,
+                    "back": end}.get(phase)
+            if edge is not None:
+                j["left_text"] = f'{j["left_labels"][phase]} {_v2_clock(math.ceil(max(0.0, edge - now)))}'
+        # Карта с маршрутом – только на карте-картинке (у запасной, нарисованной
+        # кодом, тропа другая): без неё остаётся прежняя дорожка.
+        route = _v2_route(name) if raster else []
+        j["map"] = None
+        if route:
+            rw, rh = _V2_ADVENTURE_ROAD_SIZE
+            split = _v2_route_split(route, pos, back=phase in ("back", "done"))
+            j["map"] = {
+                "img": map_img, "w": rw, "h": rh, "route": _v2_points(route),
+                "done": _v2_points(split["done"]), "rest": _v2_points(split["rest"]),
+                "hero_x": round(split["x"] / rw * 100, 3), "hero_y": round(split["y"] / rh * 100, 3),
+                "flip": split["flip"], "hero_img": _v2_asset("icon-steps"),
+                "home_x": round(route[0][0] / rw * 100, 3), "home_y": round(route[0][1] / rh * 100, 3),
+                "home_img": _v2_asset("tab-home"),
+                "dest_x": round(route[-1][0] / rw * 100, 3), "dest_y": round(route[-1][1] / rh * 100, 3),
+                "dest_name": place["name"],
+            }
         view["current"] = next((w for w in walks if w["name"] == name), None)
     return view
 
