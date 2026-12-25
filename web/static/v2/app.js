@@ -177,29 +177,36 @@
             box.classList.toggle("is-back", st.phase === "back" || st.phase === "done");
             var label = box.querySelector("[data-journey-phase]");
             var text = box.getAttribute("data-phase-" + st.phase);
-            if (label && text && label.textContent !== text) label.textContent = text;
+            if (label && text && label.textContent !== text) {
+                label.textContent = text;
+                /* На узком экране новая подпись может занять две строки –
+                   высота блока меняется, окно карты подгоняем заново. */
+                var jmHead = box.querySelector("[data-jmap]");
+                if (jmHead) jmapFit(jmHead);
+            }
             var claim = box.querySelector("[data-journey-claim]");
             if (claim && claim.hidden !== (st.phase !== "done")) {
                 claim.hidden = st.phase !== "done";
                 var jm = box.querySelector("[data-jmap]");
                 if (jm) jmapFit(jm);      /* кнопка итога меняет высоту блока */
             }
-            /* Полоса текущего отрезка, процент с сотыми и строка времени. */
+            /* Полоса текущего отрезка и процент с сотыми. */
             var leg = (journeyLeg(p) * 100).toFixed(2) + "%";
             var pct = box.querySelector("[data-journey-pct]");
             if (pct) pct.textContent = leg;
             var fill = box.querySelector("[data-journey-fill]");
             if (fill) fill.style.width = leg;
             var total = end - start, t = Math.min(Math.max(now, start), end);
-            var elapsed = box.querySelector("[data-journey-elapsed]");
-            if (elapsed) elapsed.textContent = "прошло " + journeyClock(t - start) + " из " + journeyClock(Math.round(total));
+            /* Таймер перед процентом: сколько осталось до конца текущего отрезка. */
             var left = box.querySelector("[data-journey-left]");
             if (left) {
                 var edge = st.phase === "out" ? start + total * JOURNEY_OUT
                     : st.phase === "at" ? start + total * JOURNEY_BACK
                     : st.phase === "back" ? end : null;
-                left.textContent = edge === null ? ""
-                    : box.getAttribute("data-left-" + st.phase) + " " + journeyClock(Math.ceil(Math.max(0, edge - t)));
+                var clock = edge === null ? "" : journeyClock(Math.ceil(Math.max(0, edge - t)));
+                if (left.textContent !== clock) left.textContent = clock;
+                var timer = box.querySelector("[data-journey-timer]");
+                if (timer && timer.hidden !== (edge === null)) timer.hidden = edge === null;
             }
             drawJourneyMap(box, st);
         });

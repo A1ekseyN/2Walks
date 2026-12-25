@@ -191,7 +191,6 @@
              {% if j.start_ts and j.end_ts and not j.finished %}data-journey-start-ts="{{ j.start_ts }}" data-journey-end-ts="{{ j.end_ts }}" data-journey-now-ts="{{ j.now_ts }}"{% endif %}
              data-phase-out="{{ j.phases.out }}" data-phase-at="{{ j.phases.at }}"
              data-phase-back="{{ j.phases.back }}" data-phase-done="{{ j.phases.done }}"
-             data-left-out="{{ j.left_labels.out }}" data-left-at="{{ j.left_labels.at }}" data-left-back="{{ j.left_labels.back }}"
              style="--journey-x: {{ j.pos }};">
         {% if j.map %}
         {# Карта прогулки (0.3.0r): окно с картой-картинкой, маршрут по тропе, герой
@@ -248,16 +247,14 @@
             </span>
         </div>
         {% endif %}
-        {# Фаза, процент текущего отрезка с сотыми, жёлтая полоса и время (0.3.0r). #}
+        {# Фаза, таймер до конца текущего отрезка, его процент с сотыми и жёлтая
+           полоса (0.3.0r; таймер вместо строки времени – 0.3.0s). #}
         <div class="journey-head">
             <p class="journey-phase" data-journey-phase aria-live="polite">{{ j.text }}</p>
+            <span class="journey-timer" data-journey-timer title="Осталось до конца отрезка"{% if not j.left_clock %} hidden{% endif %}>{{ ui.mini("🕑") }}<span data-journey-left>{{ j.left_clock }}</span></span>
             <b class="journey-pct" data-journey-pct>{{ j.leg_pct }}%</b>
         </div>
         <div class="journey-bar" aria-hidden="true"><i data-journey-fill style="width: {{ j.leg_pct }}%;"></i></div>
-        <div class="journey-times">
-            <span data-journey-elapsed>{{ j.elapsed_text }}</span>
-            <span data-journey-left>{{ j.left_text }}</span>
-        </div>
         {# Время вышло, а итог ещё не подведён (страница открыта давно): кнопка
            запрашивает свежий экран — на нём уже плашка с находкой. Запрос
            подводит итог (сохранение, пара секунд) — на это время кнопка гаснет. #}

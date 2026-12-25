@@ -7824,7 +7824,7 @@ def test_v2_adventure_start_shows_journey():
     js = open("web/static/v2/app.js", encoding="utf-8").read()
     assert "journeyNowTs" in js and "journeyOffset" in js
     assert 'data-phase-out="Идём к озеру"' in body
-    assert 'data-phase-back="Возвращаемся домой"' in body
+    assert 'data-phase-back="Идём домой"' in body
     assert '<p class="journey-phase" data-journey-phase aria-live="polite">Идём к озеру</p>' in body
     assert 'Шансы на находку' in body
     assert 'class="vacancies"' not in body           # вторую прогулку начать нельзя
@@ -7844,7 +7844,7 @@ def test_v2_adventure_start_error_is_visible_on_screen():
 @pytest.mark.parametrize("elapsed_share, phase_text, back", [
     (0.20, "Идём к озеру", False),
     (0.50, "Гуляем у озера", False),
-    (0.80, "Возвращаемся домой", True),
+    (0.80, "Идём домой", True),
 ])
 def test_v2_adventure_journey_phase_follows_time(elapsed_share, phase_text, back):
     state = _state_for_adventure()
@@ -7882,6 +7882,7 @@ def test_v2_adventure_expired_walk_on_page_load_offers_claim(monkeypatch):
         body = client.get("/adventure").text
     assert game.state.adventure.active is True           # shell ничего не финализирует
     assert 'aria-live="polite">Вернулись домой</p>' in body
+    assert 'data-journey-timer title="Осталось до конца отрезка" hidden>' in body   # таймер скрыт
     assert 'data-journey-start-ts' not in body
     assert 'style="--journey-x: 0.0;"' in body
     claim = body.split('data-journey-claim', 1)[1].split('>', 1)[0]
@@ -7948,8 +7949,8 @@ def test_v2_route_for_every_walk_and_split():
 
 
 def test_v2_adventure_progress_bar_and_times():
-    """0.3.0r: под дорожкой – процент текущего отрезка с сотыми, жёлтая полоса и
-    строка времени «прошло … из …» / «до озера …»."""
+    """0.3.0r: под дорожкой – процент текущего отрезка с сотыми и жёлтая полоса;
+    0.3.0s: перед процентом – таймер до конца отрезка, строки времени нет."""
     state = _state_for_adventure()
     now = datetime.now().timestamp()
     state.adventure.active = True
@@ -7962,11 +7963,14 @@ def test_v2_adventure_progress_bar_and_times():
     pct = float(body.split('data-journey-pct>', 1)[1].split('%', 1)[0])
     assert pct == pytest.approx(900 / (3 * 3600 * 0.45) * 100, abs=0.3)
     assert f'data-journey-fill style="width: {pct:.2f}%;"' in body
-    elapsed = body.split('data-journey-elapsed>', 1)[1].split('<', 1)[0]
-    assert elapsed.startswith("прошло 0:15:0") and elapsed.endswith("из 3:00:00")
+    # 0.3.0s: вместо строки времени – таймер до конца отрезка перед процентом.
     left = body.split('data-journey-left>', 1)[1].split('<', 1)[0]
-    assert left.startswith("до озера 1:05:5") or left == "до озера 1:06:00"
-    assert 'data-left-out="до озера"' in body and 'data-left-back="до дома"' in body
+    assert left.startswith("1:05:5") or left == "1:06:00"
+    head = body.split('class="journey-head"', 1)[1].split('class="journey-bar"', 1)[0]
+    assert head.index('data-journey-phase') < head.index('data-journey-timer') < head.index('data-journey-pct')
+    assert 'data-journey-timer title="Осталось до конца отрезка">' in head      # не hidden
+    assert 'journey-times' not in body and 'data-journey-elapsed' not in body and 'прошло' not in head
+    assert 'data-left-out' not in body
     # Картинки карты в тестах нет – остаётся прежняя дорожка.
     assert 'class="journey-track"' in body and 'data-jmap' not in body
 
@@ -7999,15 +8003,15 @@ def test_v2_adventure_map_window_with_the_map_picture(tmp_path, monkeypatch):
     assert 'data-jmap-zoom="in"' in body and 'data-jmap-zoom="out"' in body and 'data-jmap-center' in body
     assert 'data-jmap-edge="dest" hidden' in body and 'data-jmap-edge="home" hidden' in body
     assert 'journey is-back journey-has-map"' in body
-    assert 'aria-live="polite">Возвращаемся домой</p>' in body
+    assert 'aria-live="polite">Идём домой</p>' in body
     js = open("web/static/v2/app.js", encoding="utf-8").read()
     for name in ("function setupJourneyMaps()", "function jmapSetZoom(", "function jmapFit(", "function jmapEdges("):
         assert name in js
 
 
 @pytest.mark.parametrize("share, left_start, pct", [
-    (0.50, "до выхода домой 0:00:5", 50.0),     # на месте: до конца стоянки 50 с из 1000
-    (0.80, "до дома 0:03:2", 55.56),            # обратно: осталось 200 с
+    (0.50, "0:00:5", 50.0),     # на месте: до конца стоянки 50 с из 1000
+    (0.80, "0:03:2", 55.56),            # обратно: осталось 200 с
 ])
 def test_v2_adventure_times_follow_the_phase(share, left_start, pct):
     state = _state_for_adventure()
@@ -8020,8 +8024,23 @@ def test_v2_adventure_times_follow_the_phase(share, left_start, pct):
     with TestClient(app) as client:
         body = client.get("/status", headers=_V2_ADV).text
     left = body.split('data-journey-left>', 1)[1].split('<', 1)[0]
-    assert left.startswith(left_start) or left.endswith(("0:00:50", "0:03:20")), left
+    assert left.startswith(left_start) or left in ("0:00:50", "0:03:20"), left
     assert float(body.split('data-journey-pct>', 1)[1].split('%', 1)[0]) == pytest.approx(pct, abs=0.5)
+
+
+def test_v2_adventure_short_phase_text_for_the_district():
+    """0.3.0s: подпись фазы короткая – помещается в одну строку с таймером."""
+    state = _state_for_adventure()
+    now = datetime.now().timestamp()
+    state.adventure.active = True
+    state.adventure.name = "walk_normal"
+    state.adventure.start_ts = now - 500
+    state.adventure.end_ts = now + 500
+    _setup_state(state)
+    with TestClient(app) as client:
+        body = client.get("/status", headers=_V2_ADV).text
+    assert 'aria-live="polite">В конце района</p>' in body
+    assert 'data-phase-back="Идём домой"' in body
 
 
 def test_v2_adventure_map_hero_stands_at_the_place(tmp_path, monkeypatch):

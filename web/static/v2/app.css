@@ -1570,10 +1570,29 @@ body.map-open .resbar { position: sticky; top: 8px; }
 }
 .journey-walker img { width: 100%; height: 100%; object-fit: contain; }
 .journey.is-back .journey-walker { transform: none; }
-/* Фаза и процент текущего отрезка, жёлтая полоса, строка времени (0.3.0r). */
+/* Фаза, таймер и процент текущего отрезка, жёлтая полоса (0.3.0r, 0.3.0s). */
 .journey-head { display: flex; align-items: baseline; gap: 10px; margin-top: 10px; padding: 0 4px; }
-.journey-phase { margin: 0; font-size: 16px; font-weight: 900; }
-.journey-pct { margin-left: auto; font-size: 17px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.journey-phase { margin: 0; min-width: 0; font-size: 16px; font-weight: 900; }
+.journey-timer {
+    margin-left: auto;
+    flex: none;
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    white-space: nowrap;
+    font-size: 17px;
+    font-weight: 900;
+    font-variant-numeric: tabular-nums;
+}
+.journey-timer[hidden] { display: none; }
+.journey-timer .mini-ico { align-self: center; }
+.journey-timer:not([hidden]) + .journey-pct { margin-left: 0; }
+.journey-pct { margin-left: auto; flex: none; white-space: nowrap; font-size: 17px; font-weight: 900; font-variant-numeric: tabular-nums; }
+@media (max-width: 370px) {
+    .journey-head { gap: 8px; }
+    .journey-phase { font-size: 14px; }
+    .journey-timer, .journey-pct { font-size: 15px; }
+}
 .journey-bar {
     margin: 8px 4px 0;
     height: 14px;
@@ -1588,18 +1607,6 @@ body.map-open .resbar { position: sticky; top: 8px; }
     border-radius: 999px;
     background: linear-gradient(#ffd84a, #ffb800);
     box-shadow: inset 0 -3px 0 rgba(160, 95, 0, 0.25);
-}
-.journey-times {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 2px 12px;
-    margin-top: 8px;
-    padding: 0 4px;
-    color: #5b6685;
-    font-size: 12px;
-    font-weight: 800;
-    font-variant-numeric: tabular-nums;
 }
 
 /* Карта прогулки: окно `.jmap-view` прокручивается пальцем (упёрлась в край –

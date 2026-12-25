@@ -2144,24 +2144,24 @@ def _build_v2_work_view(state, context: dict) -> dict:
 # Куда идёт человечек на дорожке «туда и обратно» (экран «Приключение»):
 # значок-заглушка места и подписи фаз. Картинка места — `adventure-<имя>`.
 _V2_ADVENTURE_PLACES: dict[str, dict[str, str]] = {
-    # `name` – подпись места на карте прогулки, `to` – «до <места> 1:12:00» (0.3.0r).
+    # `name` – подпись места на карте прогулки (0.3.0r).
     "walk_easy":   {"emoji": "🏞", "out": "Идём к озеру", "at": "Гуляем у озера",
-                    "name": "Озеро", "to": "до озера"},
-    "walk_normal": {"emoji": "🏘", "out": "Идём по району", "at": "На дальнем конце района",
-                    "name": "Район", "to": "до конца района"},
+                    "name": "Озеро"},
+    "walk_normal": {"emoji": "🏘", "out": "Идём по району", "at": "В конце района",
+                    "name": "Район"},
     "walk_hard":   {"emoji": "🌲", "out": "Идём в лес", "at": "Гуляем по лесу",
-                    "name": "Лес", "to": "до леса"},
+                    "name": "Лес"},
     "walk_15k":    {"emoji": "🌄", "out": "Идём к холмам", "at": "На холмах",
-                    "name": "Холмы", "to": "до холмов"},
+                    "name": "Холмы"},
     "walk_20k":    {"emoji": "🏕", "out": "Идём к стоянке", "at": "На стоянке",
-                    "name": "Стоянка", "to": "до стоянки"},
+                    "name": "Стоянка"},
     "walk_25k":    {"emoji": "⛰", "out": "Идём к горе", "at": "У подножия горы",
-                    "name": "Гора", "to": "до горы"},
+                    "name": "Гора"},
     "walk_30k":    {"emoji": "🏔", "out": "Идём к вершине", "at": "На вершине",
-                    "name": "Вершина", "to": "до вершины"},
+                    "name": "Вершина"},
 }
 _V2_ADVENTURE_PLACE_DEFAULT = {"emoji": "🗺", "out": "Идём к цели", "at": "На месте",
-                               "name": "Цель", "to": "до цели"}
+                               "name": "Цель"}
 # Доли времени прогулки: до OUT — идём туда, до BACK — на месте, дальше — обратно.
 _V2_JOURNEY_OUT = 0.45
 _V2_JOURNEY_BACK = 0.55
@@ -2199,7 +2199,7 @@ def _v2_journey_leg(progress_pct: float) -> float:
 
 
 def _v2_clock(seconds: float) -> str:
-    """Время строкой «1:12:00» (с днями – «2д 3:04:05») – строка времени под картой
+    """Время строкой «1:12:00» (с днями – «2д 3:04:05») – таймер под картой
     прогулки. JS-близнец – `journeyClock` в `app.js`."""
     sec = max(0, int(seconds))
     days, rest = divmod(sec, 86400)
@@ -2543,7 +2543,7 @@ def _build_v2_adventure_view(state, context: dict) -> dict:
         finished = bool(context["adventure_finished"])
         pos, phase = _v2_journey(100.0 if finished else context["adv_progress"])
         phases = {"out": place["out"], "at": place["at"],
-                  "back": "Возвращаемся домой", "done": "Вернулись домой"}
+                  "back": "Идём домой", "done": "Вернулись домой"}
         view["journey"] = {
             "start_ts": context["adv_start_ts"], "end_ts": context["adv_end_ts"],
             # Серверное «сейчас»: по нему JS поправляет часы телефона, иначе при
@@ -2556,20 +2556,21 @@ def _build_v2_adventure_view(state, context: dict) -> dict:
             "finished": phase == "done",
         }
         j = view["journey"]
-        # Полоса текущего отрезка, процент с сотыми и строка времени (0.3.0r).
+        # Полоса текущего отрезка и процент с сотыми (0.3.0r).
         start, end = context["adv_start_ts"], context["adv_end_ts"]
         pct = 100.0 if finished else float(context["adv_progress"] or 0.0)
         j["leg_pct"] = f"{_v2_journey_leg(pct) * 100:.2f}"
-        j["left_labels"] = {"out": place["to"], "at": "до выхода домой", "back": "до дома"}
-        j["elapsed_text"] = j["left_text"] = ""
+        # Таймер перед процентом (0.3.0s, решение владельца): сколько осталось до конца
+        # ТЕКУЩЕГО отрезка – до места, до выхода домой, до дома. Отдельной строки
+        # времени больше нет. JS-близнец – `syncJourney` в `app.js`.
+        j["left_clock"] = ""
         if start and end and end > start:
             total = end - start
             now = min(max(float(context["now_ts"]), start), end)
-            j["elapsed_text"] = f"прошло {_v2_clock(total if finished else now - start)} из {_v2_clock(round(total))}"
             edge = {"out": start + total * _V2_JOURNEY_OUT, "at": start + total * _V2_JOURNEY_BACK,
                     "back": end}.get(phase)
             if edge is not None:
-                j["left_text"] = f'{j["left_labels"][phase]} {_v2_clock(math.ceil(max(0.0, edge - now)))}'
+                j["left_clock"] = _v2_clock(math.ceil(max(0.0, edge - now)))
         # Карта с маршрутом – только на карте-картинке (у запасной, нарисованной
         # кодом, тропа другая): без неё остаётся прежняя дорожка.
         route = _v2_route(name) if raster else []
