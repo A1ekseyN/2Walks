@@ -74,7 +74,7 @@
             {% if cmp %}
             {# 0.3.0p — находка и надетое в её слотах одинаковыми строками:
                грейд, бонус, качество, итог замены и «Надеть» у каждого слота. #}
-            <small class="note-strong">🎁 Нашли: <b>{{ cmp.name }}</b></small>
+            <small class="note-strong">{{ ui.mini('🎁') }} Нашли: <b>{{ cmp.name }}</b></small>
             <div class="drop-cmp" data-drop-compare>
                 <div class="dc-row dc-found">
                     <span class="dc-who">Находка</span>
@@ -108,7 +108,7 @@
             </div>
             {% else %}
             <small class="note-strong">
-                🎁 Нашли: <b>{{ ev.drop.item_type|title if ev.drop.item_type else '?' }}</b>
+                {{ ui.mini('🎁') }} Нашли: <b>{{ ev.drop.item_type|title if ev.drop.item_type else '?' }}</b>
                 ({{ grade_short(ev.drop.grade) }})
                 · +{{ ev.drop.bonus if ev.drop.bonus else 0 }} {{ ev.drop.characteristic|title if ev.drop.characteristic else '?' }}
                 · качество {{ "%.1f"|format(ev.drop.quality|float) if ev.drop.quality is not none else '?' }}
@@ -211,7 +211,7 @@
 {% if pending_drop_view.banner %}
 <section id="pending-drop" class="notes">
     <div class="note" style="--note: #f97316;">
-        <strong>🎁 Найдена находка</strong>
+        <strong>{{ ui.mini('🎁') }} Найдена находка</strong>
         <small>Инвентарь полон – реши, что делать.</small>
         <small class="note-strong">
             {{ pending_drop_view.item.type|title }} <em>{{ pending_drop_view.item.grade }}</em>

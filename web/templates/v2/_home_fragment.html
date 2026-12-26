@@ -46,7 +46,7 @@
             <button type="submit" title="Скрыть на сегодня" aria-label="Скрыть на сегодня">×</button>
         </form>
         {% set u = triumphs_view.unclaimed %}
-        <strong>🎁 {{ u.headline }}</strong>
+        <strong>{{ ui.mini('🎁') }} {{ u.headline }}</strong>
         {% if u.award_name %}
         {# Одно достижение – как награда: слева медаль раздела, справа название со
            ступенью в одну строку и под ними описание (решение владельца: описание

@@ -14679,3 +14679,15 @@ def test_work_start_with_leftover_hour_charges_what_the_button_showed():
         assert response.status_code == 200
         assert game.state.work.active and game.state.work.hours == 4
         assert game.state.energy == 1
+
+
+def test_gift_icon_is_a_picture_in_v2_templates():
+    """0.3.0t: 🎁 (находка) – картинка `ui-gift`; в шаблонах нового интерфейса
+    эмодзи стоит только внутри `ui.mini`, а не голым текстом."""
+    from pathlib import Path
+
+    import web.main as wm
+    assert wm._V2_EMOJI_ICONS["🎁"] == "ui-gift"
+    for path in (Path(wm.__file__).parent / "templates" / "v2").glob("*.html"):
+        text = path.read_text(encoding="utf-8").replace("ui.mini('🎁')", "")
+        assert "🎁" not in text, path.name

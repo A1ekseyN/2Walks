@@ -1866,6 +1866,7 @@ _V2_EMOJI_ICONS: dict[str, str] = {
     "📌": "ui-pin", "🏅": "ui-seal", "🎯": "ui-target", "📊": "ui-chart",
     "💸": "ui-loan", "⚠️": "ui-warn", "⚠": "ui-warn", "❌": "ui-error",
     "🔍": "ui-search", "🏆": "tab-triumphs", "🏠": "tab-home",
+    "🎁": "ui-gift",                              # находка (0.3.0t)
 }
 
 
