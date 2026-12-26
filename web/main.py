@@ -532,19 +532,19 @@ _GYM_SKILL_DISPLAY: dict[str, dict[str, Any]] = {
         "available": True,
     },
     "energy_optimization_adventure": {
-        "title": "Экономия энергии в Adventure", "icon": "🗺️⚡",
+        "title": "Экономия энергии в Adventure", "icon": "🗺️🔋",
         "field": "energy_optimization_adventure",
         "effect": "-1 % энергии на приключения (мин 1)",
         "available": True,
     },
     "energy_optimization_gym": {
-        "title": "Экономия энергии в Gym", "icon": "🏋⚡",
+        "title": "Экономия энергии в Gym", "icon": "🏋🔋",
         "field": "energy_optimization_gym",
         "effect": "-1 % энергии на тренировки (мин 1)",
         "available": True,
     },
     "energy_optimization_work": {
-        "title": "Экономия энергии в Work", "icon": "🏭⚡",
+        "title": "Экономия энергии в Work", "icon": "🏭🔋",
         "field": "energy_optimization_work",
         "effect": "-1 % энергии на смену, применяется к total (мин 1)",
         "available": True,
@@ -605,25 +605,25 @@ _GYM_SKILL_DISPLAY: dict[str, dict[str, Any]] = {
     },
     # 4.60 — Forge skills (28.05.2026). Любой ≥1 разблокирует локацию Кузница (CLI).
     "forge_steps_saving": {
-        "title": "Кузница: экономия шагов", "icon": "🔨",
+        "title": "Кузница: экономия шагов", "icon": "🔨🏃",
         "field": "forge_steps_saving",
         "effect": "-1 % к шагам в Кузнице (ремонт/крафт)",
         "available": True,
     },
     "forge_money_saving": {
-        "title": "Кузница: экономия золота", "icon": "🔨",
+        "title": "Кузница: экономия золота", "icon": "🔨💰",
         "field": "forge_money_saving",
         "effect": "-1 % к золоту в Кузнице (ремонт/крафт)",
         "available": True,
     },
     "forge_repair_quality": {
-        "title": "Кузница: качество ремонта", "icon": "🔨",
+        "title": "Кузница: качество ремонта", "icon": "🔨⭐",
         "field": "forge_repair_quality",
         "effect": "+1 % к восстановленному качеству за ремонт",
         "available": True,
     },
     "forge_speed": {
-        "title": "Кузница: скорость работы", "icon": "🔨",
+        "title": "Кузница: скорость работы", "icon": "🔨🕑",
         "field": "forge_speed",
         "effect": "-1 % к длительности ремонта/крафта (4.59.4)",
         "available": True,
@@ -1867,6 +1867,13 @@ _V2_EMOJI_ICONS: dict[str, str] = {
     "💸": "ui-loan", "⚠️": "ui-warn", "⚠": "ui-warn", "❌": "ui-error",
     "🔍": "ui-search", "🏆": "tab-triumphs", "🏠": "tab-home",
     "🎁": "ui-gift",                              # находка (0.3.0t)
+    # Значки навыков «Спортзала» (0.3.0u, лист из ChatGPT). Карта, гантель и
+    # завод – они же в заголовках сообщений о завершённой прогулке, тренировке
+    # и смене.
+    "🗺": "ui-map", "🏋": "ui-dumbbell", "🏭": "ui-factory",
+    "🏷": "ui-tag", "💵": "ui-cash", "💎": "ui-gem",
+    "🏦": "ui-bank", "💳": "ui-card", "📉": "ui-down",
+    "📚": "ui-books", "🧰": "ui-toolbox",
 }
 
 

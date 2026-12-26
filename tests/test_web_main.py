@@ -14691,3 +14691,39 @@ def test_gift_icon_is_a_picture_in_v2_templates():
     for path in (Path(wm.__file__).parent / "templates" / "v2").glob("*.html"):
         text = path.read_text(encoding="utf-8").replace("ui.mini('🎁')", "")
         assert "🎁" not in text, path.name
+
+
+def test_every_gym_skill_icon_is_in_the_emoji_table():
+    """0.3.0u: значок каждого навыка «Спортзала» целиком складывается из
+    эмодзи таблицы `_V2_EMOJI_ICONS` – голого эмодзи в строке навыка нет."""
+    import web.main as wm
+    known = set(wm._V2_EMOJI_ICONS) | {emoji for _, emoji, _ in wm._ITEM_TYPE_GROUP_LABELS}
+    for key, meta in wm._GYM_SKILL_DISPLAY.items():
+        rest = meta["icon"].replace("\ufe0f", "")
+        for emoji in sorted(known, key=len, reverse=True):
+            rest = rest.replace(emoji.replace("\ufe0f", ""), "")
+        assert rest == "", (key, meta["icon"])
+
+
+def test_gym_energy_saving_shows_battery_and_forge_skills_differ():
+    """0.3.0u (решение владельца): «Экономия энергии» – с батарейкой, не с
+    молнией (молния – Speed); у навыков кузницы значки разные."""
+    import web.main as wm
+    d = wm._GYM_SKILL_DISPLAY
+    for key in ("energy_optimization_adventure", "energy_optimization_gym", "energy_optimization_work"):
+        assert "🔋" in d[key]["icon"] and "⚡" not in d[key]["icon"]
+    forge = [d[k]["icon"] for k in ("forge_steps_saving", "forge_money_saving", "forge_repair_quality", "forge_speed")]
+    assert len(set(forge)) == 4 and all(i.startswith("🔨") for i in forge)
+
+
+def test_gym_skill_icons_become_pictures_when_files_exist(tmp_path, monkeypatch):
+    """0.3.0u: строка значка навыка («🗺️🔋») превращается в две картинки,
+    вариантный селектор в тексте не остаётся."""
+    import web.main as wm
+    for name in ("ui-map", "icon-energy"):
+        (tmp_path / f"{name}.webp").write_bytes(b"x")
+    monkeypatch.setattr(wm, "_V2_IMG_DIR", tmp_path)
+    out = str(wm._v2_icons(None, wm._GYM_SKILL_DISPLAY["energy_optimization_adventure"]["icon"]))
+    assert out.count('class="mini-ico"') == 2
+    assert "ui-map.webp" in out and "icon-energy.webp" in out
+    assert "\ufe0f" not in out and "🗺" not in out and "🔋" not in out
