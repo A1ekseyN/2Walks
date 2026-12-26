@@ -14727,3 +14727,19 @@ def test_gym_skill_icons_become_pictures_when_files_exist(tmp_path, monkeypatch)
     assert out.count('class="mini-ico"') == 2
     assert "ui-map.webp" in out and "icon-energy.webp" in out
     assert "\ufe0f" not in out and "🗺" not in out and "🔋" not in out
+
+
+def test_third_icon_sheet_emojis_are_in_the_table_and_not_bare_in_templates():
+    """0.3.0v: значки третьего листа стоят в общей таблице; в шаблонах нового
+    интерфейса куртка и потёртая монета – только через `ui.mini`."""
+    from pathlib import Path
+
+    import web.main as wm
+    for emoji in "🧥📜🔧🌅📦🛒🪙⏱⏳⏲📅🏁":
+        assert emoji in wm._V2_EMOJI_ICONS, emoji
+    folder = Path(wm.__file__).parent / "templates" / "v2"
+    for path in folder.glob("*.html"):
+        text = path.read_text(encoding="utf-8")
+        for emoji in ("🧥", "🪙"):
+            assert emoji not in text.replace(f"ui.mini('{emoji}')", ""), (path.name, emoji)
+    assert "🕒" not in (folder / "shell.html").read_text(encoding="utf-8")

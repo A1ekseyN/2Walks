@@ -132,7 +132,7 @@
                 {% else %}
                 <form hx-post="/web/equipment/wear" hx-target="#status-bar" hx-swap="innerHTML">
                     <input type="hidden" name="inventory_index" value="{{ ev.drop_actions.index }}">
-                    <button type="submit" class="btn">🧥 Надеть</button>
+                    <button type="submit" class="btn">{{ ui.mini('🧥') }} Надеть</button>
                 </form>
                 {% endif %}
                 <form hx-post="/web/inventory/sell" hx-target="#status-bar" hx-swap="innerHTML"
@@ -154,7 +154,7 @@
                 <small class="note-strong"><span class="junk-none">Экипировки нет</span><b>{{ ev.junk.name }}</b><span class="junk-sold">продано за <b>{{ ev.junk.price|v2money }} $</b></span></small>
             </div>
             {% else %}
-            <small class="note-strong"><span class="junk-none">🪙 Экипировки нет</span><b>{{ ev.junk.name }}</b><span class="junk-sold">продано за <b>{{ ev.junk.price|v2money }} $</b></span></small>
+            <small class="note-strong"><span class="junk-none">{{ ui.mini('🪙') }} Экипировки нет</span><b>{{ ev.junk.name }}</b><span class="junk-sold">продано за <b>{{ ev.junk.price|v2money }} $</b></span></small>
             {% endif %}
             {% else %}
             <small>{{ ui.mini('🔍') }} Находок нет</small>

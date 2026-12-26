@@ -29,11 +29,11 @@
             {# Закрыть отчёт: блок просто убирается со страницы (app.js) — он
                одноразовый, сервер его уже не покажет до следующего запуска. #}
             <span class="note-close"><button type="button" data-away-close aria-label="Закрыть">×</button></span>
-            <strong>🕒 Пока тебя не было</strong>
+            <strong>{{ "🕑"|v2icons }} Пока тебя не было</strong>
             <small>Последний вход: {{ away_report.since_dt }} · прошло {{ away_report.elapsed_label }}</small>
             <ul>
                 {% for item in away_report['items'] %}
-                <li>{{ item.emoji }} {{ item.text }}</li>
+                <li>{{ item.emoji|v2icons }} {{ item.text }}</li>
                 {% endfor %}
             </ul>
         </div>

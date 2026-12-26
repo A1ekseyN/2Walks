@@ -1890,8 +1890,8 @@ dialog footer button {
     gap: 16px;
     padding: 4px 0;
 }
-.session-row > span { color: var(--muted); }
-.session-row > strong { text-align: right; font-variant-numeric: tabular-nums; }
+.session-row > span { color: var(--muted); white-space: nowrap; }   /* значок не отрывается от подписи (0.3.0v) */
+.session-row > strong { text-align: right; font-variant-numeric: tabular-nums; min-width: 0; overflow-wrap: anywhere; }
 
 /* ---------- Overlay синхронизации/сохранения (классы ставит общий JS) ---------- */
 #save-overlay {

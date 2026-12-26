@@ -1874,6 +1874,13 @@ _V2_EMOJI_ICONS: dict[str, str] = {
     "🏷": "ui-tag", "💵": "ui-cash", "💎": "ui-gem",
     "🏦": "ui-bank", "💳": "ui-card", "📉": "ui-down",
     "📚": "ui-books", "🧰": "ui-toolbox",
+    # Третий лист (0.3.0v): журнал, сообщения, окно идущей сессии. ⏳ и ⏲ –
+    # одни песочные часы; 🪙 – запасной значок «вещь на продажу» (у каждой
+    # вещи своя картинка `junk-<ключ>`), 📦 – предмет неизвестного типа.
+    "🧥": "ui-wear", "📜": "ui-scroll", "🔧": "ui-wrench", "🌅": "ui-sunrise",
+    "📦": "ui-box", "🛒": "ui-basket", "🪙": "junk-oldcoin",
+    "⏱": "ui-stopwatch", "⏳": "ui-hourglass", "⏲": "ui-hourglass",
+    "📅": "ui-calendar", "🏁": "ui-finish",
 }
 
 
